@@ -1007,6 +1007,7 @@
       <ActionMenuItem action={Actions.Pin} />
       <ActionMenuItem action={Actions.MoveToFolder} />
       <ActionMenuItem action={Actions.Merge} />
+      <ActionMenuItem action={Actions.MoveToVault} />
       <ActionMenuItem action={Actions.ToggleTimeline} />
       <ActionMenuItem action={Actions.MakeBook} />
       <ActionMenuItem action={Actions.Delete} />

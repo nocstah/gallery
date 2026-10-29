@@ -6,6 +6,7 @@
   import DownloadAction from '$lib/components/timeline/actions/DownloadAction.svelte';
   import SetVisibilityAction from '$lib/components/timeline/actions/SetVisibilityAction.svelte';
   import TileContextMenu from '$lib/components/timeline/TileContextMenu.svelte';
+  import MoveToActions from '$lib/gallery/moves/MoveToActions.svelte';
   import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
   import type { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
 
@@ -25,6 +26,7 @@
     <ChangeDescription menuItem />
     <hr />
     <SetVisibilityAction menuItem unlock onVisibilitySet={onRemove} />
+    <MoveToActions menuItem />
     <DeleteAssets menuItem force onAssetDelete={onRemove} />
   {/snippet}
 </TileContextMenu>

@@ -38,6 +38,7 @@ import {
 import { type MessageFormatter } from 'svelte-i18n';
 import { goto } from '$app/navigation';
 import { vaultEdition } from '$lib/gallery/edition';
+import { getMoveAlbumToVaultAction } from '$lib/gallery/vaults/move/album-action';
 import { albumFolders } from '$lib/managers/album-folders.svelte';
 import { authManager } from '$lib/managers/auth-manager.svelte';
 import { eventManager } from '$lib/managers/event-manager.svelte';
@@ -148,6 +149,9 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     onAction: () => void pickAndMerge(album),
   };
 
+  // Local Omarchy layer: Move album to a vault… (gallery/vaults/move), gated as Merge into… is
+  const MoveToVault = getMoveAlbumToVaultAction($t, album, isOwned);
+
   // Local Omarchy layer: Gallery's "hide this album from my timeline", from the same menus (managers/album-folders)
   const hiddenFromTimeline = albumFolders.hiddenFromTimeline(album.id);
   const ToggleTimeline: ActionItem = {
@@ -198,6 +202,7 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     MakeBook,
     Merge,
     MoveToFolder,
+    MoveToVault,
     Options,
     Pin,
     Share,
