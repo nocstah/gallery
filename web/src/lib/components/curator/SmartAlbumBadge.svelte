@@ -1,9 +1,14 @@
 <script lang="ts">
   // Local Omarchy layer: on a smart album's page (Curator, curator/smart.py), what it is and the two things to do with
   // it: change the search behind it on the Photos page, or stop it updating and keep it as an ordinary album. Left
-  // out for ordinary albums and when Curator does not answer. A media type's album (Selfies, Panoramas) has no
-  // Photos page search behind it, so it only offers to stop.
+  // out for ordinary albums and when Curator does not answer, and not asked for where this library's Curator keeps no
+  // smart albums (gallery/libraries). A media type's album (Selfies, Panoramas) has no Photos page search behind it, so
+  // it only offers to stop. An album of fewer than all of its people together says how many ("at least 2 of them").
+  // Where From the beginning is the owner's, it also offers A memory a day from this album (gallery/series).
   import { goto } from '$app/navigation';
+  import { curatorOffers } from '$lib/gallery/libraries/library-context.svelte';
+  import { openAlbumSeries, smartAlbumStopped } from '$lib/gallery/series/series-album.svelte';
+  import { seriesIsMine } from '$lib/gallery/series/series-route';
   import { curator, type SmartAlbum } from '$lib/utils/curator';
   import { Icon, modalManager, toastManager } from '@immich/ui';
   import { mdiAutoFix } from '@mdi/js';
@@ -16,10 +21,15 @@
   let { albumId }: Props = $props();
 
   let smart = $state<SmartAlbum | null>(null);
+  // an album of fewer than all of its people together: how many of them each photo holds (Curator keeps it only then)
+  const atLeast = $derived(smart?.rule.people_at_least);
 
   $effect(() => {
     const asked = albumId;
     smart = null;
+    if (!curatorOffers('smart')) {
+      return;
+    }
     curator
       .smartForAlbum(asked)
       .then((answer) => {
@@ -53,6 +63,7 @@
     try {
       await curator.smartStop(smart.id);
       smart = null;
+      smartAlbumStopped(albumId);
       toastManager.success($t('smart_album_stopped'));
     } catch (error) {
       toastManager.danger((error as Error).message);
@@ -70,9 +81,18 @@
       {#if smart.rule.query}
         <span class="query">“{smart.rule.query}”</span>
       {/if}
+      {#if atLeast}
+        <span class="people">· {$t('smart_album_badge_people', { values: { count: atLeast } })}</span>
+      {/if}
     </span>
     {#if !smart.rule.media}
       <button type="button" onclick={editSearch}>{$t('smart_album_edit')}</button>
+    {/if}
+    {#if seriesIsMine()}
+      {@const smartId = smart.id}
+      <button type="button" data-testid="smart-album-series" onclick={() => openAlbumSeries(smartId)}>
+        {$t('memory_series_from_album')}
+      </button>
     {/if}
     <button type="button" onclick={stop}>{$t('smart_album_stop')}</button>
   </div>
@@ -95,7 +115,8 @@
     border-radius: var(--ws-radius);
     font-weight: 600;
   }
-  .query {
+  .query,
+  .people {
     font-weight: 500;
     opacity: 0.8;
   }
