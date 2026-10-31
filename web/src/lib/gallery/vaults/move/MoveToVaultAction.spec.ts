@@ -1,10 +1,20 @@
 /* eslint-disable unicorn/prefer-https -- Kioku's own page is http on this computer's own names, which this rule takes for
    a public host */
+import { AssetVisibility } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
 import MoveToActions from '$lib/gallery/moves/MoveToActions.svelte';
 import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
 import { timelineAssetFactory } from '@test-data/factories/asset-factory';
+import {
+  cleanupLibrary,
+  libraryContextFile,
+  mainLibrary,
+  secondLibrary,
+  serving,
+} from '@test-data/factories/library-context-factory';
 
 // Local Omarchy layer: Move to a vault… in the photo menus, through MoveToActions, the one line each menu registers.
 
@@ -29,7 +39,7 @@ afterEach(() => {
   assetMultiSelectManager.clear();
 });
 
-const select = (...fields: Array<{ ownerId?: string; isTrashed?: boolean }>) => {
+const select = (...fields: Array<{ ownerId?: string; isTrashed?: boolean; visibility?: AssetVisibility }>) => {
   const assets = fields.map((field, index) =>
     timelineAssetFactory.build({ id: `asset-${index}`, ownerId: 'owner-id', ...field }),
   );
@@ -60,5 +70,38 @@ describe('MoveToActions', () => {
     mocks.authManager.isSharedLink = true;
     render(MoveToActions, { menuItem: true });
     expect(screen.queryByText('vault_move_to')).not.toBeInTheDocument();
+  });
+});
+
+// Merged with Move to <library> (gallery/moves): its rows come first, then the vault's; and a library move cannot read
+// the Locked Folder, so the Locked Folder's menus offer the vault's row alone.
+describe('MoveToActions beside the library rows', () => {
+  beforeEach(async () => {
+    resetLibraryContext();
+    await loadLibraryContext(serving(libraryContextFile(mainLibrary, [mainLibrary, secondLibrary, cleanupLibrary])));
+  });
+  afterEach(() => {
+    resetLibraryContext();
+    mockPage.url = new URL('http://kioku.localhost:2283/photos');
+  });
+
+  const rows = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[data-testid="move-to-library"], [data-testid="vault-move-to"]')].map(
+      (row) => row.dataset.testid,
+    );
+
+  it('comes after a row for each other library', async () => {
+    select({}, {});
+    const { container } = render(MoveToActions, { menuItem: true });
+    await tick();
+    expect(rows(container)).toEqual(['move-to-library', 'move-to-library', 'vault-move-to']);
+  });
+
+  it('is the only row for Locked Folder photos', async () => {
+    mockPage.url = new URL('http://kioku.localhost:2283/locked');
+    select({ visibility: AssetVisibility.Locked }, { visibility: AssetVisibility.Locked });
+    const { container } = render(MoveToActions, { menuItem: true });
+    await tick();
+    expect(rows(container)).toEqual(['vault-move-to']);
   });
 });
