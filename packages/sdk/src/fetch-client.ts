@@ -210,6 +210,7 @@ export type AdminConfigJobDto = {
     notifications: AdminConfigJobSettingsDto;
     ocr: AdminConfigJobSettingsDto;
     peopleBackfill: AdminConfigJobSettingsDto;
+    personCover: AdminConfigJobSettingsDto;
     petDetection: AdminConfigJobSettingsDto;
     qualityAnalysis: AdminConfigJobSettingsDto;
     search: AdminConfigJobSettingsDto;
@@ -259,6 +260,10 @@ export type AdminConfigDuplicateDetectionDto = {
     /** Maximum distance threshold for duplicate detection */
     maxDistance: number;
 };
+export type AdminConfigPersonCoverDto = {
+    /** Choose person thumbnails automatically: a sharp, well-lit, recent face for new people, kept up to date. Never replaces a thumbnail chosen by hand. */
+    enabled?: boolean;
+};
 export type AdminConfigFaceSuggestionDto = {
     /** Whether face suggestions are enabled */
     enabled: boolean;
@@ -288,6 +293,7 @@ export type AdminConfigVideoFacesDto = {
     tiledDetection?: boolean;
 };
 export type AdminConfigFacialRecognitionDto = {
+    covers: AdminConfigPersonCoverDto;
     /** Whether the task is enabled */
     enabled: boolean;
     /** Maximum distance threshold for face recognition */
@@ -970,6 +976,10 @@ export type TestEmailResponseDto = {
     /** Email message ID */
     messageId: string;
 };
+export type SpatialSceneChoicesResponseDto = {
+    /** Number of photos with a per-photo choice (for DELETE, the number removed) */
+    count: number;
+};
 export type UserLicense = {
     /** Activation date */
     activatedAt: string;
@@ -1601,6 +1611,8 @@ export type TagResponseDto = {
     id: string;
     /** Tag name */
     name: string;
+    /** ID of the user who owns the tag. Set by GET /tags, which also lists tags on assets shared with the caller through a space, so two tags can share a name (#915). Absent on other endpoints and on older servers. */
+    ownerId?: string;
     /** Parent tag ID */
     parentId?: string;
     /** Last update date */
@@ -1662,6 +1674,10 @@ export type AssetResponseDto = {
     resolvedSpaceId?: string;
     /** Whether the viewer offers Spatial Scene for this photo: it has a depth map and the admin offers it on every photo, or the photo counts as suitable. Present only on single-asset reads. */
     spatialScene?: boolean;
+    /** The per-photo choice behind spatialScene: true offered and false not offered whatever the automatic choice says, null for the automatic choice. Present only on single-asset reads while Spatial Scene is enabled. */
+    spatialSceneChoice?: boolean | null;
+    /** When the depth map was made. A client adds it to the depth map URL, so a map made again (another model, a refresh) is not served from its cache. Present only on single-asset reads of a photo with a depth map while Spatial Scene is enabled. */
+    spatialSceneDepthMapCreatedAt?: string;
     stack?: (AssetStackResponseDto) | null;
     tags?: TagResponseDto[];
     /** Thumbhash for thumbnail generation (base64) also used as the c query param for thumbnail cache busting. */
@@ -2036,6 +2052,10 @@ export type AssetOcrResponseDto = {
     y3: number;
     /** Normalized y coordinate of box corner 4 (0-1) */
     y4: number;
+};
+export type SpatialSceneOfferDto = {
+    /** true offers Spatial Scene on this photo and false stops offering it, whatever the automatic choice says; null returns the photo to the automatic choice */
+    offered: boolean | null;
 };
 export type AssetVideoTrimResponseDto = {
     /** End of the kept part, in seconds from the start of the original video */
@@ -2524,6 +2544,7 @@ export type QueuesResponseLegacyDto = {
     notifications: QueueResponseLegacyDto;
     ocr: QueueResponseLegacyDto;
     peopleBackfill: QueueResponseLegacyDto;
+    personCover: QueueResponseLegacyDto;
     petDetection: QueueResponseLegacyDto;
     petRecognition: QueueResponseLegacyDto;
     qualityAnalysis: QueueResponseLegacyDto;
@@ -2950,6 +2971,8 @@ export type PersonFaceSuggestionResponseDto = {
     imageHeight: number;
     /** Image width in pixels */
     imageWidth: number;
+    /** When the frame the bounding box refers to was seen, in seconds on the player's timeline, for a face found by sampling a video; GET /faces/{id}/frame serves it. Null when that moment is outside the current trim; absent for a face whose bounding box refers to the asset's preview */
+    videoFrameTime?: number | null;
 };
 export type PersonFaceSuggestionPageResponseDto = {
     items: PersonFaceSuggestionResponseDto[];
@@ -3325,6 +3348,8 @@ export type SearchOrder = {
 export type MetadataSearchDto = {
     /** Filter by album IDs */
     albumIds?: string[];
+    /** Filter by aspect class: an asset matches when it is in any of them */
+    aspectClasses?: AssetAspectClass[];
     /** Filter by file checksum */
     checksum?: string;
     /** Filter by city name */
@@ -3729,6 +3754,8 @@ export type RandomSearchDto = {
 export type SmartSearchDto = {
     /** Filter by album IDs */
     albumIds?: string[];
+    /** Filter by aspect class: an asset matches when it is in any of them */
+    aspectClasses?: AssetAspectClass[];
     /** Filter by city name */
     city?: string | null;
     /** Filter by country name */
@@ -3811,6 +3838,8 @@ export type SmartSearchDto = {
 export type SmartSearchFacetsDto = {
     /** Filter by album IDs */
     albumIds?: string[];
+    /** Filter by aspect class: an asset matches when it is in any of them */
+    aspectClasses?: AssetAspectClass[];
     /** Filter by city name */
     city?: string | null;
     /** Filter by country name */
@@ -3864,6 +3893,8 @@ export type FilterSuggestionsTagDto = {
     value: string;
 };
 export type SmartSearchFacetsResponseDto = {
+    /** Aspect classes present in the filtered set, ignoring aspectClasses */
+    aspectClasses?: AssetAspectClass[];
     /** Available camera makes */
     cameraMakes: string[];
     /** Available camera models for the current smart-search make scope */
@@ -3966,6 +3997,8 @@ export type SearchStatisticsResponseDto = {
     total: number;
 };
 export type FilterSuggestionsResponseDto = {
+    /** Aspect classes present in the filtered set, ignoring aspectClasses */
+    aspectClasses?: AssetAspectClass[];
     /** Available camera makes */
     cameraMakes: string[];
     /** Available countries */
@@ -4106,6 +4139,8 @@ export type ServerFeaturesDto = {
     passwordLogin: boolean;
     /** Whether the people face statistics UI is enabled */
     peopleStatistics: boolean;
+    /** Whether POST /assets/raw exists, which takes the bare file as the request body. Absent on older servers. */
+    rawUpload?: boolean;
     /** Whether real-time transcoding is enabled */
     realtimeTranscoding: boolean;
     /** Whether reverse geocoding is enabled */
@@ -4672,6 +4707,8 @@ export type SharedSpacePersonResponseDto = {
     faceCount: number;
     /** Person ID */
     id: string;
+    /** Whether the current user favorited this person */
+    isFavorite?: boolean;
     /** Is hidden */
     isHidden: boolean;
     /** Person name */
@@ -4831,6 +4868,12 @@ export type TagBulkAssetsDto = {
 export type TagBulkAssetsResponseDto = {
     /** Number of assets tagged */
     count: number;
+    /** Requested assets the caller may not tag; nothing was written for them. Absent on older servers. */
+    skippedAssetIds?: string[];
+    /** Requested tag IDs the caller may not use; nothing was written for them. Absent on older servers. */
+    skippedTagIds?: string[];
+    /** Requested assets the caller may tag that carry every permitted requested tag after the call, whether the link is new or already existed. Empty when no requested tag is permitted. Absent on older servers. */
+    taggedAssetIds?: string[];
 };
 export type TagUpdateDto = {
     /** Tag color (hex) */
@@ -5459,6 +5502,10 @@ export type SyncAuthUserV2 = {
     storageLabel: string | null;
 };
 export type SyncCompleteV1 = {};
+export type SyncFaceIdentityFavoriteV1 = {
+    /** Face identity ID the syncing user favorited */
+    identityId: string;
+};
 export type SyncLibraryAssetDeleteV1 = {
     /** Asset ID */
     assetId: string;
@@ -5565,6 +5612,12 @@ export type SyncPartnerV1 = {
 };
 export type SyncPersonDeleteV1 = {
     /** Person ID */
+    personId: string;
+};
+export type SyncPersonIdentityV1 = {
+    /** Face identity ID the person is linked to */
+    identityId: string;
+    /** The PersonV1 ID of a person the syncing user owns */
     personId: string;
 };
 export type SyncPersonV1 = {
@@ -5685,6 +5738,64 @@ export type SyncSharedSpaceMemberV1 = {
     spaceId: string;
     /** User ID */
     userId: string;
+};
+export type SyncSharedSpacePersonAliasDeleteV1 = {
+    /** Space person ID */
+    personId: string;
+};
+export type SyncSharedSpacePersonAliasV1 = {
+    /** The user's own name for the person */
+    alias: string;
+    /** Space person ID */
+    personId: string;
+    /** User ID (always the syncing user) */
+    userId: string;
+};
+export type SyncSharedSpacePersonDeleteV1 = {
+    /** Space person ID */
+    personId: string;
+    /** Shared space ID */
+    spaceId: string;
+};
+export type SyncSharedSpacePersonFaceDeleteV1 = {
+    /** Asset face ID */
+    assetFaceId: string;
+    /** Space person ID */
+    personId: string;
+};
+export type SyncSharedSpacePersonFaceV1 = {
+    /** Asset face ID */
+    assetFaceId: string;
+    /** Space person ID */
+    personId: string;
+    /** Shared space ID */
+    spaceId: string;
+};
+export type SyncSharedSpacePersonV1 = {
+    /** Stored photo count: the server list uses it for minFaces and the order */
+    assetCount: number;
+    /** Birth date (YYYY-MM-DD) */
+    birthDate: string | null;
+    /** Created at */
+    createdAt: string;
+    /** Stored face count */
+    faceCount: number;
+    /** Space person ID */
+    id: string;
+    /** Face identity ID, for the viewer favorite rule */
+    identityId: string | null;
+    /** Hidden in the space */
+    isHidden: boolean;
+    /** Name shared with the space (empty when unnamed) */
+    name: string;
+    /** Cover face ID */
+    representativeFaceId: string | null;
+    /** Shared space ID */
+    spaceId: string;
+    /** person or pet */
+    "type": string;
+    /** Updated at */
+    updatedAt: string;
 };
 export type SyncSharedSpaceToAssetDeleteV1 = {
     /** Asset ID */
@@ -6362,6 +6473,29 @@ export function sendTestEmailAdmin({ adminConfigSmtpDto }: {
         method: "POST",
         body: adminConfigSmtpDto
     })));
+}
+/**
+ * Clear Spatial Scene per-photo choices
+ */
+export function clearSpatialSceneChoices(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SpatialSceneChoicesResponseDto;
+    }>("/admin/spatial-scene/choices", {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Count Spatial Scene per-photo choices
+ */
+export function getSpatialSceneChoices(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SpatialSceneChoicesResponseDto;
+    }>("/admin/spatial-scene/choices", {
+        ...opts
+    }));
 }
 /**
  * Search users
@@ -7089,6 +7223,49 @@ export function updateBulkAssetMetadata({ assetMetadataBulkUpsertDto }: {
     })));
 }
 /**
+ * Upload an asset as the request body
+ */
+export function uploadRawAsset({ duration, fileCreatedAt, fileModifiedAt, filename, isFavorite, key, livePhotoVideoId, metadata, slug, visibility, xImmichChecksum, body }: {
+    duration?: number;
+    fileCreatedAt: string;
+    fileModifiedAt: string;
+    filename: string;
+    isFavorite?: boolean;
+    key?: string;
+    livePhotoVideoId?: string;
+    metadata?: AssetMetadataUpsertItemDto[];
+    slug?: string;
+    visibility?: AssetVisibility;
+    xImmichChecksum?: string;
+    body: Blob;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AssetMediaResponseDto;
+    } | {
+        status: 201;
+        data: AssetMediaResponseDto;
+    }>(`/assets/raw${QS.query(QS.explode({
+        duration,
+        fileCreatedAt,
+        fileModifiedAt,
+        filename,
+        isFavorite,
+        key,
+        livePhotoVideoId,
+        metadata,
+        slug,
+        visibility
+    }))}`, {
+        ...opts,
+        method: "POST",
+        body,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "x-immich-checksum": xImmichChecksum
+        })
+    }));
+}
+/**
  * Resolve which of the caller's spaces show the given assets
  */
 export function getAssetSpaces({ assetSpacesDto }: {
@@ -7214,6 +7391,17 @@ export function viewAssetDepth({ id, key, slug }: {
         slug
     }))}`, {
         ...opts
+    }));
+}
+/**
+ * Refresh the depth map of a photo
+ */
+export function refreshAssetDepth({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/assets/${encodeURIComponent(id)}/depth`, {
+        ...opts,
+        method: "POST"
     }));
 }
 /**
@@ -7345,6 +7533,19 @@ export function downloadAsset({ download, edited, id, key, slug }: {
     }))}`, {
         ...opts
     }));
+}
+/**
+ * Choose whether Spatial Scene is offered on a photo
+ */
+export function updateAssetSpatialScene({ id, spatialSceneOfferDto }: {
+    id: string;
+    spatialSceneOfferDto: SpatialSceneOfferDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/assets/${encodeURIComponent(id)}/spatial-scene`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: spatialSceneOfferDto
+    })));
 }
 /**
  * View asset thumbnail
@@ -8021,6 +8222,19 @@ export function reassignFacesById({ id, faceDto }: {
     })));
 }
 /**
+ * Get face video frame
+ */
+export function getAssetFaceFrame({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/faces/${encodeURIComponent(id)}/frame`, {
+        ...opts
+    }));
+}
+/**
  * Remove a face sighting
  */
 export function removeAssetFaceSighting({ id, time }: {
@@ -8135,8 +8349,9 @@ export function getAssetFaceThumbnail({ id }: {
 /**
  * Get filtered map markers
  */
-export function getFilteredMapMarkers({ albumId, city, country, description, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, model, ocr, originalFileName, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
+export function getFilteredMapMarkers({ albumId, aspectClasses, city, country, description, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, model, ocr, originalFileName, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     city?: string;
     country?: string;
     description?: string;
@@ -8164,6 +8379,7 @@ export function getFilteredMapMarkers({ albumId, city, country, description, isF
         data: MapMarkerResponseDto[];
     }>(`/gallery/map/markers${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         city,
         country,
         description,
@@ -8884,7 +9100,7 @@ export function deletePeople({ peopleDeleteDto }: {
 /**
  * Get all people
  */
-export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, $type, withHidden, withSharedSpaces }: {
+export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, sortBy, $type, withHidden, withSharedSpaces }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
@@ -8894,6 +9110,7 @@ export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHi
     sharedById?: string;
     sharedWithId?: string;
     size?: number;
+    sortBy?: PeopleListSortBy;
     $type?: "person" | "pet";
     withHidden?: boolean;
     withSharedSpaces?: boolean;
@@ -8911,6 +9128,7 @@ export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHi
         sharedById,
         sharedWithId,
         size,
+        sortBy,
         "type": $type,
         withHidden,
         withSharedSpaces
@@ -8963,7 +9181,7 @@ export function detachScopedPerson({ detachScopedPersonDto }: {
 /**
  * Get people face statistics
  */
-export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, $type, withHidden, withSharedSpaces }: {
+export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, sortBy, $type, withHidden, withSharedSpaces }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
@@ -8973,6 +9191,7 @@ export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFav
     sharedById?: string;
     sharedWithId?: string;
     size?: number;
+    sortBy?: PeopleListSortBy;
     $type?: "person" | "pet";
     withHidden?: boolean;
     withSharedSpaces?: boolean;
@@ -8990,6 +9209,7 @@ export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFav
         sharedById,
         sharedWithId,
         size,
+        sortBy,
         "type": $type,
         withHidden,
         withSharedSpaces
@@ -9027,7 +9247,7 @@ export function mergeScopedPeople({ mergeScopedPeopleDto }: {
 /**
  * Get people statistics
  */
-export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, $type, withHidden, withSharedSpaces }: {
+export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, sortBy, $type, withHidden, withSharedSpaces }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
@@ -9037,6 +9257,7 @@ export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorit
     sharedById?: string;
     sharedWithId?: string;
     size?: number;
+    sortBy?: PeopleListSortBy;
     $type?: "person" | "pet";
     withHidden?: boolean;
     withSharedSpaces?: boolean;
@@ -9054,6 +9275,7 @@ export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorit
         sharedById,
         sharedWithId,
         size,
+        sortBy,
         "type": $type,
         withHidden,
         withSharedSpaces
@@ -9307,6 +9529,20 @@ export function updateRepresentativeFace({ id, representativeFaceUpdateDto }: {
         method: "PUT",
         body: representativeFaceUpdateDto
     })));
+}
+/**
+ * Choose representative face automatically
+ */
+export function chooseRepresentativeFaceAutomatically({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PersonResponseDto;
+    }>(`/people/${encodeURIComponent(id)}/representative-face/auto`, {
+        ...opts,
+        method: "POST"
+    }));
 }
 /**
  * Get person statistics
@@ -9747,8 +9983,9 @@ export function searchAssetStatistics({ statisticsSearchDto }: {
 /**
  * Retrieve search suggestions
  */
-export function getSearchSuggestions({ albumId, city, country, includeNull, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
+export function getSearchSuggestions({ albumId, aspectClasses, city, country, includeNull, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     city?: string;
     country?: string;
     includeNull?: boolean;
@@ -9775,6 +10012,7 @@ export function getSearchSuggestions({ albumId, city, country, includeNull, isFa
         data: string[];
     }>(`/search/suggestions${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         city,
         country,
         includeNull,
@@ -9802,8 +10040,9 @@ export function getSearchSuggestions({ albumId, city, country, includeNull, isFa
 /**
  * Retrieve dynamic filter suggestions
  */
-export function getFilterSuggestions({ albumId, city, country, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, withSharedSpaces }: {
+export function getFilterSuggestions({ albumId, aspectClasses, city, country, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, withSharedSpaces }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     city?: string;
     country?: string;
     isFavorite?: boolean;
@@ -9828,6 +10067,7 @@ export function getFilterSuggestions({ albumId, city, country, isFavorite, isInA
         data: FilterSuggestionsResponseDto;
     }>(`/search/suggestions/filters${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         city,
         country,
         isFavorite,
@@ -11083,6 +11323,30 @@ export function getSpacePersonFaceThumbnail({ faceId, id, personId }: {
     }));
 }
 /**
+ * Unfavorite a person in a shared space
+ */
+export function unfavoriteSpacePerson({ id, personId }: {
+    id: string;
+    personId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/shared-spaces/${encodeURIComponent(id)}/people/${encodeURIComponent(personId)}/favorite`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Favorite a person in a shared space
+ */
+export function favoriteSpacePerson({ id, personId }: {
+    id: string;
+    personId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/shared-spaces/${encodeURIComponent(id)}/people/${encodeURIComponent(personId)}/favorite`, {
+        ...opts,
+        method: "PUT"
+    }));
+}
+/**
  * Merge people in a shared space
  */
 export function mergeSpacePeople({ id, personId, sharedSpacePersonMergeDto }: {
@@ -11573,8 +11837,9 @@ export function tagAssets({ id, bulkIdsDto }: {
 /**
  * Get time bucket
  */
-export function getTimeBucket({ albumId, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, timeBucket, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
+export function getTimeBucket({ albumId, aspectClasses, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, timeBucket, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     bbox?: string;
     bucketSize?: TimeBucketSize;
     city?: string;
@@ -11621,6 +11886,7 @@ export function getTimeBucket({ albumId, bbox, bucketSize, city, country, descri
         data: TimeBucketAssetResponseDto;
     }>(`/timeline/bucket${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         bbox,
         bucketSize,
         city,
@@ -11668,8 +11934,9 @@ export function getTimeBucket({ albumId, bbox, bucketSize, city, country, descri
 /**
  * Get time bucket covers
  */
-export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, timeBuckets, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
+export function getTimeBucketCovers({ albumId, aspectClasses, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, timeBuckets, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     bbox?: string;
     bucketSize?: TimeBucketSize;
     city?: string;
@@ -11716,6 +11983,7 @@ export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, 
         data: TimeBucketCoverResponseDto[];
     }>(`/timeline/bucket-covers${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         bbox,
         bucketSize,
         city,
@@ -11763,8 +12031,9 @@ export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, 
 /**
  * Get time buckets
  */
-export function getTimeBuckets({ albumId, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
+export function getTimeBuckets({ albumId, aspectClasses, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     bbox?: string;
     bucketSize?: TimeBucketSize;
     city?: string;
@@ -11810,6 +12079,7 @@ export function getTimeBuckets({ albumId, bbox, bucketSize, city, country, descr
         data: TimeBucketsResponseDto[];
     }>(`/timeline/buckets${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         bbox,
         bucketSize,
         city,
@@ -12832,6 +13102,13 @@ export enum SourceType {
     Exif = "exif",
     Manual = "manual"
 }
+export enum AssetAspectClass {
+    Landscape = "landscape",
+    Square = "square",
+    Portrait = "portrait",
+    PanoramaWide = "panorama-wide",
+    PanoramaTall = "panorama-tall"
+}
 export enum MapMediaType {
     Image = "IMAGE",
     Video = "VIDEO"
@@ -12882,7 +13159,8 @@ export enum QueueName {
     StorageBackendMigration = "storageBackendMigration",
     Classification = "classification",
     QualityAnalysis = "qualityAnalysis",
-    SpatialScene = "spatialScene"
+    SpatialScene = "spatialScene",
+    PersonCover = "personCover"
 }
 export enum QueueCommand {
     Start = "start",
@@ -12904,6 +13182,10 @@ export enum MemoryType {
 export enum PartnerDirection {
     SharedBy = "shared-by",
     SharedWith = "shared-with"
+}
+export enum PeopleListSortBy {
+    Name = "name",
+    PhotoCount = "photoCount"
 }
 export enum PersonType {
     Person = "person",
@@ -12952,6 +13234,7 @@ export enum JobName {
     FacialRecognition = "FacialRecognition",
     FaceIdentityBackfill = "FaceIdentityBackfill",
     FaceIdentityMaintenanceAfterRecognition = "FaceIdentityMaintenanceAfterRecognition",
+    FaceIdentityCrossOwnerRepair = "FaceIdentityCrossOwnerRepair",
     FaceRepairScan = "FaceRepairScan",
     FaceSuggestionMaintenance = "FaceSuggestionMaintenance",
     PersonSuggestionScanQueueAll = "PersonSuggestionScanQueueAll",
@@ -13000,6 +13283,9 @@ export enum JobName {
     PetRecognition = "PetRecognition",
     SpatialSceneQueueAll = "SpatialSceneQueueAll",
     SpatialScene = "SpatialScene",
+    PersonCoverQueueAll = "PersonCoverQueueAll",
+    PersonCover = "PersonCover",
+    SpacePersonCover = "SpacePersonCover",
     AssetEncodeDataSaverVideoQueueAll = "AssetEncodeDataSaverVideoQueueAll",
     AssetEncodeDataSaverVideo = "AssetEncodeDataSaverVideo",
     WorkflowAssetTrigger = "WorkflowAssetTrigger",
@@ -13207,6 +13493,21 @@ export enum SyncEntityType {
     SharedSpaceAlbumAssetExifCreateV1 = "SharedSpaceAlbumAssetExifCreateV1",
     SharedSpaceAlbumAssetExifUpdateV1 = "SharedSpaceAlbumAssetExifUpdateV1",
     SharedSpaceAlbumAssetExifBackfillV1 = "SharedSpaceAlbumAssetExifBackfillV1",
+    SharedSpacePersonV1 = "SharedSpacePersonV1",
+    SharedSpacePersonBackfillV1 = "SharedSpacePersonBackfillV1",
+    SharedSpacePersonDeleteV1 = "SharedSpacePersonDeleteV1",
+    SharedSpaceAssetFaceCreateV1 = "SharedSpaceAssetFaceCreateV1",
+    SharedSpaceAssetFaceUpdateV1 = "SharedSpaceAssetFaceUpdateV1",
+    SharedSpaceAssetFaceBackfillV1 = "SharedSpaceAssetFaceBackfillV1",
+    SharedSpacePersonFaceV1 = "SharedSpacePersonFaceV1",
+    SharedSpacePersonFaceBackfillV1 = "SharedSpacePersonFaceBackfillV1",
+    SharedSpacePersonFaceDeleteV1 = "SharedSpacePersonFaceDeleteV1",
+    SharedSpacePersonAliasV1 = "SharedSpacePersonAliasV1",
+    SharedSpacePersonAliasDeleteV1 = "SharedSpacePersonAliasDeleteV1",
+    FaceIdentityFavoriteV1 = "FaceIdentityFavoriteV1",
+    FaceIdentityFavoriteDeleteV1 = "FaceIdentityFavoriteDeleteV1",
+    PersonIdentityV1 = "PersonIdentityV1",
+    PersonIdentityDeleteV1 = "PersonIdentityDeleteV1",
     SyncAckV1 = "SyncAckV1",
     SyncResetV1 = "SyncResetV1",
     SyncCompleteV1 = "SyncCompleteV1"
@@ -13260,7 +13561,12 @@ export enum SyncRequestType {
     SharedSpaceAlbumToAssetsV1 = "SharedSpaceAlbumToAssetsV1",
     SharedSpaceAlbumAssetsV1 = "SharedSpaceAlbumAssetsV1",
     SharedSpaceAlbumAssetExifsV1 = "SharedSpaceAlbumAssetExifsV1",
-    SharedSpaceAlbumHiddensV1 = "SharedSpaceAlbumHiddensV1"
+    SharedSpaceAlbumHiddensV1 = "SharedSpaceAlbumHiddensV1",
+    SharedSpacePeopleV1 = "SharedSpacePeopleV1",
+    SharedSpaceAssetFacesV1 = "SharedSpaceAssetFacesV1",
+    SharedSpacePersonFacesV1 = "SharedSpacePersonFacesV1",
+    SharedSpacePersonAliasesV1 = "SharedSpacePersonAliasesV1",
+    SpacePersonFavoritesV1 = "SpacePersonFavoritesV1"
 }
 export enum TimeBucketSize {
     Year = "year",

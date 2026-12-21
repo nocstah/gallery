@@ -1,5 +1,6 @@
 import { timeBeforeShowLoadingSpinner } from '#lib/constants.ts';
 import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import { peopleSearchDebounceMs } from '#lib/gallery/people/people-search-request.ts';
 import { createPeopleSearch } from '#lib/gallery/people/people-search.ts';
 import type { PersonResponseDto } from '@immich/sdk';
 
@@ -19,6 +20,7 @@ const deferred = () => {
 };
 
 beforeEach(() => {
+  vi.useFakeTimers();
   sdkMock.searchPerson.mockReset();
 });
 afterEach(() => vi.useRealTimers());
@@ -32,8 +34,12 @@ describe('people search', () => {
     const search = createPeopleSearch(events);
     sdkMock.searchPerson.mockResolvedValueOnce(batch(count)).mockResolvedValueOnce([rowan]);
 
-    await search.search('R', { withSharedSpaces, numberPeopleToSearch: 5 });
-    await search.search('Rowan', { withSharedSpaces, numberPeopleToSearch: 5 });
+    const first = search.search('R', { withSharedSpaces, numberPeopleToSearch: 5 });
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await first;
+    const second = search.search('Rowan', { withSharedSpaces, numberPeopleToSearch: 5 });
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await second;
 
     expect(sdkMock.searchPerson).toHaveBeenCalledTimes(2);
     expect(sdkMock.searchPerson).toHaveBeenLastCalledWith(
@@ -48,7 +54,9 @@ describe('people search', () => {
     const search = createPeopleSearch(events);
     sdkMock.searchPerson.mockResolvedValue([person('Robin'), rowan]);
 
-    await search.search('Ro', { withSharedSpaces: true });
+    const first = search.search('Ro', { withSharedSpaces: true });
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await first;
     await search.search('Rowan', { withSharedSpaces: true });
     expect(sdkMock.searchPerson).toHaveBeenCalledTimes(1);
     expect(events.onResults).toHaveBeenLastCalledWith([rowan]);
@@ -60,8 +68,12 @@ describe('people search', () => {
   it('fetches again when the search scope changes', async () => {
     const search = createPeopleSearch(callbacks());
     sdkMock.searchPerson.mockResolvedValue([rowan]);
-    await search.search('Ro');
-    await search.search('Rowan', { withSharedSpaces: true });
+    const first = search.search('Ro');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await first;
+    const second = search.search('Rowan', { withSharedSpaces: true });
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await second;
     expect(sdkMock.searchPerson).toHaveBeenCalledTimes(2);
   });
 
@@ -71,8 +83,11 @@ describe('people search', () => {
     const old = deferred();
     sdkMock.searchPerson.mockReturnValueOnce(old.promise).mockResolvedValueOnce([rowan]);
     const pending = search.search('R', { withSharedSpaces: true });
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
     const signal = sdkMock.searchPerson.mock.calls[0][1]?.signal;
-    await search.search('Rowan', { withSharedSpaces: true });
+    const next = search.search('Rowan', { withSharedSpaces: true });
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await next;
     expect(signal?.aborted).toBe(true);
     old.resolve(batch(50));
     await pending;
@@ -82,14 +97,15 @@ describe('people search', () => {
   });
 
   it('keeps the current loading state and cancellation when an old request finishes', async () => {
-    vi.useFakeTimers();
     const events = callbacks();
     const search = createPeopleSearch(events);
     const old = deferred();
     const current = deferred();
     sdkMock.searchPerson.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
     const first = search.search('R');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
     const second = search.search('Rowan');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
     old.reject(new DOMException('Aborted', 'AbortError'));
     await first;
     await vi.advanceTimersByTimeAsync(timeBeforeShowLoadingSpinner);
@@ -109,8 +125,11 @@ describe('people search', () => {
     const search = createPeopleSearch(events);
     const old = deferred();
     sdkMock.searchPerson.mockResolvedValueOnce([rowan]).mockReturnValueOnce(old.promise);
-    await search.search('Ro');
+    const first = search.search('Ro');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await first;
     const pending = search.search('Alice');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
     await search.search('Rowan');
     old.resolve([person('Alice')]);
     await pending;
@@ -125,13 +144,18 @@ describe('people search', () => {
       .mockResolvedValueOnce([rowan])
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValueOnce([rowan]);
-    await search.search('Ro');
+    const first = search.search('Ro');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await first;
     const work = search.search('Alice');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
     search.reset();
     pending.resolve([person('Alice')]);
     await work;
     expect(events.onResults).toHaveBeenLastCalledWith([]);
-    await search.search('Rowan');
+    const third = search.search('Rowan');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await third;
     expect(sdkMock.searchPerson).toHaveBeenCalledTimes(3);
     expect(events.onResults).toHaveBeenLastCalledWith([rowan]);
   });
@@ -140,7 +164,9 @@ describe('people search', () => {
     const events = callbacks();
     const error = new Error('Offline');
     sdkMock.searchPerson.mockRejectedValue(error);
-    await createPeopleSearch(events).search('Rowan');
+    const work = createPeopleSearch(events).search('Rowan');
+    await vi.advanceTimersByTimeAsync(peopleSearchDebounceMs);
+    await work;
     expect(events.onError).toHaveBeenCalledWith(error);
     expect(events.onLoading).toHaveBeenLastCalledWith(false);
   });

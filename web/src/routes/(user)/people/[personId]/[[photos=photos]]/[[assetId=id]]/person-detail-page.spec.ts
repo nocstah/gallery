@@ -402,6 +402,44 @@ describe('Person detail page', () => {
     );
   });
 
+  // #1366: the rename waits for the merge lookup, and a failed lookup still saves the name.
+  it('waits for the merge lookup to return before saving the new name', async () => {
+    let finishLookup!: (people: PersonResponseDto[]) => void;
+    sdkMock.searchPerson.mockReturnValue(new Promise((resolve) => (finishLookup = resolve)));
+    sdkMock.updatePerson.mockResolvedValue(makePerson({ name: 'Bob' }));
+
+    renderPage();
+    await userEvent.click(screen.getByTitle('edit_name'));
+    const input = screen.getByPlaceholderText('add_a_name');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Bob{Enter}');
+
+    expect(sdkMock.updatePerson).not.toHaveBeenCalled();
+
+    finishLookup([]);
+    await waitFor(() =>
+      expect(sdkMock.updatePerson).toHaveBeenCalledWith({ id: 'person-1', personUpdateDto: { name: 'Bob' } }),
+    );
+  });
+
+  it('saves the new name when the merge lookup fails', async () => {
+    sdkMock.searchPerson.mockRejectedValue(new Error('timeout'));
+    sdkMock.updatePerson.mockResolvedValue(makePerson({ name: 'Bob' }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    renderPage();
+    await userEvent.click(screen.getByTitle('edit_name'));
+    const input = screen.getByPlaceholderText('add_a_name');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Bob{Enter}');
+
+    await waitFor(() =>
+      expect(sdkMock.updatePerson).toHaveBeenCalledWith({ id: 'person-1', personUpdateDto: { name: 'Bob' } }),
+    );
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+
   it('searches merge candidates with shared spaces enabled', async () => {
     renderPage();
 
@@ -591,6 +629,20 @@ describe('Person detail page', () => {
     expect(screen.queryByText('select_representative_face')).not.toBeInTheDocument();
   });
 
+  it('does not invite a space viewer to name a person they cannot edit', async () => {
+    mockSpaceRoles({ 'viewer-space-detail': SharedSpaceRole.Viewer });
+    renderPage({
+      person: makePerson({
+        name: '',
+        primaryProfile: { type: Type.SpacePerson, id: 'space-person-1', spaceId: 'viewer-space-detail' },
+      }),
+    });
+
+    await waitFor(() => expect(queryClient.getQueryData(spacesQueryKey)).toBeDefined());
+    expect(screen.queryByText('add_a_name')).not.toBeInTheDocument();
+    expect(screen.getByText('unknown')).toBeInTheDocument();
+  });
+
   it('hides the merge option for a space-primary person the actor cannot edit', async () => {
     mockSpaceRoles({ 'viewer-space-detail-merge-gate': SharedSpaceRole.Viewer });
     renderPage({
@@ -665,9 +717,12 @@ describe('Person detail page', () => {
     await userEvent.click(screen.getByTitle('edit_name'));
     await userEvent.type(screen.getByPlaceholderText('add_a_name'), 'Norg');
 
-    expect(sdkMock.searchPerson).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'N', withSharedSpaces: true }),
-      expect.anything(),
+    // The search waits for the typing pause (#1366), so it sends the whole typed name once.
+    await vi.waitFor(() =>
+      expect(sdkMock.searchPerson).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Norg', withSharedSpaces: true }),
+        expect.anything(),
+      ),
     );
     const suggestion = await screen.findByRole('menuitem', { name: 'Norgy' });
     expect(suggestion.querySelector('img')?.getAttribute('src')).toContain(
@@ -926,7 +981,8 @@ describe('the person in the bar', () => {
     expect(screen.getByRole('button', { name: 'merge_people' })).toBeInTheDocument();
   });
 
-  it('shows no heart for a space person, who has no favourite state', () => {
+  it('shows the heart for a space person and favourites via favoriteSpacePerson', async () => {
+    sdkMock.favoriteSpacePerson.mockResolvedValue(undefined as never);
     renderPage({
       person: makePerson({
         id: 'space-person-1',
@@ -934,8 +990,10 @@ describe('the person in the bar', () => {
       }),
     });
 
-    expect(screen.queryByRole('button', { name: 'to_favorite', pressed: false })).not.toBeInTheDocument();
-    expect(screen.queryByText('to_favorite')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'to_favorite', pressed: false }));
+    await waitFor(() =>
+      expect(sdkMock.favoriteSpacePerson).toHaveBeenCalledWith({ id: 'space-heart', personId: 'space-person-1' }),
+    );
   });
 });
 

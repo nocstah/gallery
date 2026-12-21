@@ -10,6 +10,7 @@ const REQUIRED_KEYS = [
   'add_all_search_results',
   'preparing_assets',
   'spaces_hidden_too_many_assets',
+  'spaces_skipped_unshareable_assets',
 ];
 
 const load = async (locale: string): Promise<Record<string, unknown>> =>

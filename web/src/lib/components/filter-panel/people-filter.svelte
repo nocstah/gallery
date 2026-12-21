@@ -1,6 +1,7 @@
 <script lang="ts">
   import { peopleRanking } from '#lib/managers/people-ranking.svelte.ts';
   import { bestMatchFirst } from '#lib/utils/people-order.ts';
+  import { normalizeSearchString } from '#lib/utils/string-utils.ts';
   import { Icon } from '@immich/ui';
   import { mdiMagnify } from '@mdi/js';
   import { onMount } from 'svelte';
@@ -50,14 +51,14 @@
   // waits for the order (2 s at most), so no row moves under the reader's eyes once it shows.
   onMount(() => void peopleRanking.load());
   const ranked = $derived(peopleRanking.order(people));
+  let normalizedQuery = $derived(normalizeSearchString(searchQuery));
   let filteredPeople = $derived.by(() => {
-    const query = searchQuery.trim();
-    if (!query) {
+    if (!normalizedQuery) {
       return ranked;
     }
     return bestMatchFirst(
-      ranked.filter((p) => p.name.toLowerCase().includes(query.toLowerCase())),
-      query,
+      ranked.filter((p) => normalizeSearchString(p.name).includes(normalizedQuery)),
+      searchQuery.trim(),
     );
   });
 
@@ -68,7 +69,7 @@
     if (!peopleRanking.settled) {
       return [];
     }
-    if (searchQuery.trim() || showAll) {
+    if (normalizedQuery || showAll) {
       return filteredPeople;
     }
 
@@ -211,7 +212,7 @@
     {/each}
 
     <!-- Show more link -->
-    {#if !showAll && remainingCount > 0 && !searchQuery.trim()}
+    {#if !showAll && remainingCount > 0 && !normalizedQuery}
       <button
         type="button"
         class="py-1 text-xs font-medium text-immich-primary dark:text-immich-dark-primary"

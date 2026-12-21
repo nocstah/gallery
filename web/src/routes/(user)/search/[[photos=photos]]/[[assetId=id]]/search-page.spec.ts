@@ -565,6 +565,7 @@ describe('Search page in the shell', () => {
       'Filename',
       'Description',
       'OCR',
+      'Full path or folder',
     ]);
     await user.click(screen.getByRole('menuitemradio', { name: 'OCR' }));
 

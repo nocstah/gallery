@@ -342,15 +342,17 @@
       ? $t(mediaQueryManager.maxMd ? 'cmdk_ask_placeholder_short' : 'cmdk_ask_placeholder')
       : $t(mediaQueryManager.maxMd ? 'cmdk_placeholder_short' : 'cmdk_placeholder'),
   );
-  // Progress stripe: only show after a 200ms grace window. A clean setTimeout
-  // pattern — the effect fires on every batchInFlight transition and the cleanup
-  // cancels any pending stripe when the batch settles before the 200ms mark.
-  // Fast batches never flash the stripe because the cleanup runs before the timer.
+  // Progress stripe: only show after a 200ms grace window counted from when the batch's
+  // requests actually go out. During the debounce `batchInFlight` is already true but
+  // `batchInFlightStartedAt` is +Infinity (nothing fired), so no timer is armed then; at
+  // 300ms of debounce the stripe would otherwise flash on every query (#1240). The cleanup
+  // cancels a pending stripe when the batch settles before the 200ms mark.
   let stripeArmed = $state(false);
   let stripeTimer: ReturnType<typeof setTimeout> | null = null;
 
   $effect(() => {
-    if (!manager.batchInFlight) {
+    const startedAt = manager.batchInFlightStartedAt;
+    if (!manager.batchInFlight || !Number.isFinite(startedAt)) {
       return;
     }
 

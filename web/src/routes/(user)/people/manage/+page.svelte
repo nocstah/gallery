@@ -5,10 +5,10 @@
     VisibilitySaveResult,
   } from '#lib/components/people/people-types.ts';
   import PeopleVisibilityModal from '#lib/components/people/people-visibility-modal.svelte';
+  import { peopleSortManager } from '#lib/gallery/managers/people-sort-manager.svelte.ts';
   import { visibilitiesDone } from '#lib/services/person.service.ts';
   import { getPeopleThumbnailUrl } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
-  import { sortInPeopleOrder } from '#lib/utils/people-order.ts';
   import { getAllPeople, updatePeople, type PersonResponseDto } from '@immich/sdk';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
@@ -20,15 +20,14 @@
 
   const { data }: Props = $props();
 
-  // Local Omarchy layer: in the People page's order (utils/people-order), set once as they load, so showing or hiding
-  // someone never moves their tile
-  let people = $derived(sortInPeopleOrder(data.people.people));
+  let people = $derived(data.people.people);
   const totalPeopleCount = $derived(data.people.total);
   let nextPage = $state(data.people.hasNextPage ? 2 : null);
   let loading = $state(false);
+  let sortedPeople = $derived(peopleSortManager.sort(people));
 
   const visibilityPeople: VisibilityPerson[] = $derived(
-    people.map((person) => ({
+    sortedPeople.map((person) => ({
       id: person.id,
       displayName: person.name,
       thumbnailUrl: getPeopleThumbnailUrl(person),
@@ -67,7 +66,7 @@
     loading = true;
     try {
       const { people: newPeople, hasNextPage } = await getAllPeople({ withHidden: true, page: nextPage });
-      people = people.concat(sortInPeopleOrder(newPeople));
+      people = people.concat(newPeople);
       nextPage = hasNextPage ? nextPage + 1 : null;
     } catch (error) {
       handleError(error, $t('errors.failed_to_load_people'));

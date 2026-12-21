@@ -54,6 +54,7 @@
     metadata: 'search_by_filename',
     description: 'search_by_description',
     ocr: 'search_by_ocr',
+    fullPath: 'search_by_full_path',
   };
 
   let field = $state<HTMLInputElement>();

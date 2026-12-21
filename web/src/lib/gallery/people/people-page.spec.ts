@@ -14,6 +14,7 @@ import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { getAnimateMock } from '#test/kioku/mocks/animate.mock.ts';
 import { getIntersectionObserverMock } from '#test/kioku/mocks/intersection-observer.mock.ts';
 import {
+  PeopleListSortBy,
   RepresentativeFaceSource,
   SharedSpaceRole,
   Type,
@@ -444,7 +445,41 @@ describe('Global people page', () => {
       page: 1,
       size: PEOPLE_PAGE_SIZE,
       $type: undefined,
+      sortBy: PeopleListSortBy.PhotoCount,
     });
+  });
+
+  const nameValues = () =>
+    screen.getAllByPlaceholderText('add_a_name').map((input) => (input as HTMLInputElement).value);
+
+  // #1417: the order is applied by the server before it pages. Switching it has to start over from
+  // page 1, or the grid keeps the first page of the old order and appends the new order after it.
+  it('reloads the first page in the new order when the sort changes', async () => {
+    renderPage([
+      makePerson({ id: 'named-z', name: 'Zoe', numberOfAssets: 99 }),
+      makePerson({ id: 'named-a', name: 'Alice', numberOfAssets: 1 }),
+    ]);
+    sdkMock.getAllPeople.mockResolvedValue({
+      people: [makePerson({ id: 'named-a', name: 'Alice', numberOfAssets: 1 })],
+      total: 1,
+      hidden: 0,
+      hasNextPage: false,
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'sort_people_most_photos' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'name' }));
+
+    await waitFor(() => {
+      expect(sdkMock.getAllPeople).toHaveBeenLastCalledWith({
+        withHidden: true,
+        withSharedSpaces: true,
+        page: 1,
+        size: PEOPLE_PAGE_SIZE,
+        $type: undefined,
+        sortBy: PeopleListSortBy.Name,
+      });
+    });
+    await waitFor(() => expect(nameValues()).toEqual(['Alice']));
   });
 
   it('falls back to the default order when the stored preference is corrupt', () => {
@@ -930,8 +965,32 @@ describe('Global people page', () => {
     expect(screen.getByText('Shared Alice')).toBeInTheDocument();
   });
 
-  it('keeps personal actions off shared-space-only rows', async () => {
-    mockSpaceRole('space-1', SharedSpaceRole.Editor);
+  it.each([SharedSpaceRole.Editor, SharedSpaceRole.Viewer])(
+    'offers only favorite on shared-space-only rows, whatever the space role (%s)',
+    async (role) => {
+      mockSpaceRole('space-1', role);
+      const { baseElement } = renderPage([
+        makePerson({
+          id: 'space-person-1',
+          name: 'Shared Alice',
+          isFavorite: undefined,
+          primaryProfile: { type: Type.SpacePerson, id: 'space-person-1', spaceId: 'space-1' },
+        }),
+      ]);
+
+      await fireEvent.mouseEnter(baseElement.querySelector('[role="group"]')!);
+      await fireEvent.click(screen.getByLabelText('show_person_options'));
+
+      expect(screen.getByText('to_favorite')).toBeInTheDocument();
+      expect(screen.queryByText('hide_person')).not.toBeInTheDocument();
+      expect(screen.queryByText('set_date_of_birth')).not.toBeInTheDocument();
+      expect(screen.queryByText('merge_people')).not.toBeInTheDocument();
+    },
+  );
+
+  it('favorites a shared-space-only row through the space endpoint', async () => {
+    mockSpaceRole('space-1', SharedSpaceRole.Viewer);
+    sdkMock.favoriteSpacePerson.mockResolvedValue(undefined as never);
     const { baseElement } = renderPage([
       makePerson({
         id: 'space-person-1',
@@ -942,11 +1001,16 @@ describe('Global people page', () => {
     ]);
 
     await fireEvent.mouseEnter(baseElement.querySelector('[role="group"]')!);
+    await fireEvent.click(screen.getByLabelText('show_person_options'));
+    await fireEvent.click(screen.getByText('to_favorite'));
 
-    expect(await screen.findByDisplayValue('Shared Alice')).toHaveAttribute('placeholder', 'add_a_name');
-    expect(screen.queryByLabelText('show_person_options')).not.toBeInTheDocument();
-    expect(screen.queryByText('to_favorite')).not.toBeInTheDocument();
-    expect(screen.queryByText('hide_person')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(sdkMock.favoriteSpacePerson).toHaveBeenCalledExactlyOnceWith({
+        id: 'space-1',
+        personId: 'space-person-1',
+      }),
+    );
+    expect(sdkMock.updatePerson).not.toHaveBeenCalled();
   });
 
   it('restores the second page before scrolling back to a face', async () => {
@@ -989,8 +1053,8 @@ describe('Global people page', () => {
     renderPage([makePerson()], null, true);
     await waitFor(() => expect(scroll).toHaveBeenCalledWith({ top: 5200, behavior: 'instant' }));
     expect(sdkMock.getAllPeople.mock.calls.map(([request]) => request)).toEqual([
-      { withHidden: true, withSharedSpaces: true, page: 2, size: PEOPLE_PAGE_SIZE, $type: 'pet' },
-      { withHidden: true, withSharedSpaces: true, page: 3, size: PEOPLE_PAGE_SIZE, $type: 'pet' },
+      { withHidden: true, withSharedSpaces: true, page: 2, size: PEOPLE_PAGE_SIZE, $type: 'pet', sortBy: 'photoCount' },
+      { withHidden: true, withSharedSpaces: true, page: 3, size: PEOPLE_PAGE_SIZE, $type: 'pet', sortBy: 'photoCount' },
     ]);
     screen.getByTestId('people-scroll').scrollTop = 5800;
     navigatingMock.to = { url: new URL('http://localhost/people/p3') };
@@ -1064,6 +1128,7 @@ describe('Global people page', () => {
         withSharedSpaces: true,
         page: 2,
         size: PEOPLE_PAGE_SIZE,
+        sortBy: PeopleListSortBy.PhotoCount,
       });
     });
 
@@ -1109,6 +1174,64 @@ describe('Global people page', () => {
     expect(screen.getAllByPlaceholderText('add_a_name')).toHaveLength(4);
   });
 
+  // A next page requested in the old order can answer after the order changed. Its rows belong to
+  // the old order and its page number to the old paging: applying it would append stale rows and
+  // skip page 2 of the new order.
+  it('drops a next page that answers after the sort changed', async () => {
+    let answerStalePage!: (value: Awaited<ReturnType<typeof sdkMock.getAllPeople>>) => void;
+    sdkMock.getAllPeople
+      .mockImplementationOnce(() => new Promise((resolve) => (answerStalePage = resolve)))
+      .mockResolvedValueOnce({
+        // As long as the page it replaces, so only the grid's list key tells it the list changed.
+        people: [
+          makePerson({ id: 'p3', name: 'Carol', numberOfAssets: 3 }),
+          makePerson({ id: 'p5', name: 'Erin', numberOfAssets: 1 }),
+        ],
+        total: 4,
+        hidden: 0,
+        hasNextPage: true,
+      })
+      .mockResolvedValueOnce({
+        people: [makePerson({ id: 'p4', name: 'Dave', numberOfAssets: 2 })],
+        total: 4,
+        hidden: 0,
+        hasNextPage: false,
+      });
+
+    const { intersect } = renderPaginatedPage();
+    await intersect();
+    await waitFor(() => expect(sdkMock.getAllPeople).toHaveBeenCalledTimes(1));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'sort_people_most_photos' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'name' }));
+    await waitFor(() => expect(screen.getByDisplayValue('Carol')).toBeInTheDocument());
+
+    answerStalePage({
+      people: [makePerson({ id: 'stale', name: 'Stale', numberOfAssets: 9 })],
+      total: 4,
+      hidden: 0,
+      hasNextPage: true,
+    });
+
+    // No new intersection: the sentinel never left the view. The grid has to check it again by
+    // itself once the new page 1 has landed.
+    await waitFor(() => expect(screen.getByDisplayValue('Dave')).toBeInTheDocument());
+    expect(sdkMock.getAllPeople).toHaveBeenLastCalledWith({
+      withHidden: true,
+      withSharedSpaces: true,
+      page: 2,
+      size: PEOPLE_PAGE_SIZE,
+      $type: undefined,
+      sortBy: PeopleListSortBy.Name,
+    });
+    expect(sdkMock.getAllPeople).toHaveBeenCalledTimes(3);
+    expect(screen.getAllByPlaceholderText('add_a_name').map((input) => (input as HTMLInputElement).value)).toEqual([
+      'Carol',
+      'Dave',
+      'Erin',
+    ]);
+  });
+
   it('releases the in-flight guard so scrolling keeps paging past the second page', async () => {
     // The guard must gate concurrent requests for the SAME page without wedging the cascade.
     sdkMock.getAllPeople
@@ -1137,6 +1260,7 @@ describe('Global people page', () => {
       withSharedSpaces: true,
       page: 3,
       size: PEOPLE_PAGE_SIZE,
+      sortBy: PeopleListSortBy.PhotoCount,
     });
     expect(screen.getAllByPlaceholderText('add_a_name')).toHaveLength(4);
   });

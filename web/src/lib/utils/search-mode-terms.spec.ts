@@ -10,8 +10,9 @@ import {
 
 describe('search mode terms', () => {
   it('offers the palette modes that search by a text, in the palette order', () => {
-    expect(textSearchModes).toEqual(['smart', 'metadata', 'description', 'ocr']);
+    expect(textSearchModes).toEqual(['smart', 'metadata', 'description', 'ocr', 'fullPath']);
     expect(isTextSearchMode('ocr')).toBe(true);
+    expect(isTextSearchMode('fullPath')).toBe(true);
     expect(isTextSearchMode('ask')).toBe(false);
     expect(isTextSearchMode(undefined)).toBe(false);
   });
@@ -22,16 +23,19 @@ describe('search mode terms', () => {
       metadata: 'originalFileName',
       description: 'description',
       ocr: 'ocr',
+      fullPath: 'originalPath',
     });
     expect(fieldSearchTerms('metadata', 'IMG_1')).toEqual({ originalFileName: 'IMG_1' });
     expect(fieldSearchTerms('description', 'Sapa')).toEqual({ description: 'Sapa' });
     expect(fieldSearchTerms('ocr', 'Latte')).toEqual({ ocr: 'Latte' });
+    expect(fieldSearchTerms('fullPath', '/trips/sapa')).toEqual({ originalPath: '/trips/sapa' });
   });
 
   it('reads the mode and text a search uses, or none for a search by filters only', () => {
     expect(getSearchModeText({ query: 'beach' })).toEqual({ mode: 'smart', text: 'beach' });
     expect(getSearchModeText({ ocr: 'invoice' })).toEqual({ mode: 'ocr', text: 'invoice' });
     expect(getSearchModeText({ originalFileName: 'IMG' })).toEqual({ mode: 'metadata', text: 'IMG' });
+    expect(getSearchModeText({ originalPath: '/trips/sapa' })).toEqual({ mode: 'fullPath', text: '/trips/sapa' });
     expect(getSearchModeText({ query: '  ' })).toBeUndefined();
     expect(getSearchModeText({})).toBeUndefined();
   });

@@ -8,7 +8,7 @@
   import PlaceTile from '#lib/components/places/PlaceTile.svelte';
   import SingleGridRow from '#lib/components/shared-components/SingleGridRow.svelte';
   import Portal from '#lib/elements/Portal.svelte';
-  import { peopleViewSettings } from '#lib/gallery/stores/preferences.store.ts';
+  import { peopleSortManager } from '#lib/gallery/managers/people-sort-manager.svelte.ts';
   import { workspaceGap } from '#lib/managers/VirtualScrollManager/VirtualScrollManager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -23,7 +23,6 @@
   import { lazyComponent } from '#lib/utils/lazy-component.svelte.ts';
   import { memoryCardLine, type MemoryCard as MemoryCardModel } from '#lib/utils/memory-cards.ts';
   import { memoryCover } from '#lib/utils/memory-title.ts';
-  import { sortPeople } from '#lib/utils/people-utils.ts';
   import { rankPlaces, type PlaceKey } from '#lib/utils/place-stats.ts';
   import { pxOf } from '#lib/utils/review-grid.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
@@ -55,14 +54,14 @@
   let recents = $derived(
     getFieldItems(data.explore, 'createdAt').sort((a, b) => new Date(b.value).getTime() - new Date(a.value).getTime()),
   );
-
   // Local Omarchy layer: Explore's rows in the Places, People and Memories pages' own order (DESIGN.md, Explore), each
   // on the page's one gutter under a heading of the section-label style with View all at its end. Upstream listed the
   // people by name and the places by the first twelve names with five photos, dimmed, and the memories as the server
   // made them, one card per rule and day.
 
-  // the people as the People page orders them (its sort: favourites first, then the most photos by default)
-  let people = $state(sortPeople(data.people.people, $peopleViewSettings.sortBy));
+  // the people as the People page orders them (its saved sort: favourites first, then the most photos by default)
+  let people = $state(data.people.people);
+  let sortedPeople = $derived(peopleSortManager.sort(people));
 
   // the places that hold the most photos, as the Places page orders them (managers/place-stats, which the two share):
   // the row waits for the counts (a moment at most) and keeps the order it first took
@@ -283,7 +282,7 @@
           class="grid {lines.people > 1 ? '' : 'grid-flow-col'} grid-auto-fill-20 gap-x-4 gap-y-6 md:grid-auto-fill-28"
         >
           {#snippet children({ itemCount })}
-            {#each people.slice(0, itemCount * lines.people) as person (person.id)}
+            {#each sortedPeople.slice(0, itemCount * lines.people) as person (person.id)}
               <a href={getPersonHref(person)} class="text-center">
                 <div class="@container relative">
                   <ImageThumbnail

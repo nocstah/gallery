@@ -24,7 +24,7 @@ vi.mock('#lib/utils/curator.ts', async (importOriginal) => ({
   curator: { ask: vi.fn(), warmAsk: vi.fn(() => Promise.resolve({ warming: true })) },
 }));
 
-const TEXT_MODES = ['smart', 'metadata', 'description', 'ocr'];
+const TEXT_MODES = ['smart', 'metadata', 'description', 'ocr', 'fullPath'];
 
 beforeEach(() => {
   resetLibraryContext();

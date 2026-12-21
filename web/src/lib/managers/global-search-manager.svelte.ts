@@ -4,6 +4,14 @@
 // Do not import `#lib/managers/search-manager.svelte.ts` — that is upstream's dormant manager.
 import { createFilterState, type FilterState } from '#lib/components/filter-panel/filter-panel.ts';
 import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+import {
+  SEARCH_MODES,
+  buildFullPathSearchTerms,
+  buildFullPathSearchUrl,
+  parsePaletteDraft,
+  parsePaletteScope,
+  type PaletteSearchMode,
+} from '#lib/gallery/search/full-path-search.ts';
 import { isLibrarySpace } from '#lib/managers/album-folders.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
@@ -54,6 +62,7 @@ import {
   searchPerson,
   searchPlaces,
   searchSmart,
+  searchUsers,
   type AlbumNameDto,
   type AssetResponseDto,
   type MetadataSearchDto,
@@ -69,13 +78,7 @@ import { get } from 'svelte/store';
 import { browser } from '$app/env';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import {
-  parseScope,
-  personMatchComparator,
-  personSuggestionsComparator,
-  type ParsedQuery,
-  type Scope,
-} from './cmdk-prefix';
+import { personMatchComparator, personSuggestionsComparator, type ParsedQuery, type Scope } from './cmdk-prefix';
 import { commandContextManager } from './command-context-manager.svelte';
 import { COMMAND_ITEMS, isAlmostExactCommandMatch, type CommandItem } from './command-items';
 import { monthJumpParam, parseMonthJump, type MonthJump } from './month-jump';
@@ -86,7 +89,8 @@ const currentPageUrl = () => new URL(page.url.href);
 
 // Local Omarchy layer: 'ask' puts the question to Curator (lib/utils/curator.ts), which answers with Gallery's own
 // searches; Enter opens the answer page (routes/(user)/ask).
-export type SearchMode = 'smart' | 'metadata' | 'description' | 'ocr' | 'ask';
+export type SearchMode = PaletteSearchMode | 'ask';
+const toPaletteMode = (mode: SearchMode): PaletteSearchMode => (mode === 'ask' ? 'smart' : mode);
 export type SearchPresentation = 'modal' | 'dropdown';
 
 export type ProviderStatus<T = unknown> =
@@ -159,7 +163,7 @@ function selectedChoiceFromLiveChoice(
 type TopSearchMatch = { id: 'top-search'; query: string; rawQuery: string };
 type SearchBelowTopMatch = { id: 'top-search-below'; query: string; rawQuery: string };
 
-const VALID_MODES: ReadonlySet<SearchMode> = new Set(['smart', 'metadata', 'description', 'ocr', 'ask']);
+const VALID_MODES: ReadonlySet<SearchMode> = new Set([...SEARCH_MODES, 'ask']);
 // Local Omarchy layer: the palette's modes in its order, Ask last (Curator's owner's only: see `modes`)
 const PALETTE_MODES: readonly SearchMode[] = [...textSearchModes, 'ask'];
 // Local Omarchy layer: Ask puts the question to Curator's local models, for Curator's owner only (utils/curator's
@@ -174,10 +178,16 @@ const SPACES_TOP_N = 5;
 // Local Omarchy layer: bare @ asks for everyone the People page lists (the server's most at once, named people first),
 // so its ten are the People page's first ten in its order
 const PEOPLE_SUGGESTIONS_PAGE = 1000;
+/** A palette tag: `isOthers` marks a tag owned by someone else, `ownerName` names them when the server says (#915). */
+export type PaletteTag = TagResponseDto & { isOthers?: boolean; ownerName?: string };
 // Per-provider fetch timeout. Smart search on CPU-only ML (e.g. Mac mini M1) can
 // take 6–8s for text encode; 15s gives cold-cache runs headroom without stranding
 // a stuck fetch indefinitely.
 const PROVIDER_TIMEOUT_MS = 15_000;
+
+// How long typing must pause before the palette queries the server. Every batch runs a
+// smart-search CLIP encode, so a short pause sent one query per keystroke (#1240).
+export const SEARCH_DEBOUNCE_MS = 300;
 // Narrow literal type so it can be assigned to both `ProviderStatus<unknown>` and
 // `ProviderStatus<NavigationItem>` without the generic T widening fighting the assignment.
 // Frozen so a future engineer cannot accidentally mutate the shared reference and
@@ -362,7 +372,7 @@ export class GlobalSearchManager {
   get modes(): readonly SearchMode[] {
     return asks() ? PALETTE_MODES : textSearchModes;
   }
-  parsedQuery = $derived<ParsedQuery>(parseScope(this.query));
+  parsedQuery = $derived<ParsedQuery>(parsePaletteScope(this.query, toPaletteMode(this.mode)));
   scope = $derived<Scope>(this.parsedQuery.scope);
   payload = $derived<string>(this.parsedQuery.payload);
   typedSearchDisplayTokens = $state<TypedSearchDisplayToken[]>([]);
@@ -476,12 +486,12 @@ export class GlobalSearchManager {
   at debounce-fire time, not setQuery time — the debounce would eat most of the
   component-side 200ms grace window otherwise.
   */
-  private _batchInFlightStartedAt = 0;
+  private _batchInFlightStartedAt = $state(0);
   get batchInFlightStartedAt() {
     return this._batchInFlightStartedAt;
   }
 
-  private tagsCache: TagResponseDto[] | null = null;
+  private tagsCache: PaletteTag[] | null = null;
   private tagsDisabled = false;
   private storageListener?: (e: StorageEvent) => void;
   private mlProbed = false;
@@ -611,7 +621,7 @@ export class GlobalSearchManager {
     payload: string,
     scope: Scope,
   ): { commands: CommandItem[]; navigation: NavigationItem[] } {
-    if (scope !== 'all' && scope !== 'nav') {
+    if (this.mode === 'fullPath' || (scope !== 'all' && scope !== 'nav')) {
       return { commands: [], navigation: [] };
     }
     if (scope === 'all' && payload === '') {
@@ -710,7 +720,7 @@ export class GlobalSearchManager {
   /**
   Synchronously filter NAVIGATION_ITEMS for a payload under a given scope. Thin wrapper
   around `filterNavAndCommands` that slices the navigation array to `providers.navigation.topN`.
-  Runs on every keystroke off the main path — bypasses the 150 ms debounce.
+  Runs on every keystroke off the main path — bypasses the debounce.
   */
   private runNavigationProvider(payload: string, scope: Scope): ProviderStatus<NavigationItem> {
     const { navigation } = this.filterNavAndCommands(payload, scope);
@@ -1381,7 +1391,13 @@ export class GlobalSearchManager {
       case 'tag': {
         return {
           kind: 'tag',
-          data: { id: entry.tagId, name: entry.label } as unknown,
+          data: {
+            id: entry.tagId,
+            name: entry.label,
+            value: entry.value,
+            isOthers: entry.isOthers,
+            ownerName: entry.ownerName,
+          } as unknown,
         };
       }
       case 'query':
@@ -1501,7 +1517,7 @@ export class GlobalSearchManager {
   }
 
   parseTypedSearchDraft(text = this.query) {
-    const parsed = parseTypedSearch(text, { mode: 'draft' });
+    const parsed = parsePaletteDraft(text, toPaletteMode(this.mode));
     this.applyTypedSearchParsedState(parsed);
     this.updateActiveTypedSearchToken();
     return parsed;
@@ -1644,7 +1660,7 @@ export class GlobalSearchManager {
             this.liveTypedSearchController = null;
           }
         });
-    }, 150);
+    }, SEARCH_DEBOUNCE_MS);
   }
 
   private updateActiveTypedSearchToken() {
@@ -1653,7 +1669,7 @@ export class GlobalSearchManager {
       this.scheduleLiveTypedSearchSuggestions();
       return;
     }
-    const parsed = parseTypedSearch(this.query, { mode: 'draft' });
+    const parsed = parsePaletteDraft(this.query, toPaletteMode(this.mode));
     const token = getActiveTypedSearchToken(parsed, this.typedSearchCaret);
     const previousToken = this.activeTypedSearchToken;
     const nextToken = isLiveTypedSearchToken(token) && token.issue?.code !== 'unterminated-quote' ? token : undefined;
@@ -1783,8 +1799,8 @@ export class GlobalSearchManager {
   /**
   Navigate the current searchable page (or `/photos`) to a full result set filtered by the
   active field-search mode. The current filters are preserved and the one text field is
-  AND-ed in, so "See all" / Enter from a field mode lands on the filterable timeline rather
-  than dropping the mode into a smart `?q=` search.
+  AND-ed in. "See all" / Enter lands on the filterable timeline, or on metadata results
+  for full paths, which the timeline API cannot filter.
   */
   private navigateToFieldResults(text: string, mode: SearchMode): void {
     const trimmed = text.trim();
@@ -1793,6 +1809,10 @@ export class GlobalSearchManager {
     }
     if (mode === 'smart' || mode === 'ask') {
       // Unreachable: navigateToFieldResults is only called for field modes.
+      return;
+    }
+    if (mode === 'fullPath') {
+      void goto(buildFullPathSearchUrl(trimmed, currentPageUrl(), this.searchablePageFiltersProvider?.()));
       return;
     }
     this.navigateToFilteredResults({
@@ -1928,9 +1948,9 @@ export class GlobalSearchManager {
       return;
     }
 
-    // Field-search modes (filename / description / OCR) bypass typed-search parsing and route to
-    // the filtered timeline so the selected mode is honoured instead of becoming a smart search.
-    if (['metadata', 'description', 'ocr'].includes(this.mode)) {
+    // Field-search modes bypass typed-search parsing and keep their selected predicate
+    // through navigation (timeline filters, or metadata results for full paths).
+    if (['metadata', 'description', 'ocr', 'fullPath'].includes(this.mode)) {
       addEntry({
         kind: 'query',
         id: `query:${trimmed.toLowerCase()}`,
@@ -2028,13 +2048,16 @@ export class GlobalSearchManager {
         break;
       }
       case 'tag': {
-        const t = item as { id: string; name?: string };
+        const t = item as Partial<PaletteTag> & { id: string };
         addEntry({
           kind: 'tag',
           id: `tag:${t.id}`,
           tagId: t.id,
           label: t.name ?? '',
           lastUsed: now,
+          value: t.value,
+          isOthers: t.isOthers,
+          ownerName: t.ownerName,
         });
         this.navigateToTagResults(t.id, t.name ?? '');
         break;
@@ -2233,6 +2256,7 @@ export class GlobalSearchManager {
     if (newMode === this.mode || !this.modes.includes(newMode)) {
       return;
     }
+    const previousMode = this.mode;
     this.mode = newMode;
     this.warmAsk();
     if (browser) {
@@ -2241,6 +2265,11 @@ export class GlobalSearchManager {
       } catch {
         // ignore — privacy mode
       }
+    }
+
+    if (newMode === 'fullPath' || previousMode === 'fullPath') {
+      this.setQuery(this.query, true);
+      return;
     }
 
     // Scope short-circuit: photos isn't dispatched under any prefix, so a mode
@@ -2252,7 +2281,7 @@ export class GlobalSearchManager {
 
     if (this.debounceTimer !== null) {
       this.clearDebounce();
-      this.debounceTimer = setTimeout(() => this.runBatch(this.query, this.mode), 150);
+      this.debounceTimer = setTimeout(() => this.runBatch(this.query, this.mode), SEARCH_DEBOUNCE_MS);
       return;
     }
     if (this.query.trim() === '') {
@@ -2376,7 +2405,7 @@ export class GlobalSearchManager {
     // global-search.svelte gates on `scope === 'all'`. Computing a match under
     // `>` / `@` / `#` / `/` serves no purpose and (for commands) would dedup
     // the promoted item out of its own section, leaving nothing visible.
-    if (this.scope !== 'all') {
+    if (this.scope !== 'all' || this.mode === 'fullPath') {
       return null;
     }
     if (this.typedSearchDisplayTokens.length > 0) {
@@ -2470,7 +2499,7 @@ export class GlobalSearchManager {
     // See the scope gate in topNavigationMatch. Under `>` scope the command
     // section itself lists matching commands — promoting + deduping here would
     // make the section render empty, so only promote under unscoped 'all'.
-    if (this.scope !== 'all') {
+    if (this.scope !== 'all' || this.mode === 'fullPath') {
       return null;
     }
     if (this.typedSearchDisplayTokens.length > 0) {
@@ -2572,12 +2601,12 @@ export class GlobalSearchManager {
     return scopeCue || counts;
   });
 
-  setQuery(text: string) {
+  setQuery(text: string, force = false) {
     // In production setQuery only fires through global-search.svelte's $effect, which
     // is only mounted while the palette is open. Calling this method on a closed
     // manager is safe — sections mutate but no side effects escape — but should be
     // considered an implementation detail of the component, not a public entry point.
-    if (this.query === text) {
+    if (this.query === text && !force) {
       return;
     }
     if (this.pendingConfirmId !== null) {
@@ -2616,7 +2645,7 @@ export class GlobalSearchManager {
     // SWR (stale-while-revalidate): only flip sections that are NOT already 'ok' to
     // loading. Preserving ok content across keystrokes fixes the jitter bug where the
     // palette flashed skeletons between every character. Scope-aware: non-scope
-    // sections reset to idle synchronously so the 150ms debounce window doesn't flash
+    // sections reset to idle synchronously so the debounce window doesn't flash
     // stale photo results under an @ scope. (`Array.includes` over a tiny tuple — not
     // a Set — to satisfy svelte/prefer-svelte-reactivity.)
     const inScope = ENTITY_KEYS_BY_SCOPE[this.scope];
@@ -2633,7 +2662,7 @@ export class GlobalSearchManager {
         this.sections[key] = { status: 'loading' };
       }
     }
-    // Navigation runs synchronously on every keystroke, bypassing the 150ms debounce.
+    // Navigation runs synchronously on every keystroke, bypassing the debounce.
     // It's a pure in-memory scan — no rate-limit or network concern. runBatch does NOT
     // iterate over navigation; its async dispatch tuple is
     // `photos/people/places/tags/albums/spaces`. Pass `(payload, scope)` so the
@@ -2656,13 +2685,13 @@ export class GlobalSearchManager {
     this.reconcileCursor();
 
     this.batchInFlight = true;
-    // During the 150ms debounce window, `batchInFlight` is true but no request has
+    // During the debounce window, `batchInFlight` is true but no request has
     // actually fired. We want the component-side 200ms grace check
     // `now - batchInFlightStartedAt > 200` to be FALSE so the stripe stays hidden.
     // Setting startedAt to +Infinity makes `now - Infinity = -Infinity`, which is not
     // greater than 200. runBatch overwrites this with `performance.now()` at fire-time.
     this._batchInFlightStartedAt = Infinity;
-    this.debounceTimer = setTimeout(() => this.runBatch(text, this.mode), 150);
+    this.debounceTimer = setTimeout(() => this.runBatch(text, this.mode), SEARCH_DEBOUNCE_MS);
   }
 
   protected runBatch(_text: string, mode: SearchMode) {
@@ -2916,6 +2945,30 @@ export class GlobalSearchManager {
     };
   }
 
+  // #915: GET /tags also lists tags on photos shared through a space, so two tags can share a name. Mark each tag
+  // that is someone else's, with its owner's name where the server lists users to this viewer (`publicUsers`).
+  // An older server sends no `ownerId`: every tag then reads as the viewer's own, as before.
+  private async markTagOwners(tags: TagResponseDto[], signal: AbortSignal): Promise<PaletteTag[]> {
+    const me = authManager.authenticated ? authManager.user.id : undefined;
+    const isOthers = (tag: TagResponseDto) => !!me && !!tag.ownerId && tag.ownerId !== me;
+    if (tags.every((tag) => !isOthers(tag))) {
+      return tags;
+    }
+    // A plain lookup built once per cache fill, never mutated after: no reactivity wanted.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    let names = new Map<string, string>();
+    try {
+      const users = await searchUsers({ signal });
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity
+      names = new Map(users.map((user) => [user.id, user.name]));
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw error;
+      }
+    }
+    return tags.map((tag) => (isOthers(tag) ? { ...tag, isOthers: true, ownerName: names.get(tag.ownerId!) } : tag));
+  }
+
   private async runTagsProvider(query: string, signal: AbortSignal): Promise<ProviderStatus<TagResponseDto>> {
     if (this.tagsDisabled) {
       return tagCacheTooLarge;
@@ -2932,7 +2985,7 @@ export class GlobalSearchManager {
         if (all.length > 5000) {
           console.warn(`[cmdk] tag cache is large (${all.length} entries)`);
         }
-        this.tagsCache = all;
+        this.tagsCache = await this.markTagOwners(all, signal);
       } catch (error: unknown) {
         if (error instanceof Error && error.name === 'AbortError') {
           throw error;
@@ -3003,7 +3056,9 @@ export class GlobalSearchManager {
             size: 5,
             visibility: AssetVisibility.Timeline,
             withSharedSpaces: true,
-            ...fieldSearchTerms(mode, query),
+            ...(mode === 'fullPath'
+              ? buildFullPathSearchTerms(query, currentPageUrl(), this.searchablePageFiltersProvider?.())
+              : fieldSearchTerms(mode, query)),
           };
           const response = await withSlipsKnown(searchAssets({ metadataSearchDto }, { signal }));
           const items = offered(response.assets.items);
@@ -3083,7 +3138,7 @@ export class GlobalSearchManager {
     };
 
     // Navigation provider is a stub. Task 10 wires runNavigationProvider into setQuery
-    // directly (synchronous, bypassing the 150ms debounce). runBatch iterates only the
+    // directly (synchronous, bypassing the debounce). runBatch iterates only the
     // entity + albums + spaces keys — navigation is explicitly excluded — so this stub
     // is never invoked at runtime. It exists to satisfy the `Record<keyof Sections,
     // Provider>` contract. Regression test in Task 12 pins this.

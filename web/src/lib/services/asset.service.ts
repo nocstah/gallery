@@ -7,6 +7,7 @@ import {
 } from '#lib/gallery/asset-actions.ts';
 import { resetLibraryView } from '#lib/gallery/library-view/library-view.svelte.ts';
 import { animateRemoval, celebrate } from '#lib/gallery/motion/index.ts';
+import { notifyTagAssets } from '#lib/gallery/utils/tag-assets-result.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -605,7 +606,18 @@ export const handleTagAssets = async (assetIds: string[], tagIds: string[]) => {
     // utils/undoable) takes off only the ones this added
     const before = await beforeChange(assetIds);
     const response = await bulkTagAssets({ tagBulkAssetsDto: { assetIds, tagIds } });
-    taggedDone(assetIds, tagIds, before, $t('tagged_assets', { values: { count: response.count } }));
+    const skippedAssets = response.taggedAssetIds ? new Set(assetIds).size - response.taggedAssetIds.length : 0;
+    const skippedTags = response.skippedTagIds?.length ?? 0;
+    if (skippedAssets > 0 || skippedTags > 0) {
+      notifyTagAssets($t, assetIds, response);
+    } else {
+      taggedDone(
+        assetIds,
+        tagIds,
+        before,
+        $t('tagged_assets', { values: { count: response.taggedAssetIds?.length ?? response.count } }),
+      );
+    }
     eventManager.emit('AssetsTag', assetIds);
     return true;
   } catch (error) {

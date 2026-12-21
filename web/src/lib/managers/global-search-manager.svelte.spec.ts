@@ -23,6 +23,7 @@ import {
   searchPerson,
   searchPlaces,
   searchSmart,
+  searchUsers,
   type PersonResponseDto,
   type SharedSpaceResponseDto,
 } from '@immich/sdk';
@@ -38,6 +39,7 @@ import { COMMAND_ITEMS, type CommandItem } from './command-items';
 import {
   GlobalSearchManager,
   RECONCILE_ORDER_BY_SCOPE,
+  SEARCH_DEBOUNCE_MS,
   monthJumpId,
   type EntityItem,
   type Provider,
@@ -142,6 +144,7 @@ vi.mock('@immich/sdk', async () => ({
   searchPerson: vi.fn(),
   searchPlaces: vi.fn(),
   getAllTags: vi.fn(),
+  searchUsers: vi.fn(),
   getMlHealth: vi.fn(),
   getAlbumNames: vi.fn(),
   getAllSpaces: vi.fn(),
@@ -495,20 +498,20 @@ describe('setQuery', () => {
 
   it('empty query sets sections to idle', async () => {
     manager.setQuery('');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(calls).toEqual([]);
     expect(manager.sections.photos).toEqual({ status: 'idle' });
   });
 
   it('query length 1 fires only photos', async () => {
     manager.setQuery('a');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(calls.map((c) => c.key).sort()).toEqual(['photos']);
   });
 
   it('query length ≥ 2 fires all six providers', async () => {
     manager.setQuery('ab');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(calls.map((c) => c.key).sort()).toEqual(['albums', 'people', 'photos', 'places', 'spaces', 'tags']);
   });
 
@@ -516,8 +519,19 @@ describe('setQuery', () => {
     manager.setQuery('a');
     manager.setQuery('ab');
     manager.setQuery('abc');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(new Set(calls.map((c) => c.query))).toEqual(new Set(['abc']));
+  });
+
+  it('waits 300 ms after the last keystroke before querying (#1240)', async () => {
+    expect(SEARCH_DEBOUNCE_MS).toBe(300);
+    manager.setQuery('beach');
+    await vi.advanceTimersByTimeAsync(250);
+    manager.setQuery('beach s');
+    await vi.advanceTimersByTimeAsync(299);
+    expect(calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(new Set(calls.map((c) => c.query))).toEqual(new Set(['beach s']));
   });
 
   it('new keystroke aborts previous batch silently', async () => {
@@ -527,9 +541,9 @@ describe('setQuery', () => {
         signal.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
       });
     manager.setQuery('first');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     manager.setQuery('second');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(manager.sections.photos.status).not.toBe('timeout');
   });
 
@@ -540,7 +554,7 @@ describe('setQuery', () => {
         signal.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
       });
     manager.setQuery('hang');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     await vi.advanceTimersByTimeAsync(15_100);
     expect(manager.sections.photos.status).toBe('timeout');
   });
@@ -552,7 +566,7 @@ describe('setQuery', () => {
         signal.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
       });
     manager.setQuery('inflight');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     manager.close();
     expect(manager.sections.photos.status).toBe('idle');
   });
@@ -563,7 +577,7 @@ describe('setQuery', () => {
       throw new Error('sync boom');
     };
     manager.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(manager.sections.photos).toEqual({ status: 'error', message: 'sync boom' });
   });
 });
@@ -596,7 +610,7 @@ describe('real providers', () => {
   it('photos uses searchSmart in smart mode with withSharedSpaces=true', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchSmart).toHaveBeenCalledOnce();
     expect(searchSmart).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -611,7 +625,7 @@ describe('real providers', () => {
     localStorage.setItem('searchQueryType', 'metadata');
     const m = new GlobalSearchManager();
     m.setQuery('IMG_0042');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchAssets).toHaveBeenCalledWith(
       expect.objectContaining({
         metadataSearchDto: expect.objectContaining({ originalFileName: 'IMG_0042' }),
@@ -624,7 +638,7 @@ describe('real providers', () => {
     localStorage.setItem('searchQueryType', 'description');
     const m = new GlobalSearchManager();
     m.setQuery('sunset');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchAssets).toHaveBeenCalledWith(
       expect.objectContaining({
         metadataSearchDto: expect.objectContaining({ description: 'sunset' }),
@@ -641,7 +655,7 @@ describe('real providers', () => {
     } as unknown as AskResult);
     const m = new GlobalSearchManager();
     m.setQuery('Mamma at christmas');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(curator.ask).toHaveBeenCalledWith('Mamma at christmas', 5, expect.anything());
     expect(searchSmart).not.toHaveBeenCalled();
     expect(m.sections.photos).toMatchObject({ status: 'ok', total: 17 });
@@ -657,7 +671,7 @@ describe('real providers', () => {
   it('offers Ask to the admin, who owns Curator, last of the modes, and warms its model', () => {
     vi.mocked(curator.warmAsk).mockResolvedValue({ warming: true });
     const m = new GlobalSearchManager();
-    expect(m.modes).toEqual(['smart', 'metadata', 'description', 'ocr', 'ask']);
+    expect(m.modes).toEqual(['smart', 'metadata', 'description', 'ocr', 'fullPath', 'ask']);
     m.setMode('ask');
     expect(m.mode).toBe('ask');
     expect(curator.warmAsk).toHaveBeenCalledTimes(1);
@@ -669,7 +683,7 @@ describe('real providers', () => {
     localStorage.setItem('searchQueryType', 'ask');
     const m = new GlobalSearchManager();
     expect(m.mode).toBe('smart');
-    expect(m.modes).toEqual(['smart', 'metadata', 'description', 'ocr']);
+    expect(m.modes).toEqual(['smart', 'metadata', 'description', 'ocr', 'fullPath']);
 
     m.open();
     m.setMode('ask');
@@ -677,7 +691,7 @@ describe('real providers', () => {
     expect(localStorage.getItem('searchQueryType')).toBe('ask'); // the owner's choice, kept for the owner
 
     m.setQuery('Mamma at christmas');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     mockResolvedTypedSearch('when were we last in Bali?');
     await m.activateSearch('when were we last in Bali?');
     expect(curator.ask).not.toHaveBeenCalled();
@@ -690,7 +704,7 @@ describe('real providers', () => {
     localStorage.setItem('searchQueryType', 'ocr');
     const m = new GlobalSearchManager();
     m.setQuery('ACME');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchAssets).toHaveBeenCalledWith(
       expect.objectContaining({
         metadataSearchDto: expect.objectContaining({ ocr: 'ACME' }),
@@ -706,7 +720,7 @@ describe('real providers', () => {
   it('photos pins visibility to timeline in smart mode', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchSmart).toHaveBeenCalledWith(
       expect.objectContaining({
         smartSearchDto: expect.objectContaining({ visibility: AssetVisibility.Timeline }),
@@ -719,7 +733,7 @@ describe('real providers', () => {
     localStorage.setItem('searchQueryType', 'metadata');
     const m = new GlobalSearchManager();
     m.setQuery('IMG_0042');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchAssets).toHaveBeenCalledWith(
       expect.objectContaining({
         metadataSearchDto: expect.objectContaining({ visibility: AssetVisibility.Timeline }),
@@ -740,7 +754,7 @@ describe('real providers', () => {
       localStorage.setItem('searchQueryType', mode);
       const m = new GlobalSearchManager();
       m.setQuery('Strand');
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
       expect(searchAssets).toHaveBeenCalledWith(
         expect.objectContaining({
           metadataSearchDto: expect.objectContaining({ withSharedSpaces: true }),
@@ -753,7 +767,7 @@ describe('real providers', () => {
   it('people provider calls searchPerson with name and withHidden=false', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('alice');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchPerson).toHaveBeenCalledWith(
       { name: 'alice', withHidden: false, withSharedSpaces: true },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -763,7 +777,7 @@ describe('real providers', () => {
   it('places provider calls searchPlaces with name', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('santa');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchPlaces).toHaveBeenCalledWith(
       { name: 'santa' },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -774,7 +788,7 @@ describe('real providers', () => {
     vi.mocked(searchSmart).mockRejectedValueOnce(new Error('network down'));
     const m = new GlobalSearchManager();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     await Promise.resolve();
     expect(m.sections.photos).toEqual({ status: 'error', message: 'network down' });
   });
@@ -787,7 +801,7 @@ describe('real providers', () => {
     );
     const m = new GlobalSearchManager();
     m.setQuery('al');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     const section = m.sections.people;
     expect(section.status).toBe('ok');
     if (section.status === 'ok') {
@@ -804,7 +818,7 @@ describe('real providers', () => {
     );
     const m = new GlobalSearchManager();
     m.setQuery('sa');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     const section = m.sections.places;
     expect(section.status).toBe('ok');
     if (section.status === 'ok') {
@@ -843,7 +857,7 @@ describe('tag provider', () => {
   it('filters tags by case-insensitive substring on name', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('BE');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     const section = m.sections.tags;
     expect(section.status).toBe('ok');
     if (section.status === 'ok') {
@@ -854,20 +868,123 @@ describe('tag provider', () => {
   it('caches getAllTags across keystrokes', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('be');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     m.setQuery('mou');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(getAllTags).toHaveBeenCalledTimes(1);
+  });
+
+  describe("someone else's tags (#915)", () => {
+    const strand = [
+      { id: 'mine', name: 'Strand', value: 'Strand', ownerId: 'test-user' },
+      { id: 'annas', name: 'Strand', value: 'Strand', ownerId: 'anna' },
+    ];
+    // Well past any palette debounce, so these do not depend on its length (#1240 raised it).
+    const items = (m: GlobalSearchManager) => {
+      const section = m.sections.tags;
+      return section.status === 'ok' ? (section.items as Array<Record<string, unknown>>) : [];
+    };
+
+    it("marks someone else's tag with its owner's name and leaves the viewer's own alone", async () => {
+      vi.mocked(getAllTags).mockResolvedValue(strand as unknown as Awaited<ReturnType<typeof getAllTags>>);
+      vi.mocked(searchUsers).mockResolvedValue([{ id: 'anna', name: 'Anna' }] as unknown as Awaited<
+        ReturnType<typeof searchUsers>
+      >);
+      const m = new GlobalSearchManager();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      const byId = Object.fromEntries(items(m).map((t) => [t.id, t]));
+      expect(byId.mine.isOthers).toBeUndefined();
+      expect(byId.annas).toMatchObject({ isOthers: true, ownerName: 'Anna' });
+    });
+
+    it('still marks it, without a name, when the users list fails', async () => {
+      vi.mocked(getAllTags).mockResolvedValue(strand as unknown as Awaited<ReturnType<typeof getAllTags>>);
+      vi.mocked(searchUsers).mockRejectedValue(new Error('403'));
+      const m = new GlobalSearchManager();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      const annas = items(m).find((t) => t.id === 'annas');
+      expect(annas).toMatchObject({ isOthers: true });
+      expect(annas?.ownerName).toBeUndefined();
+    });
+
+    it('looks the owners up once per tag cache fill, and again after the palette reopens', async () => {
+      vi.mocked(getAllTags).mockResolvedValue(strand as unknown as Awaited<ReturnType<typeof getAllTags>>);
+      vi.mocked(searchUsers).mockResolvedValue([{ id: 'anna', name: 'Anna' }] as unknown as Awaited<
+        ReturnType<typeof searchUsers>
+      >);
+      const m = new GlobalSearchManager();
+      m.open();
+      m.setQuery('st');
+      await vi.advanceTimersByTimeAsync(1000);
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(searchUsers).toHaveBeenCalledOnce();
+      m.close();
+      m.open();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(searchUsers).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows no name when the server lists only the viewer (public users off)', async () => {
+      vi.mocked(getAllTags).mockResolvedValue(strand as unknown as Awaited<ReturnType<typeof getAllTags>>);
+      vi.mocked(searchUsers).mockResolvedValue([{ id: 'test-user', name: 'Me' }] as unknown as Awaited<
+        ReturnType<typeof searchUsers>
+      >);
+      const m = new GlobalSearchManager();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      const annas = items(m).find((t) => t.id === 'annas');
+      expect(annas).toMatchObject({ isOthers: true });
+      expect(annas?.ownerName).toBeUndefined();
+    });
+
+    it('does not cache a nameless list when the owner lookup is aborted mid-flight', async () => {
+      vi.mocked(getAllTags).mockResolvedValue(strand as unknown as Awaited<ReturnType<typeof getAllTags>>);
+      vi.mocked(searchUsers)
+        .mockImplementationOnce(
+          (opts?: { signal?: AbortSignal | null }) =>
+            new Promise((_, reject) =>
+              opts?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+            ) as never,
+        )
+        .mockResolvedValue([{ id: 'anna', name: 'Anna' }] as unknown as Awaited<ReturnType<typeof searchUsers>>);
+      const m = new GlobalSearchManager();
+      m.open();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000); // the first lookup hangs
+      m.close(); // aborts it after clearing the cache
+      await vi.advanceTimersByTimeAsync(10);
+      m.open();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(searchUsers).toHaveBeenCalledTimes(2);
+      expect(items(m).find((t) => t.id === 'annas')).toMatchObject({ isOthers: true, ownerName: 'Anna' });
+    });
+
+    it("asks for no users when every tag is the viewer's own or carries no owner (an older server)", async () => {
+      vi.mocked(getAllTags).mockResolvedValue([
+        { id: 'mine', name: 'Strand', value: 'Strand', ownerId: 'test-user' },
+        { id: 'old', name: 'Strand', value: 'Strand' },
+      ] as unknown as Awaited<ReturnType<typeof getAllTags>>);
+      const m = new GlobalSearchManager();
+      m.setQuery('stra');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(searchUsers).not.toHaveBeenCalled();
+      expect(items(m).every((t) => t.isOthers === undefined)).toBe(true);
+    });
   });
 
   it('close() clears cache; reopen refetches', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('be');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     m.close();
     m.open();
     m.setQuery('be');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(getAllTags).toHaveBeenCalledTimes(2);
   });
 
@@ -881,7 +998,7 @@ describe('tag provider', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const m = new GlobalSearchManager();
     m.setQuery('tag');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.tags).toEqual({ status: 'error', message: 'tag_cache_too_large' });
     warnSpy.mockRestore();
   });
@@ -889,10 +1006,10 @@ describe('tag provider', () => {
   it('invalidates cache on storage event for cmdk.tags.version', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('be');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     dispatchEvent(new StorageEvent('storage', { key: 'cmdk.tags.version', newValue: '2' }));
     m.setQuery('mou');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(getAllTags).toHaveBeenCalledTimes(2);
   });
 
@@ -900,13 +1017,13 @@ describe('tag provider', () => {
     vi.mocked(getAllTags).mockRejectedValueOnce(new Error('boom'));
     const m = new GlobalSearchManager();
     m.setQuery('be');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.tags.status).toBe('error');
     vi.mocked(getAllTags).mockResolvedValueOnce([{ id: 't1', name: 'beach', color: null }] as unknown as Awaited<
       ReturnType<typeof getAllTags>
     >);
     m.setQuery('bea');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.tags.status).toBe('ok');
   });
 });
@@ -946,7 +1063,7 @@ describe('setMode', () => {
       return Promise.resolve({ status: 'ok' as const, items: [], total: 0 });
     };
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(photosCalls).toBe(1);
     expect(peopleCalls).toBe(1);
     m.setMode('metadata');
@@ -963,7 +1080,10 @@ describe('setMode', () => {
     m.setQuery('beach');
     await vi.advanceTimersByTimeAsync(50);
     m.setMode('metadata');
-    await vi.advanceTimersByTimeAsync(200);
+    // The switch restarts the full wait.
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS - 1);
+    expect(photosRun).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(51);
     expect(photosRun).toHaveBeenCalledOnce();
     expect(photosRun).toHaveBeenCalledWith('beach', 'metadata', expect.any(AbortSignal));
   });
@@ -980,7 +1100,7 @@ describe('setMode', () => {
     const photosRun = vi.fn();
     providers.photos.run = photosRun;
     m.setMode('metadata');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(photosRun).not.toHaveBeenCalled();
   });
 });
@@ -1014,7 +1134,7 @@ describe('cursor identity', () => {
     providers.photos.run = () =>
       Promise.resolve({ status: 'ok' as const, items: [{ id: 'a1' }, { id: 'a2' }], total: 2 });
     m.setQuery('alice');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     m.setActiveItem('person:p1');
     expect(m.activeItemId).toBe('person:p1');
     m.sections.photos = { status: 'ok', items: [{ id: 'a3' }], total: 1 };
@@ -1028,13 +1148,13 @@ describe('cursor identity', () => {
     providers.photos.run = () =>
       Promise.resolve({ status: 'ok' as const, items: [{ id: 'a1' }, { id: 'a2' }], total: 2 });
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     m.setActiveItem('photo:a1');
     providers.photos.run = () => Promise.resolve({ status: 'ok' as const, items: [{ id: 'a9' }], total: 1 });
     // Use a query whose characters don't fuzzy-score against any command corpus,
     // so the commands section stays empty and cursor fallback lands on photos.
     m.setQuery('whale');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.activeItemId).toBe('photo:a9');
   });
 });
@@ -1065,7 +1185,7 @@ describe('Enter race', () => {
     const providers = (m as unknown as { providers: Record<keyof Sections, Provider> }).providers;
     providers.photos.run = () => Promise.resolve({ status: 'ok' as const, items: [{ id: 'a1' }], total: 1 });
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     m.setActiveItem('photo:a1');
     const active = m.getActiveItem();
     expect(active?.kind).toBe('photo');
@@ -1108,7 +1228,7 @@ describe('ML health retroactive promotion', () => {
         signal.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
       });
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     await vi.advanceTimersByTimeAsync(15_100);
     expect(m.mlHealthy).toBe(false);
   });
@@ -1122,7 +1242,7 @@ describe('ML health retroactive promotion', () => {
         signal.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')));
       });
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     await vi.advanceTimersByTimeAsync(15_100);
     expect(m.mlHealthy).toBe(true);
   });
@@ -1199,6 +1319,13 @@ describe('activate()', () => {
     expect(goto).toHaveBeenCalledWith('/photos?tags=t1');
     const entries = getEntries();
     expect(entries[0]).toMatchObject({ kind: 'tag', id: 'tag:t1', tagId: 't1', label: 'beach' });
+  });
+
+  it("activate('tag') keeps the parent path and owner in the recent entry, so same-named recents differ (#915)", () => {
+    const m = new GlobalSearchManager();
+    m.open();
+    m.activate('tag', { id: 't2', name: 'japan', value: 'travel/japan', isOthers: true, ownerName: 'Anna' });
+    expect(getEntries()[0]).toMatchObject({ tagId: 't2', value: 'travel/japan', isOthers: true, ownerName: 'Anna' });
   });
 });
 
@@ -1716,7 +1843,9 @@ describe('activate("command")', () => {
         manager.setInputCaret('beach person:ann'.length);
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'person' });
 
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS - 1);
+        expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
         expect(manager.liveTypedSearchStatus).toMatchObject({ status: 'ok', key: 'person' });
@@ -1750,7 +1879,7 @@ describe('activate("command")', () => {
         manager.setInputCaret('beach tag:tra'.length);
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'tag' });
 
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledWith(
@@ -1774,7 +1903,7 @@ describe('activate("command")', () => {
         manager.setInputCaret('tag:'.length);
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'tag' });
 
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledWith(
@@ -1812,7 +1941,7 @@ describe('activate("command")', () => {
         manager.setInputCaret('country:ge'.length);
 
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'country' });
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
       } finally {
         vi.useRealTimers();
@@ -1835,7 +1964,7 @@ describe('activate("command")', () => {
 
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'city' });
 
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledWith(
@@ -1864,7 +1993,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('country:germany city:ber');
         manager.setInputCaret('country:germany city:ber'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledWith(
           expect.objectContaining({ activeToken: expect.objectContaining({ key: 'city', value: 'ber' }) }),
@@ -1881,7 +2010,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('camera:nik');
         manager.setInputCaret('camera:nik'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).not.toHaveBeenCalled();
@@ -1902,7 +2031,7 @@ describe('activate("command")', () => {
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'person' });
 
         manager.setInputCaret('beach person:ann camera:nik'.length);
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
 
         expect(manager.activeTypedSearchToken).toBeUndefined();
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
@@ -1921,14 +2050,14 @@ describe('activate("command")', () => {
         manager.setInputComposing(true);
         manager.setQuery('person:ann');
         manager.setInputCaret('person:ann'.length);
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
 
         expect(manager.activeTypedSearchToken).toBeUndefined();
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).not.toHaveBeenCalled();
 
         manager.setInputComposing(false);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'empty', key: 'person' });
@@ -1944,7 +2073,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('person:"Ann');
         manager.setInputCaret('person:"Ann'.length);
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
 
         expect(manager.activeTypedSearchToken).toBeUndefined();
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
@@ -1965,10 +2094,10 @@ describe('activate("command")', () => {
 
         manager.setQuery('person:ann');
         manager.setInputCaret('person:ann'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         manager.setQuery('person:zz');
         manager.setInputCaret('person:zz'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         resolveFirst({
           status: 'ok',
@@ -1994,7 +2123,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('person:ann');
         manager.setInputCaret('person:ann'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         await Promise.resolve();
 
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'timeout', key: 'person' });
@@ -2014,7 +2143,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('person:ann');
         manager.setInputCaret('person:ann'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
 
         manager.close();
@@ -2057,7 +2186,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('beach person:ann');
         manager.setInputCaret('beach person:ann'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(manager.liveTypedSearchStatus).toMatchObject({ status: 'ok', key: 'person' });
 
         manager.selectLiveTypedSearchChoice({
@@ -2073,7 +2202,7 @@ describe('activate("command")', () => {
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
         liveTypedSearchMock.resolveLiveTypedSearchSuggestions.mockClear();
 
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).not.toHaveBeenCalled();
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
@@ -2105,7 +2234,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('person:ann');
         manager.setInputCaret('person:ann'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         expect(manager.liveTypedSearchStatus).toMatchObject({ status: 'ok', key: 'person' });
 
         manager.selectLiveTypedSearchChoice({
@@ -2121,7 +2250,7 @@ describe('activate("command")', () => {
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
         liveTypedSearchMock.resolveLiveTypedSearchSuggestions.mockClear();
 
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).not.toHaveBeenCalled();
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'idle' });
@@ -2146,7 +2275,7 @@ describe('activate("command")', () => {
 
         manager.setQuery('person:ann');
         manager.setInputCaret('person:ann'.length);
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
         await vi.advanceTimersByTimeAsync(15_000);
         await Promise.resolve();
 
@@ -2512,7 +2641,7 @@ describe('activate("command")', () => {
         expect(manager.activeTypedSearchToken).toMatchObject({ key: 'tag', raw: 'tag:family' });
         expect(manager.liveTypedSearchStatus).toEqual({ status: 'loading', key: 'tag' });
 
-        await vi.advanceTimersByTimeAsync(150);
+        await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledOnce();
         expect(liveTypedSearchMock.resolveLiveTypedSearchSuggestions).toHaveBeenCalledWith(
@@ -3468,7 +3597,7 @@ describe('edge-case guards', () => {
     const m = new GlobalSearchManager();
     // Never opened. setQuery mutates internal query but no UI is bound so it's harmless.
     m.setQuery('phantom');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     // Sections get loaded states because we run providers. Ensure close() cleans up.
     m.close();
     expect(m.query).toBe('');
@@ -3476,7 +3605,7 @@ describe('edge-case guards', () => {
     // Now open and type — the fresh cycle should work normally.
     m.open();
     m.setQuery('real');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchSmart).toHaveBeenCalled();
   });
 
@@ -3546,7 +3675,7 @@ describe('edge-case guards', () => {
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('🍕 café München');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(searchSmart).toHaveBeenCalledWith(
       expect.objectContaining({
         smartSearchDto: expect.objectContaining({ query: '🍕 café München' }),
@@ -3625,7 +3754,7 @@ describe('tagsDisabled persists across close/reopen', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const m = new GlobalSearchManager();
     m.setQuery('tag');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.tags).toEqual({ status: 'error', message: 'tag_cache_too_large' });
     expect((m as unknown as { tagsDisabled: boolean }).tagsDisabled).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
@@ -3637,7 +3766,7 @@ describe('tagsDisabled persists across close/reopen', () => {
     >);
     vi.mocked(getAllTags).mockClear();
     m.setQuery('tag');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.tags).toEqual({ status: 'error', message: 'tag_cache_too_large' });
     expect((m as unknown as { tagsDisabled: boolean }).tagsDisabled).toBe(true);
     warnSpy.mockRestore();
@@ -4502,7 +4631,7 @@ describe('setQuery synchronous navigation', () => {
     m.open();
     m.setQuery('classific');
     expect(spy).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS + 50);
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
@@ -4546,7 +4675,7 @@ describe('SWR loading rules', () => {
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('xxxx');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.photos.status).toBe('empty');
     m.setQuery('yyyy');
     expect(m.sections.photos.status).toBe('loading');
@@ -4562,7 +4691,7 @@ describe('SWR loading rules', () => {
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('xxxx');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.photos.status).toBe('error');
     m.setQuery('yyyy');
     expect(m.sections.photos.status).toBe('loading');
@@ -4580,7 +4709,7 @@ describe('SWR loading rules', () => {
     m.open();
     m.setQuery('beach');
     expect(m.batchInFlight).toBe(true);
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.batchInFlight).toBe(false);
   });
 
@@ -4615,7 +4744,7 @@ describe('SWR loading rules', () => {
     try {
       m.open();
       m.setQuery('beach');
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
       expect(m.sections.photos.status).toBe('ok');
       m.setMode('metadata');
       expect(m.sections.photos.status).toBe('ok');
@@ -4645,7 +4774,7 @@ describe('SWR loading rules', () => {
     try {
       m.open();
       m.setQuery('beach');
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
       expect(m.batchInFlight).toBe(true);
       // Mode switch while photos is still in flight — counter should increment, not reset.
       m.setMode('metadata');
@@ -4681,11 +4810,11 @@ describe('SWR loading rules', () => {
     try {
       m.open();
       m.setQuery('first');
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
       expect(m.batchInFlight).toBe(true);
       // Second query — runBatch2 resets counter and uses the default empty mock so it settles fast.
       m.setQuery('second');
-      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
       expect(m.batchInFlight).toBe(false);
       // Release stale photos — check-before-decrement guard must prevent corruption.
       resolveStalePhotos();
@@ -4702,7 +4831,7 @@ describe('SWR loading rules', () => {
     m.open();
     (m as unknown as { inFlightCounter: number }).inFlightCounter = 99;
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect((m as unknown as { inFlightCounter: number }).inFlightCounter).toBe(0);
   });
 
@@ -4719,7 +4848,7 @@ describe('SWR loading rules', () => {
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     m.setMode('metadata');
     m.setMode('description');
     m.setMode('ocr');
@@ -4879,7 +5008,7 @@ describe('batch lifecycle: close, empty-query, grace window (review fixes)', () 
     expect(m.batchInFlightStartedAt).toBe(0);
   });
 
-  it('_batchInFlightStartedAt is +Infinity during the 150ms debounce window (grace hidden)', () => {
+  it('_batchInFlightStartedAt is +Infinity during the debounce window (grace hidden)', () => {
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('beach');
@@ -4893,7 +5022,7 @@ describe('batch lifecycle: close, empty-query, grace window (review fixes)', () 
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(Number.isFinite(m.batchInFlightStartedAt)).toBe(true);
     expect(m.batchInFlightStartedAt).toBeGreaterThanOrEqual(0);
   });
@@ -4908,7 +5037,7 @@ describe('batch lifecycle: close, empty-query, grace window (review fixes)', () 
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.photos.status).toBe('ok');
     vi.mocked(searchAssets).mockRejectedValueOnce(new Error('boom'));
     m.setMode('metadata');
@@ -5052,7 +5181,7 @@ describe('setMode stale photos race (review fix U3)', () => {
     const m = new GlobalSearchManager();
     m.open();
     m.setQuery('beach');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(m.sections.photos.status).toBe('ok');
 
     m.setMode('metadata'); // starts photos1 (stuck)
@@ -5123,7 +5252,7 @@ describe('Batch 4 post-review: route consistency, SWR cursor, debounce-window cl
 
   // CG2: reconcileCursor inside setQuery must NOT jump the highlight off a valid
   // SWR-preserved photo cursor when the user types another keystroke.
-  // UE1: close() fired during the 150ms debounce window (before runBatch ever ran).
+  // UE1: close() fired during the debounce window (before runBatch ever ran).
   // Prior tests close AFTER runBatch has fired; this one verifies the earlier state.
   it('close() during the debounce window clears pending runBatch and resets all state', () => {
     const m = new GlobalSearchManager();
@@ -5268,6 +5397,26 @@ describe('getActiveItem recent-entry preview lookup (cold open)', () => {
       expect(data.latitude).toBe(48.8566);
       expect(data.longitude).toBe(2.3522);
     }
+  });
+
+  it("carries a tag recent's parent path and owner into its preview (#915)", () => {
+    addEntry({
+      kind: 'tag',
+      id: 'tag:t2',
+      tagId: 't2',
+      label: 'japan',
+      lastUsed: 1,
+      value: 'travel/japan',
+      isOthers: true,
+      ownerName: 'Anna',
+    });
+    const m = new GlobalSearchManager();
+    m.open();
+    m.activeItemId = 'tag:t2';
+    expect(m.getActiveItem()).toMatchObject({
+      kind: 'tag',
+      data: { id: 't2', value: 'travel/japan', isOthers: true, ownerName: 'Anna' },
+    });
   });
 
   it('synthesizes a tag ActiveItem from a tag recent', () => {
@@ -5609,7 +5758,7 @@ describe('runBatch dispatches albums and spaces providers', () => {
     const runAlbums = vi.spyOn(sut, 'runAlbums').mockResolvedValue(undefined);
     const runSpaces = vi.spyOn(sut, 'runSpaces').mockResolvedValue(undefined);
     sut.setQuery('hawaii');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(runAlbums).toHaveBeenCalledWith('hawaii');
     expect(runSpaces).toHaveBeenCalledWith('hawaii');
   });
@@ -5623,7 +5772,7 @@ describe('runBatch dispatches albums and spaces providers', () => {
     const providers = (sut as unknown as { providers: Record<keyof Sections, Provider> }).providers;
     const navRun = vi.spyOn(providers.navigation, 'run');
     sut.setQuery('hawaii');
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS + 50);
     expect(navRun).not.toHaveBeenCalled();
   });
 });
@@ -6209,7 +6358,7 @@ describe('prefix scoping — runBatch gating', () => {
     m.sections.albums = { status: 'ok', items: [{ id: 'a1' } as never], total: 1 };
 
     m.setQuery('@alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.sections.photos.status).toBe('idle');
     expect(m.sections.albums.status).toBe('idle');
@@ -6225,7 +6374,7 @@ describe('prefix scoping — runBatch gating', () => {
     m.sections.tags = { status: 'ok', items: [{ id: 't1' } as never], total: 1 };
 
     m.setQuery('/trip');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.sections.photos.status).toBe('idle');
     expect(m.sections.people.status).toBe('idle');
@@ -6245,7 +6394,7 @@ describe('prefix scoping — runBatch gating', () => {
     }
 
     m.setQuery('>theme');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     for (const run of providerRuns.values()) {
       expect(run).not.toHaveBeenCalled();
@@ -6260,7 +6409,7 @@ describe('prefix scoping — runBatch gating', () => {
     getAllPeopleSpy.mockClear();
 
     m.setQuery('@'); // payload.length = 0, below people.minQueryLength = 2
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     // people.minQueryLength=2 would normally set section to idle; bypass
     // dispatches to the bare-suggestions branch instead.
@@ -6274,7 +6423,7 @@ describe('prefix scoping — runBatch gating', () => {
     searchPersonSpy.mockClear();
 
     m.setQuery('@a');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(searchPersonSpy).toHaveBeenCalledWith(
       { name: 'a', withHidden: false, withSharedSpaces: true },
@@ -6316,7 +6465,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     ] as never;
 
     m.setQuery('#');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.sections.tags.status).toBe('ok');
     const items = (m.sections.tags as { items: { id: string }[] }).items;
@@ -6327,7 +6476,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     const m = new GlobalSearchManager();
     (m as unknown as { tagsCache: unknown }).tagsCache = [];
     m.setQuery('#');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(m.sections.tags.status).toBe('empty');
   });
 
@@ -6336,7 +6485,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     (m as unknown as { tagsDisabled: boolean }).tagsDisabled = true;
     (m as unknown as { tagsCache: unknown }).tagsCache = null;
     m.setQuery('#');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(m.sections.tags.status).toBe('error');
     expect((m.sections.tags as { message: string }).message).toBe('tag_cache_too_large');
   });
@@ -6355,7 +6504,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     ] as never;
 
     m.setQuery('/');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect((m.sections.albums as { items: { id: string }[] }).items.map((i) => i.id)).toEqual(['a2', 'a1', 'a3']);
     expect((m.sections.spaces as { items: { id: string }[] }).items.map((i) => i.id)).toEqual(['s2', 's1']);
@@ -6367,7 +6516,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     m.spacesCache = [];
 
     m.setQuery('/');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.sections.albums.status).toBe('empty');
     expect(m.sections.spaces.status).toBe('empty');
@@ -6379,7 +6528,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     m.spacesCache = [];
 
     m.setQuery('/');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.sections.albums.status).toBe('ok');
     expect(m.sections.spaces.status).toBe('empty');
@@ -6391,7 +6540,7 @@ describe('prefix scoping — bare suggestions (tags/albums/spaces)', () => {
     m.spacesCache = [{ id: 's1', name: 'Only', createdAt: '2026-04-15T00:00:00Z' }] as never;
 
     m.setQuery('/');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.sections.albums.status).toBe('empty');
     expect(m.sections.spaces.status).toBe('ok');
@@ -6447,7 +6596,7 @@ describe('prefix scoping — bare @ suggestions', () => {
     });
 
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
 
     // Assert comparator was applied (favorites first, then alpha).
@@ -6456,9 +6605,9 @@ describe('prefix scoping — bare @ suggestions', () => {
     expect(items.map((i) => i.id)).toEqual(['favorite-a', 'favorite-z', 'named-a', 'named-z']);
 
     m.setQuery('@a');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(getAllPeopleSpy).toHaveBeenCalledTimes(1);
   });
@@ -6515,10 +6664,10 @@ describe('prefix scoping — bare @ suggestions', () => {
     getAllPeopleSpy.mockImplementation(() => new Promise((r) => (resolve = r as (v: unknown) => void)) as never);
 
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     m.setQuery('@a'); // would fire searchPerson
     m.setQuery('@'); // back to bare — should NOT start a second getAllPeople
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     resolve!({ people: [mockPerson('p1', 'Alice')], total: 1, hidden: 0, hasNextPage: false });
     await vi.runAllTimersAsync();
@@ -6534,9 +6683,9 @@ describe('prefix scoping — bare @ suggestions', () => {
     vi.mocked(searchPerson).mockResolvedValue([mockPerson('p1', 'Alice')] as never);
 
     m.setQuery('@'); // bare, starts getAllPeople fetch
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     m.setQuery('@alice'); // now non-bare; searchPerson resolves
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
 
     expect(m.sections.people.status).toBe('ok');
@@ -6554,7 +6703,7 @@ describe('prefix scoping — bare @ suggestions', () => {
     vi.mocked(getAllPeople).mockRejectedValue(new Error('network down'));
 
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     await Promise.resolve();
 
@@ -6566,7 +6715,7 @@ describe('prefix scoping — bare @ suggestions', () => {
     const m = new GlobalSearchManager();
     vi.mocked(getAllPeople).mockResolvedValue({ people: [], total: 0, hidden: 0, hasNextPage: false });
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.sections.people.status).toBe('empty');
   });
@@ -6588,7 +6737,7 @@ describe('prefix scoping — bare @ suggestions', () => {
     );
 
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150); // debounce fires
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS); // debounce fires
     await vi.advanceTimersByTimeAsync(15_000); // AbortSignal.timeout fires
     await vi.runAllTimersAsync();
 
@@ -6602,12 +6751,12 @@ describe('prefix scoping — bare @ suggestions', () => {
 
     m.open();
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     m.close();
     m.open();
     m.setQuery('@');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
 
     expect(getAllPeopleSpy).toHaveBeenCalledTimes(2);
@@ -6642,7 +6791,7 @@ describe('prefix scoping — runNavigationProvider', () => {
     mockUser.current = { id: 'admin', isAdmin: true };
     const m = new GlobalSearchManager();
     m.setQuery('>');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     // Filtered catalog: iterate NAVIGATION_ITEMS with the same admin + flag gate.
     // User is admin here, so adminOnly is never restrictive — filter only on flags.
@@ -6658,7 +6807,7 @@ describe('prefix scoping — runNavigationProvider', () => {
     mockUser.current = { id: 'admin', isAdmin: true };
     const m = new GlobalSearchManager();
     m.setQuery('>');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     const items = (m.sections.navigation as { items: { id: string; labelKey: string }[] }).items;
     const translate = (k: string) => k; // stub: identity (tests exercise sort stability, not full i18n)
     const labels = items.map((i) => translate(i.labelKey));
@@ -6670,7 +6819,7 @@ describe('prefix scoping — runNavigationProvider', () => {
     mockUser.current = { id: 'admin', isAdmin: true };
     const m = new GlobalSearchManager();
     m.setQuery('>theme');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(m.sections.navigation.status).toBe('ok');
     const items = (m.sections.navigation as { items: { id: string }[] }).items;
     // 'theme' matches nav:systemSettings:theme (labelKey='admin.theme_settings').
@@ -6680,7 +6829,7 @@ describe('prefix scoping — runNavigationProvider', () => {
   it('scope people (any payload): navigation section is empty', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('@alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(m.sections.navigation.status).toBe('empty');
   });
 
@@ -6688,7 +6837,7 @@ describe('prefix scoping — runNavigationProvider', () => {
     mockUser.current = { id: 'admin', isAdmin: true };
     const m = new GlobalSearchManager();
     m.setQuery('classification');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(m.sections.navigation.status).toBe('ok');
   });
 
@@ -6704,7 +6853,7 @@ describe('prefix scoping — runNavigationProvider', () => {
     mockFlags.valueOrUndefined = {};
     const m = new GlobalSearchManager();
     m.setQuery('>xyz-no-match-at-all-zzz');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     expect(m.sections.navigation.status).toBe('empty');
     // Crucially, not `{ status: 'ok', items: [] }` — the branch guard
     // short-circuits to 'empty' so the section is hidden in the palette.
@@ -6748,7 +6897,7 @@ describe('prefix scoping — setQuery SWR scope behavior', () => {
   it('scope away (people → all) clears SWR-stale state on non-photo sections', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('@alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     m.setQuery('alice');
     // All entity sections should be loading (they were idle under @, now scope all dispatches)
     expect(m.sections.photos.status).toBe('loading');
@@ -6758,7 +6907,7 @@ describe('prefix scoping — setQuery SWR scope behavior', () => {
     const m = new GlobalSearchManager();
     vi.mocked(searchPerson).mockResolvedValue([mockPerson('p1', 'Alice')] as never);
     m.setQuery('@al');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.sections.people.status).toBe('ok');
 
@@ -6771,7 +6920,7 @@ describe('prefix scoping — setQuery SWR scope behavior', () => {
   it('scope transition aborts the prior batchController', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     const priorBatch = m['batchController'];
     expect(priorBatch).not.toBeNull();
     expect(priorBatch?.signal.aborted).toBe(false);
@@ -6786,7 +6935,7 @@ describe('prefix scoping — setQuery SWR scope behavior', () => {
     m.setQuery('@alice');
     m.setQuery('#xmas');
     m.setQuery('/trip');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
 
     // After all transitions settle, batchInFlight must drop to false (no stranded counter).
@@ -6804,9 +6953,9 @@ describe('prefix scoping — setQuery SWR scope behavior', () => {
     getAlbumNamesSpy.mockImplementation(() => new Promise((r) => (resolve = r as (v: unknown) => void)));
 
     m.setQuery('/tr');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     m.setQuery('/tri');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     // Both dispatches await the same albumsPromise.
     resolve!([{ id: 'a1', albumName: 'Trip' }] as never);
     await vi.runAllTimersAsync();
@@ -6872,7 +7021,7 @@ describe('prefix scoping — reconcileCursor', () => {
     m.albumsCache = [{ id: 'a1', albumName: 'Trip 2024', endDate: '2026-04-15T00:00:00Z' }] as never;
     m.spacesCache = [{ id: 's1', name: 'Trip club', createdAt: '2026-04-15T00:00:00Z' }] as never;
     m.setQuery('/trip');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.activeItemId).toBe('album:a1');
   });
@@ -6907,12 +7056,12 @@ describe('prefix scoping — setMode under scope', () => {
     searchAssetsSpy.mockClear();
 
     m.setQuery('@alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     searchSmartSpy.mockClear(); // ignore any prior dispatches
     const priorPhotosController = m['photosController'];
 
     m.setMode('metadata');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(m.mode).toBe('metadata');
     expect(localStorage.getItem('searchQueryType')).toBe('metadata');
@@ -6925,12 +7074,12 @@ describe('prefix scoping — setMode under scope', () => {
   it('setMode under scope all still dispatches photos re-run', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     const searchAssetsSpy = vi.mocked(searchAssets);
     searchAssetsSpy.mockClear();
 
     m.setMode('metadata');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
     expect(searchAssetsSpy).toHaveBeenCalled();
   });
@@ -6970,7 +7119,7 @@ describe('prefix scoping — announcementText', () => {
   it('scope people announcement prefixed with "Scoped to people."', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('@alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.announcementText).toMatch(/Scoped to people/i);
   });
@@ -6978,7 +7127,7 @@ describe('prefix scoping — announcementText', () => {
   it('scope tags announcement prefixed with "Scoped to tags."', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('#xmas');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.announcementText).toMatch(/Scoped to tags/i);
   });
@@ -6986,7 +7135,7 @@ describe('prefix scoping — announcementText', () => {
   it('scope collections announcement prefixed with "Scoped to albums and spaces."', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('/trip');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.announcementText).toMatch(/Scoped to albums and spaces/i);
   });
@@ -6994,7 +7143,7 @@ describe('prefix scoping — announcementText', () => {
   it('scope nav announcement prefixed with "Scoped to pages."', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('>theme');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.announcementText).toMatch(/Scoped to pages/i);
   });
@@ -7002,7 +7151,7 @@ describe('prefix scoping — announcementText', () => {
   it('scope all announcement has no "Scoped to" prefix', async () => {
     const m = new GlobalSearchManager();
     m.setQuery('alice');
-    await vi.advanceTimersByTimeAsync(150);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
     await vi.runAllTimersAsync();
     expect(m.announcementText).not.toMatch(/Scoped to/i);
   });

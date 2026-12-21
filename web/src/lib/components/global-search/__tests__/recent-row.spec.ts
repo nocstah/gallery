@@ -67,6 +67,24 @@ describe('recent-row', () => {
     expect(screen.getByText('Paris')).toBeInTheDocument();
   });
 
+  it("keeps a tag recent's parent path and owner, so two recents named alike differ (#915)", () => {
+    render(RecentRow, {
+      props: {
+        entry: {
+          kind: 'tag',
+          id: 'tag:t2',
+          tagId: 't2',
+          label: 'japan',
+          lastUsed: 1,
+          value: 'travel/japan',
+          isOthers: true,
+          ownerName: 'Anna',
+        },
+      },
+    });
+    expect(screen.getByTestId('tag-subtitle')).toHaveTextContent('travel · Anna');
+  });
+
   it('dispatches to TagRow for tag kind', () => {
     render(RecentRow, {
       props: { entry: { kind: 'tag', id: 'tag:t1', tagId: 't1', label: 'beach', lastUsed: 1 } },

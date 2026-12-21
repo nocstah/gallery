@@ -23,6 +23,7 @@
   import { getMovePersonActions } from '#lib/gallery/moves/move-person-actions.ts';
   import MergeFaceSelector from '#lib/gallery/people/MergeFaceSelector.svelte';
   import PersonSuggestions from '#lib/gallery/people/PersonSuggestions.svelte';
+  import { findPeopleNamed } from '#lib/gallery/people/people-search-request.ts';
   import {
     getPersonPageActions,
     getPersonTypeAction,
@@ -51,7 +52,7 @@
   import { handleError } from '#lib/utils/handle-error.ts';
   import { personPhotoCount } from '#lib/utils/person-photo-count.ts';
   import { normalizeSearchString } from '#lib/utils/string-utils.ts';
-  import { AssetVisibility, searchPerson, type PersonResponseDto } from '@immich/sdk';
+  import { AssetVisibility, type PersonResponseDto } from '@immich/sdk';
   import {
     ActionButton,
     Button,
@@ -122,6 +123,7 @@
   let isSuggestionSelectedByUser = $state(false);
 
   let personName = $derived(person.name);
+  let isRenaming = $state(false);
 
   function getScopedThumbnailUrl(person: PersonResponseDto, updatedAt?: string): string {
     return getGlobalPersonThumbnailUrl(person, { updatedAt });
@@ -253,6 +255,9 @@
   };
 
   const handleNameChange = async (name: string) => {
+    if (isRenaming) {
+      return;
+    }
     potentialMergePeople = [];
     personName = name;
 
@@ -264,7 +269,10 @@
       return;
     }
 
-    const result = await searchPerson({ name: personName, withHidden: true, withSharedSpaces: true });
+    // Gallery (#1366): a failed merge lookup still saves the rename rather than dropping it.
+    isRenaming = true;
+    const result = await findPeopleNamed(personName);
+    isRenaming = false;
 
     const normalizedPersonName = normalizeSearchString(personName);
     const existingPerson = result.find(
@@ -353,7 +361,7 @@
     getPersonActions($t, person, { canEditSpacePerson }),
   );
   const refreshThumbnail = () => (thumbnailData = getScopedThumbnailUrl(person, Date.now().toString()));
-  const { SelectRepresentativeFace, SeparateFromGroupedPerson } = getPersonPageActions($t, {
+  const { SelectRepresentativeFace, SeparateFromGroupedPerson, ChooseFaceAutomatically } = getPersonPageActions($t, {
     getPerson: () => person,
     canEditSpacePerson: () => canEditSpacePerson,
     onPersonUpdate: (updated) => (person = updated),
@@ -377,6 +385,7 @@
   const menuItems = $derived([
     ...(narrowBar.current ? [Favorite, Unfavorite] : []),
     SelectRepresentativeFace,
+    ChooseFaceAutomatically,
     SetDateOfBirth,
     HidePerson,
     ShowPerson,
@@ -398,7 +407,16 @@
 <CommandPaletteDefaultProvider
   name={$t('person')}
   actions={personActionsEnabled
-    ? [SelectRepresentativeFace, SetDateOfBirth, HidePerson, ShowPerson, Merge, Favorite, Unfavorite]
+    ? [
+        SelectRepresentativeFace,
+        ChooseFaceAutomatically,
+        SetDateOfBirth,
+        HidePerson,
+        ShowPerson,
+        Merge,
+        Favorite,
+        Unfavorite,
+      ]
     : []}
 />
 

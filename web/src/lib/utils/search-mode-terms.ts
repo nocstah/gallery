@@ -9,10 +9,11 @@ export type TextSearchMode = Exclude<SearchMode, 'ask'>;
 /** The modes that match a field's text rather than searching by meaning. */
 export type FieldSearchMode = Exclude<TextSearchMode, 'smart'>;
 
-type TextTerms = Pick<SmartSearchDto, 'query'> & Pick<MetadataSearchDto, 'originalFileName' | 'description' | 'ocr'>;
+type TextTerms = Pick<SmartSearchDto, 'query'> &
+  Pick<MetadataSearchDto, 'originalFileName' | 'description' | 'ocr' | 'originalPath'>;
 
 /** In the palette's order, which Ctrl+/ cycles through. */
-export const textSearchModes: readonly TextSearchMode[] = ['smart', 'metadata', 'description', 'ocr'];
+export const textSearchModes: readonly TextSearchMode[] = ['smart', 'metadata', 'description', 'ocr', 'fullPath'];
 
 /** The field a mode's text goes in: smart searches by meaning (`query`), the others match that field's text. */
 export const searchModeField: Readonly<Record<TextSearchMode, keyof TextTerms>> = {
@@ -20,6 +21,7 @@ export const searchModeField: Readonly<Record<TextSearchMode, keyof TextTerms>> 
   metadata: 'originalFileName',
   description: 'description',
   ocr: 'ocr',
+  fullPath: 'originalPath',
 };
 
 export const isTextSearchMode = (mode: unknown): mode is TextSearchMode =>
@@ -29,7 +31,7 @@ export const isTextSearchMode = (mode: unknown): mode is TextSearchMode =>
 export const fieldSearchTerms = (
   mode: FieldSearchMode,
   text: string,
-): Pick<MetadataSearchDto, 'originalFileName' | 'description' | 'ocr'> => {
+): Pick<MetadataSearchDto, 'originalFileName' | 'description' | 'ocr' | 'originalPath'> => {
   switch (mode) {
     case 'metadata': {
       return { originalFileName: text };
@@ -39,6 +41,9 @@ export const fieldSearchTerms = (
     }
     case 'ocr': {
       return { ocr: text };
+    }
+    case 'fullPath': {
+      return { originalPath: text };
     }
   }
 };

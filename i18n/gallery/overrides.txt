@@ -1,9 +1,19 @@
-# Explicit Gallery overrides of upstream Immich strings.
-# Local Omarchy wording lives here too; exclusive entries fall back to English in unmaintained locales.
+# Upstream keys the Gallery overlay deliberately rewords. On any other collision upstream wins.
+#
+#   <key>            the overlay value wins in each locale that has one; upstream's stays elsewhere
+#   <key> exclusive  same, and upstream's translation is dropped in every other locale (it describes
+#                    the old wording), so those locales fall back to English
+#   en:<hash>        required when gallery/en.json does not reword the key (a translation-only
+#                    override: the overlay keeps its own translations of upstream's English). It pins
+#                    that English, so --check fails when upstream rewords it and the translations go stale.
+#
+# node i18n/gallery/merge.mjs --check fails on stale lines. See specs/2026-10-11-i18n-overlay-design.md.
+
 account_settings exclusive
 add_assets exclusive
 add_to_album_item_count exclusive
 admin.download_csv en:a4023b89
+admin.face_detection_description exclusive
 admin.integrity_checks_untracked_files_description en:e12d9931
 admin.library_watching_settings en:b128b6ab
 admin.machine_learning_max_recognition_distance_description en:5db533fe
@@ -52,6 +62,7 @@ assets_were_part_of_album_count exclusive
 assets_were_part_of_albums_count exclusive
 authorized_devices exclusive
 background_location_permission_content exclusive
+backup_options
 bugs_and_feature_requests
 bulk_delete_duplicates_confirmation exclusive
 bulk_keep_duplicates_confirmation exclusive
@@ -112,6 +123,7 @@ exit_slideshow
 expire_after
 failed_to_load_assets exclusive
 folders_feature_description
+free_up_space
 geolocation_instruction_location exclusive
 hide_asset_owners exclusive
 include_shared_partner_assets exclusive
@@ -121,6 +133,7 @@ keep_all exclusive
 kept_this_deleted_others exclusive
 load_more
 location_permission_content exclusive
+log_detail_title
 log_out_all_devices exclusive
 login_form_server_empty
 login_form_server_error

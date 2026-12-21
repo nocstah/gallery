@@ -152,6 +152,7 @@
     metadata: 'cmdk_mode_filename',
     description: 'cmdk_mode_description',
     ocr: 'cmdk_mode_ocr',
+    fullPath: 'full_path_or_folder',
   };
   const clearRecent = () => {
     if (userId) {

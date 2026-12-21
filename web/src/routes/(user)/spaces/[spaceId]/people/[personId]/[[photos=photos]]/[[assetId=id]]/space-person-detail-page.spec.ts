@@ -461,13 +461,41 @@ describe('Spaces person detail page', () => {
     expect(invalidateAllMock).toHaveBeenCalled();
   });
 
-  it('does not expose person actions to viewers', () => {
+  it('does not invite a viewer to name a person they cannot edit', () => {
+    renderPage({ person: makePerson({ name: '' }), members: [makeMember({ role: SharedSpaceRole.Viewer })] });
+
+    expect(screen.queryByText('add_a_name')).not.toBeInTheDocument();
+    expect(screen.getByText('person')).toBeInTheDocument();
+  });
+
+  it('exposes only favorite to viewers', () => {
     renderPage({ members: [makeMember({ role: SharedSpaceRole.Viewer })] });
 
-    expect(screen.queryByLabelText('show_person_options')).not.toBeInTheDocument();
+    expect(screen.getByText('to_favorite')).toBeInTheDocument();
     expect(screen.queryByText('set_date_of_birth')).not.toBeInTheDocument();
     expect(screen.queryByText('merge_people')).not.toBeInTheDocument();
     expect(screen.queryByText('separate_from_grouped_person')).not.toBeInTheDocument();
+    expect(screen.queryByText('hide_person')).not.toBeInTheDocument();
+  });
+
+  it.each([SharedSpaceRole.Viewer, SharedSpaceRole.Editor])('favorites the person as a %s', async (role) => {
+    sdkMock.favoriteSpacePerson.mockResolvedValue(undefined as never);
+    renderPage({ members: [makeMember({ role })], person: makePerson({ isFavorite: false }) });
+
+    await userEvent.click(screen.getByText('to_favorite'));
+
+    expect(sdkMock.favoriteSpacePerson).toHaveBeenCalledExactlyOnceWith({ id: 'space-1', personId: 'person-1' });
+    expect(await screen.findByText('unfavorite')).toBeInTheDocument();
+  });
+
+  it('unfavorites a favorited person', async () => {
+    sdkMock.unfavoriteSpacePerson.mockResolvedValue(undefined as never);
+    renderPage({ person: makePerson({ isFavorite: true }) });
+
+    await userEvent.click(screen.getByText('unfavorite'));
+
+    expect(sdkMock.unfavoriteSpacePerson).toHaveBeenCalledExactlyOnceWith({ id: 'space-1', personId: 'person-1' });
+    expect(await screen.findByText('to_favorite')).toBeInTheDocument();
   });
 
   it('opens the representative face picker for editors', async () => {

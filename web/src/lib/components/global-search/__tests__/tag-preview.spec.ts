@@ -45,6 +45,31 @@ describe('tag-preview', () => {
     expect(screen.getByText(/cmdk_no_tagged_photos|no photos tagged/i)).toBeInTheDocument();
   });
 
+  it("names the parent path and owner of someone else's nested tag (#915)", () => {
+    vi.mocked(searchAssets).mockResolvedValue({ assets: { items: [], nextPage: null } } as never);
+    render(TagPreview, {
+      props: {
+        tag: {
+          id: 't2',
+          name: 'japan',
+          value: 'travel/japan',
+          isOthers: true,
+          ownerName: 'Anna',
+          color: null,
+        } as never,
+      },
+    });
+    expect(screen.getByTestId('tag-preview-subtitle')).toHaveTextContent('travel · Anna');
+  });
+
+  it("shows no subtitle for the viewer's own top-level tag", () => {
+    vi.mocked(searchAssets).mockResolvedValue({ assets: { items: [], nextPage: null } } as never);
+    const { container } = render(TagPreview, {
+      props: { tag: { id: 't1', name: 'beach', value: 'beach', color: null } as never },
+    });
+    expect(container.querySelector('[data-testid="tag-preview-subtitle"]')).toBeNull();
+  });
+
   it('renders the tag name in the header', () => {
     vi.mocked(searchAssets).mockResolvedValue({ assets: { items: [], nextPage: null } } as never);
     render(TagPreview, { props: { tag: { id: 't1', name: 'mountain', color: null } as never } });
