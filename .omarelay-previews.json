@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "key": "web",
+      "name": "Kioku (dev)",
+      "url": "http://127.0.0.1:2284/"
+    },
+    {
+      "key": "live",
+      "name": "Kioku (live)",
+      "url": "http://127.0.0.1:2283/"
+    },
+    {
+      "key": "icloud",
+      "name": "Kioku (iCloud)",
+      "url": "http://127.0.0.1:2286/"
+    }
+  ]
+}

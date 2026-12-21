@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "start": {
+    "web": {
+      "argv": ["bash", "local-dev.sh", "fg"]
+    }
+  }
+}
