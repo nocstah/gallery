@@ -34,10 +34,7 @@ class StringsTest {
   private val only = StringKey(0)
 
   /** Upstream translations that are no ICU message. They show in English until they are fixed there. */
-  private val knownBroken = setOf(
-    AppLocale("el") to S.add_to_album_item_count,
-    AppLocale("eu") to S.assets_added_to_album_partial_count,
-  )
+  private val knownBroken = emptySet<Pair<AppLocale, StringKey>>()
 
   @Test
   fun `every key of every shipped locale parses`() {
@@ -89,9 +86,9 @@ class StringsTest {
   @Test
   fun `plurals follow the language`() {
     fun photos(tag: String, n: Int) = strings(tag).get(S.assets_count, "count" to n)
-    assertEquals(listOf("1 asset", "5 assets"), listOf(1, 5).map { photos("en", it) })
-    assertEquals(listOf("1 Datei", "5 Dateien"), listOf(1, 5).map { photos("de", it) })
-    assertEquals("Russian has a form for few", 3, listOf(1, 3, 5).map { photos("ru", it).substringAfter(' ') }.toSet().size)
+    assertEquals(listOf("1 photo", "5 photos"), listOf(1, 5).map { photos("en", it) })
+    assertEquals(listOf("1 Foto", "5 Fotos"), listOf(1, 5).map { photos("de", it) })
+    assertEquals("Russian has a form for few", 3, listOf(1, 3, 5).map { strings("ru").get(S.albums_count, "count" to it).substringAfter(' ') }.toSet().size)
   }
 
   @Test

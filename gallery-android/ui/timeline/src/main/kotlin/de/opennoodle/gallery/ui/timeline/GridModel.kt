@@ -57,7 +57,7 @@ class DrawnGrid {
     this.scaleY = scaleY
     this.anchor = anchor
     this.around = around
-    whole = layout.isShaped || anchor >= 0
+    whole = layout.isShaped || layout.isJustified || anchor >= 0
   }
 }
 
@@ -125,9 +125,12 @@ class GridModel(
       Arrangement.Gaps -> Levels.YEAR_GAP_DP * metrics.dp
       Arrangement.Headings -> Levels.headingHeight(level, period, metrics.dp) * metrics.textScale
     }
+    val gap = style.gapDp?.let { it * metrics.dp } ?: Levels.gap(level, metrics.dp)
+    val useJustified = style.justified && arrangement == Arrangement.Flow && level in 1 until Levels.PAGED
     return GridLayout(
-      size, metrics.width, Levels.columns(level, metrics.width, metrics.dp), Levels.gap(level, metrics.dp), period, arrangement, header,
+      size, metrics.width, Levels.columns(level, metrics.width, metrics.dp), gap, period, arrangement, header,
       metrics.topInset + metrics.head, metrics.bottomInset + metrics.foot, metrics.rtl, periods(period), shapes = snapshot?.shapes,
+      justified = useJustified,
     )
   }
 
@@ -736,7 +739,7 @@ class GridModel(
   private fun aim(level: Int) {
     var layout = layout(level)
     val column = columns[level]
-    holdX[level] = column * layout.pitch + layout.cell / 2
+    holdX[level] = if (layout.isJustified) layout.left(anchor) + layout.cellWidth(anchor) / 2 else column * layout.pitch + layout.cell / 2
     if (layout.isFlow) {
       // With the top of the list on screen, a first row that starts part-way would be seen: when the pinch starts, or when this
       // level brings it there, its rows being smaller (the grid straightened it once the fingers lifted, everything moving).

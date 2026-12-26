@@ -446,7 +446,7 @@ class TimelineView(context: Context, private val fontScale: Float = context.reso
     val tall = layout.cellHeight(position)
     if (y + tall < 0 || y > height) return null
     getLocationInWindow(windowAt)
-    return RectF(x + windowAt[0], y + windowAt[1], x + layout.cell + windowAt[0], y + tall + windowAt[1])
+    return RectF(x + windowAt[0], y + windowAt[1], x + layout.cellWidth(position) + windowAt[0], y + tall + windowAt[1])
   }
 
   override fun rectOf(row: RowKey): RectF? = model.snapshot?.positionOf(row)?.let(::rectOf)
@@ -1228,7 +1228,7 @@ class TimelineView(context: Context, private val fontScale: Float = context.reso
     // One photo a row: up and down are the photos before and after, however tall each is.
     val to = if (from !in 0 until model.size) model.topPosition() else if (dx != 0 || layout.isShaped) (from + dx + dy).coerceIn(0, model.size - 1) else {
       val y = layout.top(from)
-      val x = layout.left(from) + layout.cell / 2
+      val x = layout.left(from) + layout.cellWidth(from) / 2
       if (dy < 0) (if (y <= layout.first + layout.header) from else layout.at(x, y - layout.pitch / 2 - if (layout.slot(from) < layout.cols + layout.lead) layout.header else 0f, false))
       else layout.at(x, y + layout.pitch * 1.5 + if (layout.end(layout.sectionOf(from)) - 1 - from < layout.cols) layout.header else 0f, false)
     }

@@ -1,6 +1,7 @@
 package de.opennoodle.gallery.ui.design.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -62,15 +63,23 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.opennoodle.gallery.ui.design.strings.S
+import de.opennoodle.gallery.ui.design.theme.LocalKiokuTokens
 import de.opennoodle.gallery.ui.design.theme.OnPhoto
 import de.opennoodle.gallery.ui.design.strings.tr
 import de.opennoodle.gallery.ui.motion.Haptic
 import de.opennoodle.gallery.ui.motion.LocalHaptics
 
-/** Rows that belong together, on one rounded ground. */
+/** Rows that belong together, on one rounded ground (or flat hairline card in Kioku themes). */
 @Composable
 fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-  Column(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainerHigh), content = content)
+  val kioku = LocalKiokuTokens.current
+  val shape = MaterialTheme.shapes.large
+  val styled = if (kioku != null) {
+    modifier.fillMaxWidth().clip(shape).background(kioku.face.surface).border(1.dp, kioku.face.hairline, shape)
+  } else {
+    modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+  }
+  Column(styled, content = content)
 }
 
 /** The heading of a [Group]. */

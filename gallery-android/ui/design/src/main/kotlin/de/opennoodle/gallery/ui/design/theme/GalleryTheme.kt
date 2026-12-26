@@ -9,6 +9,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +26,10 @@ data class ThemeSettings(
   val dynamic: Boolean = false,
   /** Surfaces take the primary color; otherwise they are grey. */
   val colorful: Boolean = true,
+  /** Null: Gallery Material presets. Empty: Kioku Neutral. Otherwise: an Omarchy theme id from [KiokuThemeCatalog]. */
+  val kiokuThemeId: String? = null,
+  val kiokuRoundedCorners: Boolean = false,
+  val kiokuTileGapDp: Int = 2,
 ) {
   fun isDark(system: Boolean): Boolean = when (mode) {
     ThemeMode.System -> system
@@ -37,6 +42,19 @@ data class ThemeSettings(
 fun GalleryTheme(settings: ThemeSettings = ThemeSettings(), content: @Composable () -> Unit) {
   val dark = settings.isDark(isSystemInDarkTheme())
   val context = LocalContext.current
+  val kiokuId = settings.kiokuThemeId
+  if (kiokuId != null) {
+    val tokens = remember(kiokuId, dark, settings.kiokuRoundedCorners, settings.kiokuTileGapDp) {
+      val derived = deriveKiokuTheme(KiokuThemeCatalog.byId(kiokuId))
+      KiokuVisualTokens(kiokuId, derived.face(dark), settings.kiokuRoundedCorners, settings.kiokuTileGapDp)
+    }
+    val colors = remember(tokens) { tokens.face.toColorScheme() }
+    val shapes = remember(settings.kiokuRoundedCorners) { kiokuShapes(settings.kiokuRoundedCorners) }
+    CompositionLocalProvider(LocalKiokuTokens provides tokens) {
+      MaterialTheme(colorScheme = colors, shapes = shapes, typography = KiokuTypography, content = content)
+    }
+    return
+  }
   val colors = remember(settings, dark, context) {
     val scheme = when {
       !settings.dynamic || !hasDynamicColor -> settings.preset.scheme(dark)
@@ -46,7 +64,9 @@ fun GalleryTheme(settings: ThemeSettings = ThemeSettings(), content: @Composable
     if (settings.colorful) scheme else scheme.greySurfaces(dark)
   }
   // Material's own motion (sheets, menus) cannot be given our tokens yet: MotionScheme is internal in this version of it.
-  MaterialTheme(colorScheme = colors, shapes = GalleryShapes, typography = GalleryTypography, content = content)
+  CompositionLocalProvider(LocalKiokuTokens provides null) {
+    MaterialTheme(colorScheme = colors, shapes = GalleryShapes, typography = GalleryTypography, content = content)
+  }
 }
 
 /** Whether Android has colors from the wallpaper. */

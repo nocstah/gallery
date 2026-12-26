@@ -35,10 +35,12 @@ import de.opennoodle.gallery.core.api.SpacePick
 import de.opennoodle.gallery.core.api.ThemeChoice
 import de.opennoodle.gallery.ui.design.components.ActionRow
 import de.opennoodle.gallery.ui.design.components.FormPage
-import de.opennoodle.gallery.ui.design.components.SwitchRow
 import de.opennoodle.gallery.ui.design.components.Group
 import de.opennoodle.gallery.ui.design.components.GroupHeading
 import de.opennoodle.gallery.ui.design.components.Icons
+import de.opennoodle.gallery.ui.design.components.KiokuThemePicker
+import de.opennoodle.gallery.ui.design.components.KiokuTileGapPicker
+import de.opennoodle.gallery.ui.design.components.SwitchRow
 import de.opennoodle.gallery.ui.design.strings.S
 import de.opennoodle.gallery.ui.design.strings.StringKey
 import de.opennoodle.gallery.ui.design.strings.tr
@@ -52,12 +54,17 @@ import de.opennoodle.gallery.ui.motion.LocalHaptics
 /** The theme the user chose. A color of another version is the first one here. */
 val AppSettings.themeSettings: ThemeSettings
   get() = ThemeSettings(
-    when (theme) {
+    mode = when (theme) {
       ThemeChoice.System -> ThemeMode.System
       ThemeChoice.Light -> ThemeMode.Light
       ThemeChoice.Dark -> ThemeMode.Dark
     },
-    ColorPreset.entries.firstOrNull { it.name == primaryColor } ?: ColorPreset.Indigo, dynamicColor, colorfulInterface,
+    preset = ColorPreset.entries.firstOrNull { it.name == primaryColor } ?: ColorPreset.Indigo,
+    dynamic = dynamicColor,
+    colorful = colorfulInterface,
+    kiokuThemeId = kiokuThemeId,
+    kiokuRoundedCorners = kiokuRoundedCorners,
+    kiokuTileGapDp = kiokuTileGap,
   )
 
 /** [hasSpaces]: the server is known to have spaces. [onBar]: to the bar's page; null while nobody is signed in. */
@@ -86,6 +93,31 @@ fun PreferencesScreen(
         PrimaryColor(settings, dynamicColors, onChange)
         SwitchRow(null, tr(S.theme_setting_colorful_interface_title), tr(S.theme_setting_colorful_interface_subtitle), settings.colorfulInterface, "colorful") { on ->
           onChange { it.copy(colorfulInterface = on) }
+        }
+      }
+    }
+    Column {
+      GroupHeading("Kioku")
+      Group {
+        KiokuThemePicker(
+          selectedThemeId = settings.kiokuThemeId,
+          onSelectTheme = { spec ->
+            onChange {
+              val nextTheme = if (spec.id.isNotEmpty()) {
+                if (spec.isLight) ThemeChoice.Light else ThemeChoice.Dark
+              } else {
+                it.theme
+              }
+              it.copy(kiokuThemeId = spec.id, theme = nextTheme, dynamicColor = false)
+            }
+          },
+          onClearKiokuTheme = { onChange { it.copy(kiokuThemeId = null) } },
+        )
+        if (settings.kiokuThemeId != null) {
+          SwitchRow(null, "Rounded corners", "Use 8 dp corners instead of Kioku's crisp square tiles", settings.kiokuRoundedCorners, "kioku-rounded") { on ->
+            onChange { it.copy(kiokuRoundedCorners = on) }
+          }
+          KiokuTileGapPicker(settings.kiokuTileGap, { gap -> onChange { it.copy(kiokuTileGap = gap) } })
         }
       }
     }
@@ -126,10 +158,10 @@ private fun PrimaryColor(settings: AppSettings, dynamicColors: Boolean, onChange
       Text(tr(S.theme_setting_primary_color_title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
       Text(tr(S.theme_setting_primary_color_subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (dynamicColors) SwitchRow(null, tr(S.theme_setting_system_primary_color_title), null, settings.dynamicColor, "dynamic") { on -> onChange { it.copy(dynamicColor = on) } }
-    val chosen = settings.themeSettings.preset.takeUnless { dynamicColors && settings.dynamicColor }
+    if (dynamicColors) SwitchRow(null, tr(S.theme_setting_system_primary_color_title), null, settings.dynamicColor, "dynamic") { on -> onChange { it.copy(dynamicColor = on, kiokuThemeId = if (on) null else it.kiokuThemeId) } }
+    val chosen = settings.themeSettings.preset.takeUnless { (dynamicColors && settings.dynamicColor) || settings.kiokuThemeId != null }
     FlowRow(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp).selectableGroup(), Arrangement.spacedBy(4.dp), Arrangement.spacedBy(4.dp)) {
-      for (preset in ColorPreset.entries) Swatch(preset, preset == chosen) { onChange { it.copy(primaryColor = preset.name, dynamicColor = false) } }
+      for (preset in ColorPreset.entries) Swatch(preset, preset == chosen) { onChange { it.copy(primaryColor = preset.name, dynamicColor = false, kiokuThemeId = null) } }
     }
   }
 }

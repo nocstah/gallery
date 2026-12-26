@@ -28,7 +28,8 @@ android {
     targetSdk = 36
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     // No phone of Android 11 or later runs 32-bit x86, and every library would come once more for it.
-    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+    val requestedAbis = providers.gradleProperty("gallery.abis").orNull?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)
+    ndk { abiFilters += (requestedAbis ?: listOf("arm64-v8a", "armeabi-v7a", "x86_64")) }
     versionCode = env("GALLERY_ANDROID_VERSION_CODE").orElse("1").get().toInt()
     versionName = env("GALLERY_ANDROID_VERSION_NAME").orElse("0.1.0").get()
     // Previews are numbered on their own; these are the Gallery release whose servers they are made for, and the Immich it is based on.

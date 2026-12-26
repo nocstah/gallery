@@ -109,6 +109,12 @@ data class GridStyle(
   val dayHeadings: Boolean = false,
   /** A photo here and there reads better by month than as one row per day. */
   val sparse: Boolean = false,
+  /** Continuous edge-to-edge aspect-ratio photo rows (Kioku desktop tiling) on non-paged Flow levels. */
+  val justified: Boolean = false,
+  /** Optional custom tile gap in dp (null uses [Levels.gap]). */
+  val gapDp: Float? = null,
+  /** Sharp 0 dp tile corners (Kioku Tiled Workspace) when true. */
+  val squareTiles: Boolean = false,
 )
 
 /**

@@ -189,7 +189,7 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
     node.contentDescription = tileLabel(snapshot.flags[position], date, view.facts?.get(high, low), view.uploads.state(high, low), view.rules, words)
     val x = layout.left(position)
     val y = (layout.top(position) - model.scroll).toFloat()
-    node.setBoundsInParent(Rect(x.roundToInt(), y.roundToInt(), (x + layout.cell).roundToInt(), (y + layout.cellHeight(position)).roundToInt()))
+    node.setBoundsInParent(Rect(x.roundToInt(), y.roundToInt(), (x + layout.cellWidth(position)).roundToInt(), (y + layout.cellHeight(position)).roundToInt()))
     node.setCollectionItemInfo(CollectionItemInfoCompat.obtain(layout.rowOf(position), 1, layout.slot(position) % layout.cols, 1, false, isSelected))
     node.isSelected = isSelected
     node.isCheckable = view.selection.size > 0

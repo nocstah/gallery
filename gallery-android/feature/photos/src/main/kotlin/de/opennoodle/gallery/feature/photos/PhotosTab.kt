@@ -262,7 +262,7 @@ fun PhotosTab(host: TabHost, model: PhotosModel, pictures: PhotosPictures, modif
         room = room,
         options = TimelineOptions(
           level = settings.density?.coerceIn(0, Levels.last) ?: Levels.of(settings.tilesPerRow),
-          style = GridStyle(dayHeadings = settings.dayHeadings),
+          style = GridStyle(dayHeadings = settings.dayHeadings, justified = settings.justified),
           rules = MarkRules.of(TimelineScope.Main(state.view), settings.storageIndicator, settings.spaceBadges),
           smoothScrubbing = settings.smoothScrubbing,
           isSelectable = canSelect,

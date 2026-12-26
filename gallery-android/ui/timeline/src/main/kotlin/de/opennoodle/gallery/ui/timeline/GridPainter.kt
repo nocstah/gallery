@@ -287,30 +287,53 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
   }
 
   private fun planCells(pictures: GridPictures, snapshot: IndexSnapshot, grid: DrawnGrid, section: Int, r0: Int, r1: Int, now: Long) {
+    val layout = grid.layout
     val tier = tierOf(grid)
     val tiles = if (grid.whole) pictures.wholes else pictures.tiles
+    if (layout.isJustified) {
+      for (row in r0..r1) {
+        val start = layout.rowFirst(row)
+        val end = layout.rowEnd(row)
+        for (position in start until end) {
+          planCell(pictures, snapshot, grid, tiles, position, tier, now)
+        }
+      }
+      return
+    }
     for (row in r0..r1) for (column in firstColumn(grid)..lastColumn(grid)) {
       val position = positionAt(grid, section, row, column)
       if (position < 0) continue
-      if (grid.isMain) {
-        if (position < firstSeen) firstSeen = position
-        if (position > lastSeen) lastSeen = position
-      }
-      val exact = tiles.tile(snapshot, position, tier)
-      val best = tiles.best(snapshot, position)
-      // Until the whole picture comes, the square there is stands in for it.
-      val square = if (grid.whole) pictures.tiles.best(snapshot, position) else null
-      exact?.let(::prepare)
-      best?.let(::prepare)
-      square?.let(::prepare)
-      if (!isFast && !hold) {
-        tiles.request(snapshot, position, tier)
-        if (best == null && square == null) tiles.request(snapshot, position, TileTier.Blur)
-      }
-      if ((best == null || now - best.born < millis(Duration.Quick)) && canSeed(now)) planSeed(pictures.pages, snapshot, position)
-      if (best != null && now - best.born < millis(Duration.Quick)) isAnimating = true
-      if (grid.layout.cell > MARKS_FROM * dp) facts?.get(snapshot.keyHigh(position), snapshot.keyLow(position))?.let(::prepareMarks)
+      planCell(pictures, snapshot, grid, tiles, position, tier, now)
     }
+  }
+
+  private fun planCell(
+    pictures: GridPictures,
+    snapshot: IndexSnapshot,
+    grid: DrawnGrid,
+    tiles: de.opennoodle.gallery.core.image.Tiles<Bitmap>,
+    position: Int,
+    tier: TileTier,
+    now: Long,
+  ) {
+    if (grid.isMain) {
+      if (position < firstSeen) firstSeen = position
+      if (position > lastSeen) lastSeen = position
+    }
+    val exact = tiles.tile(snapshot, position, tier)
+    val best = tiles.best(snapshot, position)
+    // Until the whole picture comes, the square there is stands in for it.
+    val square = if (grid.whole) pictures.tiles.best(snapshot, position) else null
+    exact?.let(::prepare)
+    best?.let(::prepare)
+    square?.let(::prepare)
+    if (!isFast && !hold) {
+      tiles.request(snapshot, position, tier)
+      if (best == null && square == null) tiles.request(snapshot, position, TileTier.Blur)
+    }
+    if ((best == null || now - best.born < millis(Duration.Quick)) && canSeed(now)) planSeed(pictures.pages, snapshot, position)
+    if (best != null && now - best.born < millis(Duration.Quick)) isAnimating = true
+    if (grid.layout.cell > MARKS_FROM * dp) facts?.get(snapshot.keyHigh(position), snapshot.keyLow(position))?.let(::prepareMarks)
   }
 
   private val scratch = RenderNode("prepare")
@@ -765,7 +788,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
   private var lines = FloatArray(512)
 
   /** Of photos this large. */
-  fun radius(cell: Float): Float = Levels.radius(cell, dp)
+  fun radius(cell: Float): Float = if (model.style.squareTiles) 0f else Levels.radius(cell, dp)
 
   fun paint(c: Canvas, now: Long) {
     val snapshot = model.snapshot ?: return
@@ -805,6 +828,26 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
       val y0 = grid.originY + top * scaleY
       if (grid.level >= Levels.PAGED) {
         drawPages(c, pictures.pages, snapshot, grid, section, r0, r1, y0, now)
+      } else if (layout.isJustified) {
+        if (grid.covers && grid.alpha < 1f) {
+          fill.color = colors.surface
+          fill.alpha = (255 * grid.alpha).toInt()
+          val yStart = (grid.originY + layout.rowTop(section, r0) * scaleY).toFloat()
+          val yEnd = (grid.originY + (layout.rowTop(section, r1) + layout.rowHeight(section, r1)) * scaleY).toFloat()
+          c.drawRect(0f, yStart, model.metrics.width.toFloat(), yEnd, fill)
+        }
+        for (row in r0..r1) {
+          val y = (grid.originY + layout.rowTop(section, row) * scaleY).toFloat()
+          val tall = layout.rowHeight(section, row) * scaleY
+          val start = layout.rowFirst(row)
+          val end = layout.rowEnd(row)
+          for (position in start until end) {
+            val x = grid.originX + layout.left(position) * scale
+            val w = layout.cellWidth(position) * scale
+            val alpha = if (grid.anchor >= 0 && position != grid.anchor) grid.alpha * grid.around else grid.alpha
+            drawMovingCell(c, pictures, snapshot, position, x, y, w, tall, r, tier, alpha, grid.whole, now)
+          }
+        }
       } else {
         if (grid.covers && grid.alpha < 1f) coverGaps(c, grid.originX, y0, r0, r1, a, b, step, size, grid.alpha)
         for (row in r0..r1) {
@@ -1283,8 +1326,10 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     stroke.color = colors.accent
     stroke.alpha = 255
     stroke.strokeWidth = 3 * dp
-    val r = max(2 * dp, radius(layout.cell))
-    c.drawRoundRect(x + 1.5f * dp, y + 1.5f * dp, x + layout.cell - 1.5f * dp, y + layout.cell - 1.5f * dp, r, r, stroke)
+    val w = layout.cellWidth(cursor)
+    val h = layout.cellHeight(cursor)
+    val r = max(2 * dp, radius(min(w, h)))
+    c.drawRoundRect(x + 1.5f * dp, y + 1.5f * dp, x + w - 1.5f * dp, y + h - 1.5f * dp, r, r, stroke)
   }
 
   // ---- the first content: one diagonal wave
@@ -1504,9 +1549,12 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     var end = Double.NEGATIVE_INFINITY
     for (k in layout.marks.indices) {
       val position = layout.marks[k]
-      val row = layout.slot(position) / layout.cols
-      if (k > 0 && layout.slot(layout.marks[k - 1]) / layout.cols == row) continue
-      val y = row * layout.pitch.toDouble()
+      val row = if (layout.isJustified) layout.rowOf(position) else layout.slot(position) / layout.cols
+      if (k > 0) {
+        val prevRow = if (layout.isJustified) layout.rowOf(layout.marks[k - 1]) else layout.slot(layout.marks[k - 1]) / layout.cols
+        if (prevRow == row) continue
+      }
+      val y = if (layout.isJustified) layout.rowTop(0, row) - layout.first else row * layout.pitch.toDouble()
       if (y < end) continue
       end = y + room
       out += Chip(k, row, snapshot.days[position], layout.period)
@@ -1550,6 +1598,14 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
   private fun firstChip(layout: GridLayout, chips: List<Chip>): Int {
     var from = 0
     var to = chips.size
+    if (layout.isJustified) {
+      val threshold = model.scroll - chipHeight
+      while (from < to) {
+        val at = (from + to) / 2
+        if (layout.rowTop(0, chips[at].row) < threshold) from = at + 1 else to = at
+      }
+      return from
+    }
     val topRow = (model.scroll - layout.first - chipHeight) / layout.pitch - 1
     while (from < to) {
       val at = (from + to) / 2
@@ -1568,7 +1624,11 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     }
   }
 
-  fun chipMiddle(layout: GridLayout, chip: Chip): Float = (layout.first + chip.row * layout.pitch.toDouble() + layout.cell / 2 - model.scroll).toFloat()
+  fun chipMiddle(layout: GridLayout, chip: Chip): Float = if (layout.isJustified) {
+    (layout.rowTop(0, chip.row) + layout.rowHeight(0, chip.row) / 2 - model.scroll).toFloat()
+  } else {
+    (layout.first + chip.row * layout.pitch.toDouble() + layout.cell / 2 - model.scroll).toFloat()
+  }
 
   /** Where chips stand while what they are for goes by under the header: their tops, in the view. */
   private val chipLine: Float get() = model.metrics.photosFrom + STICK_GAP * dp

@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Local Omarchy layer: Android emulator, hot-reload dev runner, screenshots, and unit test helper for mobile/.
-# Mirrors local-dev.sh (web). Always uses a dedicated port (5554) for the kioku-pixel AVD so it never collides with
-# other emulators running on this host.
+# Local Omarchy layer: Android emulator, native Kotlin/Compose dev runner, screenshots, and test helper.
+# Targets gallery-android/ by default (use flutter-run / flutter-test for legacy mobile/).
 #
 #   ./local-dev-android.sh emulator start [--headless]  # boot kioku-pixel on emulator-5554 + adb reverse :2283 & :2290
 #   ./local-dev-android.sh emulator stop                # shut down emulator-5554 cleanly
 #   ./local-dev-android.sh emulator status              # check if emulator-5554 is up
 #   ./local-dev-android.sh reverse [serial]             # forward localhost:2283 (Gallery) and :2290 (Curator) to device
-#   ./local-dev-android.sh run [device-id] [args...]    # run `flutter run` with hot reload against phone or emulator
+#   ./local-dev-android.sh run [serial]                 # build & install native debug APK and launch MainActivity
+#   ./local-dev-android.sh test [gradle args...]        # run native gallery-android unit tests via Gradle
+#   ./local-dev-android.sh check                        # run full native gallery-android CI gate
 #   ./local-dev-android.sh shot [name] [serial]         # capture a PNG screenshot into ~/.cache/gallery-android-shots/
-#   ./local-dev-android.sh devices                      # list adb and flutter devices
-#   ./local-dev-android.sh test [path...]               # run `flutter test` with pinned Flutter from mobile/pubspec.yaml
+#   ./local-dev-android.sh devices                      # list adb devices
+#   ./local-dev-android.sh flutter-run [device-id]      # legacy Flutter hot-reload runner
+#   ./local-dev-android.sh flutter-test [path...]       # legacy Flutter unit tests
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -19,14 +21,12 @@ EMU_PORT="${KIOKU_ANDROID_EMU_PORT:-5554}"
 EMU_SERIAL="emulator-$EMU_PORT"
 SHOTS_DIR="${GALLERY_ANDROID_SHOTS_DIR:-$HOME/.cache/gallery-android-shots}"
 
-FLUTTER_VER="$(awk '/^[[:space:]]*flutter:[[:space:]]*/ { print $2; exit }' "$SRC/mobile/pubspec.yaml")"
-FLUTTER_BIN_DIR="$HOME/.local/share/mise/installs/aqua-flutter-flutter/$FLUTTER_VER/flutter/bin"
 JAVA_HOME_PIN="$HOME/.local/share/mise/installs/java/21.0.2"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.config/.android/avd}"
 [[ -d "$JAVA_HOME_PIN" ]] && export JAVA_HOME="$JAVA_HOME_PIN"
-export PATH="$FLUTTER_BIN_DIR:${JAVA_HOME:+$JAVA_HOME/bin:}$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+export PATH="${JAVA_HOME:+$JAVA_HOME/bin:}$HOME/.local/share/mise/shims:$HOME/.cargo/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
 
 emu_running() {
   adb devices | awk -v s="$EMU_SERIAL" 'NR>1 && $1==s && $2=="device" { found=1 } END { exit !found }'
@@ -111,16 +111,25 @@ case "${1:-help}" in
     setup_reverse "$serial"
     ;;
   run)
-    shift
-    dev=""
-    if [[ $# -ge 1 && "$1" != -* ]]; then
-      dev="$1"
-      shift
-    fi
-    serial="$(pick_device "$dev")"
+    serial="$(pick_device "${2:-}")"
     setup_reverse "$serial"
-    cd "$SRC/mobile"
-    exec flutter run -d "$serial" "$@"
+    cd "$SRC/gallery-android"
+    ./gradlew --no-daemon :app:assembleDebug
+    adb -s "$serial" install -r app/build/outputs/apk/debug/app-debug.apk
+    adb -s "$serial" shell am start -n de.opennoodle.gallery.preview.debug/de.opennoodle.gallery.app.MainActivity
+    ;;
+  test)
+    shift
+    cd "$SRC/gallery-android"
+    if [[ $# -eq 0 ]]; then
+      exec ./gradlew --no-daemon test :build-logic:test
+    else
+      exec ./gradlew --no-daemon "$@"
+    fi
+    ;;
+  check)
+    cd "$SRC/gallery-android"
+    exec ./gradlew --no-daemon check assembleDebug assembleRelease compileDebugAndroidTestKotlin
     ;;
   shot)
     name="${2:-screen}"
@@ -131,17 +140,27 @@ case "${1:-help}" in
     echo "$out"
     ;;
   devices)
-    echo "--- adb devices ---"
     adb devices -l
-    echo "--- flutter devices ---"
-    (cd "$SRC/mobile" && flutter devices)
     ;;
-  test)
+  flutter-run)
     shift
+    FLUTTER_VER="$(awk '/^[[:space:]]*flutter:[[:space:]]*/ { print $2; exit }' "$SRC/mobile/pubspec.yaml")"
+    export PATH="$HOME/.local/share/mise/installs/aqua-flutter-flutter/$FLUTTER_VER/flutter/bin:$PATH"
+    dev=""
+    if [[ $# -ge 1 && "$1" != -* ]]; then dev="$1"; shift; fi
+    serial="$(pick_device "$dev")"
+    setup_reverse "$serial"
+    cd "$SRC/mobile"
+    exec flutter run -d "$serial" "$@"
+    ;;
+  flutter-test)
+    shift
+    FLUTTER_VER="$(awk '/^[[:space:]]*flutter:[[:space:]]*/ { print $2; exit }' "$SRC/mobile/pubspec.yaml")"
+    export PATH="$HOME/.local/share/mise/installs/aqua-flutter-flutter/$FLUTTER_VER/flutter/bin:$PATH"
     cd "$SRC/mobile"
     exec flutter test "$@"
     ;;
   *)
-    sed -n '2,14p' "$0"
+    sed -n '2,16p' "$0"
     ;;
 esac

@@ -15,6 +15,16 @@ for tool in jq node; do
   command -v "$tool" >/dev/null || { echo "brand-i18n.sh needs $tool on the PATH" >&2; exit 1; }
 done
 
+# An already branded tree (CI ran apply-branding, or local Kioku build ran apply-kioku + apply-kioku-android)
+# has no overlay left; copy its branded i18n files straight through without re-applying Noodle overrides.
+if [[ ! -f "$repo/i18n/gallery/en.json" ]]; then
+  rm -rf "$out"
+  mkdir -p "$out"
+  cp "$repo"/i18n/*.json "$out/"
+  rm -f "$out/package.json" "$out/package-lock.json"
+  exit 0
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/i18n/gallery"

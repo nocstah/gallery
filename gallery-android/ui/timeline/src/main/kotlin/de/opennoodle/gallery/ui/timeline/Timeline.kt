@@ -36,6 +36,7 @@ import de.opennoodle.gallery.core.api.anchorAt
 import de.opennoodle.gallery.core.api.positionOf
 import de.opennoodle.gallery.core.model.RowKey
 import de.opennoodle.gallery.ui.design.strings.LocalStrings
+import de.opennoodle.gallery.ui.design.theme.LocalKiokuTokens
 import de.opennoodle.gallery.ui.motion.LocalHaptics
 import de.opennoodle.gallery.ui.motion.LocalMotionPolicy
 import de.opennoodle.gallery.ui.timeline.overview.AllPhotos
@@ -222,6 +223,12 @@ fun Timeline(
   lane: (@Composable () -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
+  val kioku = LocalKiokuTokens.current
+  val effectiveStyle = if (kioku != null) {
+    options.style.copy(gapDp = kioku.tileGapDp.toFloat(), squareTiles = !kioku.roundedCorners)
+  } else {
+    options.style
+  }
   val gridColors = GridColors(colors.onSurface.toArgb(), colors.surface.toArgb(), colors.primary.toArgb(), colors.onPrimary.toArgb(), colors.surfaceContainerHigh.toArgb(), colors.surfaceContainerHigh.toArgb(), colors.onSurfaceVariant.toArgb())
   val density = LocalDensity.current
   val policy = LocalMotionPolicy.current
@@ -278,8 +285,8 @@ fun Timeline(
         with(density) { grid.setRoom(room.topInset.toPx(), room.bottomInset.toPx(), room.head.toPx(), room.foot.toPx(), laneHeight.toFloat()) }
         // Turned on where days have no headings (months and years are chips), they take the grid to the nearest level that has
         // them, so that the switch shows what it did.
-        val headingsCame = shown.styled && options.style.dayHeadings && !grid.model.style.dayHeadings
-        grid.setStyle(options.style)
+        val headingsCame = shown.styled && effectiveStyle.dayHeadings && !grid.model.style.dayHeadings
+        grid.setStyle(effectiveStyle)
         shown.styled = true
         if (headingsCame && grid.model.settled >= Levels.PAGED) {
           if (grid.model.hasPhotos) grid.zoomTo(Levels.START)

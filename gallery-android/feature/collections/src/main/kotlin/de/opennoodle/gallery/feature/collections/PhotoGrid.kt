@@ -163,7 +163,7 @@ class TimelineGrid(private val images: Images, private val settings: StateFlow<P
           timeline, page.snapshot, pictures.first, list = source.scope, modifier = Modifier.fillMaxSize().testTag("grid"), room = room,
           options = TimelineOptions(
             level = openingLevel(grid),
-            style = GridStyle(dayHeadings = grid.dayHeadings),
+            style = GridStyle(dayHeadings = grid.dayHeadings, justified = grid.justified),
             rules = MarkRules.of(source.scope, grid.storageIndicator, grid.spaceBadges),
             smoothScrubbing = grid.smoothScrubbing,
             isSelectable = selection != null,

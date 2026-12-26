@@ -8,6 +8,15 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
+/**
+ * Defaults flipped by `branding/kioku/apply-kioku-android.sh` when building a branded Kioku APK,
+ * so unbranded upstream/CI tests keep classic Gallery defaults while Kioku boots directly into its workspace look.
+ */
+object KiokuDefaults {
+  val THEME_ID: String? = null
+  const val JUSTIFIED: Boolean = false
+}
+
 /** What the user chose on this device. Survives sign-out. Each slice adds its own, with the default. */
 @Serializable
 data class AppSettings(
@@ -16,6 +25,10 @@ data class AppSettings(
   val primaryColor: String = "Indigo",
   val dynamicColor: Boolean = false,
   val colorfulInterface: Boolean = true,
+  /** Kioku Omarchy theme id (null = Material colors, "" = Kioku Neutral, or an id from KiokuThemeCatalog). */
+  val kiokuThemeId: String? = KiokuDefaults.THEME_ID,
+  val kiokuRoundedCorners: Boolean = false,
+  val kiokuTileGap: Int = 2,
   val haptics: Boolean = true,
   val readOnly: Boolean = false,
   /** Tell when backup has stopped. */
@@ -198,6 +211,8 @@ data class PhotoGridSettings(
   /** The grid's own number, as it was last left. Null: [tilesPerRow] says where it starts. */
   val density: Int? = null,
   val dayHeadings: Boolean = false,
+  /** Continuous edge-to-edge aspect-ratio photo rows (Kioku desktop tiling). */
+  val justified: Boolean = KiokuDefaults.JUSTIFIED,
   val storageIndicator: Boolean = true,
   val spaceBadges: Boolean = true,
   val smoothScrubbing: Boolean = false,

@@ -71,14 +71,19 @@ class GridLayout(
   val rtl: Boolean,
   private val periods: IntArray,
   lead: Int = 0,
-  /** Each photo's height over its width ([IndexSnapshot.shapes]); kept only at one photo a row. */
+  /** Each photo's height over its width ([IndexSnapshot.shapes]); kept for 1-col shaped or Kioku justified rows. */
   private val shapes: ShortArray? = null,
+  /** Kioku continuous justified multi-photo rows preserving natural aspect ratios (Flow levels with > 1 col). */
+  justified: Boolean = false,
 ) {
   /** One photo a row, each as tall as its own shape makes it (a square where it is not known), as iOS has its nearest level. */
   val isShaped: Boolean = cols == 1 && shapes != null && shapes.size == size
 
+  /** Variable-count edge-to-edge rows preserving each photo's aspect ratio. */
+  val isJustified: Boolean = justified && arrangement == Arrangement.Flow && cols > 1 && shapes != null && shapes.size == size && size > 0
+
   /** Such a grid always starts at the start of a row. */
-  val lead: Int = if (isShaped) 0 else lead
+  val lead: Int = if (isShaped || isJustified) 0 else lead
 
   val cell = (width - gap * (cols - 1)) / cols
   val pitch = cell + gap
@@ -99,34 +104,58 @@ class GridLayout(
   /** With shapes, each photo's top. */
   private val photoTops: DoubleArray?
 
+  /** With justified tiling, flat primitive row/tile geometry. */
+  private val justifiedTable: JustifiedTable?
+
   init {
     tops = DoubleArray(starts.size)
-    photoTops = if (isShaped) DoubleArray(size) else null
-    var y = topPad.toDouble() - if (arrangement == Arrangement.Gaps) header else 0f
-    for (k in starts.indices) {
-      tops[k] = y
-      y += header
-      if (photoTops == null) y += rows(k) * pitch.toDouble() else for (i in starts[k] until end(k)) {
-        photoTops[i] = y
-        y += cellHeight(i) + gap
+    if (isJustified) {
+      photoTops = null
+      val table = KiokuRowCuts.build(size, width, cols, gap, topPad.toDouble(), rtl, shapes!!)
+      justifiedTable = table
+      if (tops.isNotEmpty()) tops[0] = topPad.toDouble()
+      height = topPad.toDouble() + table.totalHeight + bottomPad
+    } else {
+      justifiedTable = null
+      photoTops = if (isShaped) DoubleArray(size) else null
+      var y = topPad.toDouble() - if (arrangement == Arrangement.Gaps) header else 0f
+      for (k in starts.indices) {
+        tops[k] = y
+        y += header
+        if (photoTops == null) y += rows(k) * pitch.toDouble() else for (i in starts[k] until end(k)) {
+          photoTops[i] = y
+          y += cellHeight(i) + gap
+        }
       }
+      height = y + bottomPad
     }
-    height = y + bottomPad
   }
 
   /** The same wall, shifted by whole cells. */
   fun shifted(to: Int): GridLayout =
-    if (to == lead || isShaped) this else GridLayout(size, width, cols, gap, period, arrangement, header, topPad, bottomPad, rtl, periods, to, shapes)
+    if (to == lead || isShaped || isJustified) this else GridLayout(size, width, cols, gap, period, arrangement, header, topPad, bottomPad, rtl, periods, to, shapes, false)
 
-  /** How tall a photo's cell is: [cell], but for one at its own shape. */
+  /** How wide a photo's cell is: [cell], or its justified tile width. */
+  fun cellWidth(position: Int): Float =
+    if (justifiedTable != null && position in 0 until size) justifiedTable.tileWidth[position] else cell
+
+  /** How tall a photo's cell is: [cell], or its justified/shaped height. */
   fun cellHeight(position: Int): Float {
+    justifiedTable?.let { return if (position in 0 until size) it.rowHeights[it.tileRow[position]] else cell }
     if (!isShaped || position !in 0 until size) return cell
     val shape = shapes!![position]
     return if (shape <= 0) cell else width * (shape / IndexSnapshot.Shape.UNIT.toFloat())
   }
 
+  /** First position in justified [row] (only valid when [isJustified]). */
+  fun rowFirst(row: Int): Int = justifiedTable!!.rowFirst[row]
+
+  /** Exclusive end position in justified [row] (only valid when [isJustified]). */
+  fun rowEnd(row: Int): Int = justifiedTable!!.rowFirst[row + 1]
+
   /** Where a row of a section starts, counted as [rows] counts them; past its end, rows of the [pitch] follow. */
   fun rowTop(section: Int, row: Int): Double {
+    justifiedTable?.let { return it.rowTop(row, first, pitch) }
     val tops = photoTops ?: return this.tops[section] + header + row * pitch.toDouble()
     val start = starts[section]
     val end = end(section)
@@ -138,11 +167,14 @@ class GridLayout(
   }
 
   /** How tall the photos of a row are. */
-  fun rowHeight(section: Int, row: Int): Float =
-    if (isShaped && row >= 0 && starts[section] + row < end(section)) cellHeight(starts[section] + row) else cell
+  fun rowHeight(section: Int, row: Int): Float {
+    justifiedTable?.let { return it.rowHeight(row, cell) }
+    return if (isShaped && row >= 0 && starts[section] + row < end(section)) cellHeight(starts[section] + row) else cell
+  }
 
   /** The row of a section a point down the content is in, counted as [rowTop] counts them: below 0 above the first one. */
   fun rowAt(section: Int, y: Double): Int {
+    justifiedTable?.let { return it.rowAt(y, first, pitch) }
     val tops = photoTops ?: return floor((y - this.tops[section] - header) / pitch).toInt()
     val start = starts[section]
     val end = end(section)
@@ -171,7 +203,7 @@ class GridLayout(
 
   fun end(section: Int): Int = if (section + 1 < starts.size) starts[section + 1] else size
 
-  fun rows(section: Int): Int = (end(section) - starts[section] + lead + cols - 1) / cols
+  fun rows(section: Int): Int = justifiedTable?.rowCount ?: ((end(section) - starts[section] + lead + cols - 1) / cols)
 
   fun sectionOf(position: Int): Int = starts.binarySearch(position).let { if (it >= 0) it else -it - 2 }
 
@@ -182,13 +214,14 @@ class GridLayout(
   /** The cell of a photo, counted from the start of its section. */
   fun slot(position: Int): Int = position - starts[sectionOf(position)] + lead
 
-  fun left(position: Int): Float = x(slot(position) % cols)
+  fun left(position: Int): Float = justifiedTable?.tileLeft?.get(position) ?: x(slot(position) % cols)
 
   /** The column of a photo, counted from the left edge. */
   fun visual(position: Int): Int = (slot(position) % cols).let { if (rtl) cols - 1 - it else it }
 
   /** The row of a photo among all rows of photos. */
   fun rowOf(position: Int): Int {
+    justifiedTable?.let { return it.tileRow[position] }
     val section = sectionOf(position)
     var row = 0
     for (k in 0 until section) row += rows(k)
@@ -196,6 +229,7 @@ class GridLayout(
   }
 
   fun top(position: Int): Double {
+    justifiedTable?.let { return it.rowTops[it.tileRow[position]] }
     photoTops?.let { return it[position] }
     val section = sectionOf(position)
     return tops[section] + header + ((position - starts[section] + lead) / cols) * pitch.toDouble()
@@ -204,6 +238,7 @@ class GridLayout(
   /** The photo at a point of the content, or the nearest one. [exact]: -1 for headings and empty cells. */
   fun at(x: Float, y: Double, exact: Boolean): Int {
     if (size == 0) return -1
+    justifiedTable?.let { return it.at(x, y, exact) }
     val section = sectionAt(y)
     photoTops?.let { tops -> return shapedAt(tops, section, x, y, exact) }
     val row = (y - tops[section] - header) / pitch
