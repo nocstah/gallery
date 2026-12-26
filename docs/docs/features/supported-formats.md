@@ -1,4 +1,4 @@
-# Supported Media Formats
+# Supported media formats
 
 Gallery supports many image and video formats. The most common ones are listed here.
 

@@ -1,13 +1,10 @@
 <script lang="ts">
   import { marqueeSelect } from '#lib/actions/marquee-select.ts';
-  import { shortcuts, type ShortcutOptions } from '#lib/actions/shortcut.ts';
   import OnEvents from '#lib/components/OnEvents.svelte';
   import type { AssetCursor } from '#lib/components/asset-viewer/AssetViewer.svelte';
-  import type { Action } from '#lib/components/asset-viewer/actions/action.ts';
   import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
   import TimelineBucketCard from '#lib/components/timeline/TimelineBucketCard.svelte';
   import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import { AssetAction } from '#lib/constants.ts';
   import Portal from '#lib/elements/Portal.svelte';
   import { retryOnAnimationFrames } from '#lib/gallery/timeline/timeline-anchor.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
@@ -27,7 +24,6 @@
   } from '#lib/managers/timeline-manager/types.ts';
   import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
   import ShortcutsModal from '#lib/modals/ShortcutsModal.svelte';
-  import { Route } from '#lib/route.ts';
   import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
   import { showDeleteModal } from '#lib/stores/preferences.store.ts';
   import { handlePromiseError } from '#lib/utils.ts';
@@ -44,10 +40,9 @@
   import { getTimelineBucketZoomTarget, type ActivatableTimelineBucket } from '#lib/utils/timeline-zoom-navigation.ts';
   import { TUNABLES } from '#lib/utils/tunables.ts';
   import { type AssetResponseDto } from '@immich/sdk';
-  import { isModalOpen, modalManager } from '@immich/ui';
+  import { modalManager, shortcuts, type ShortcutOptions } from '@immich/ui';
   import { debounce } from 'lodash-es';
   import { t } from 'svelte-i18n';
-  import { goto } from '$app/navigation';
   import { page } from '$app/state';
 
   const {
@@ -61,6 +56,8 @@
     showArchiveIcon?: boolean;
     viewport: Viewport;
     onEndReached?: (() => void) | undefined;
+    onAssetChange?: (asset: AssetResponseDto) => void;
+    onAssetRemove?: (assetId: string) => void;
     showAssetName?: boolean;
     onReload?: (() => void) | undefined;
     pageHeaderOffset?: number;
@@ -93,6 +90,8 @@
     showArchiveIcon = false,
     viewport,
     onEndReached = undefined,
+    onAssetChange,
+    onAssetRemove,
     showAssetName = false,
     onReload = undefined,
     slidingWindowOffset = 0,
@@ -157,6 +156,7 @@
   const updateCurrentAsset = (asset: AssetResponseDto) => {
     const index = assets.findIndex((oldAsset) => oldAsset.id === asset.id);
     assets[index] = asset;
+    onAssetChange?.(asset);
   };
 
   const updateSlidingWindow = () => (scrollTop = (scrollElement ?? document.scrollingElement)?.scrollTop ?? 0);
@@ -272,7 +272,7 @@
 
   // Local Omarchy layer: Shift + middle-click trashes the tile under the pointer (lib/utils/quick-trash.ts)
   const onQuickTrash = (event: MouseEvent) => {
-    if (assetViewerManager.isViewing || isModalOpen()) {
+    if (assetViewerManager.isViewing || modalManager.isOpen()) {
       return;
     }
     quickTrash(
@@ -425,26 +425,27 @@
     }
   };
 
-  const handleAction = async (action: Action) => {
-    switch (action.type) {
-      case AssetAction.ARCHIVE:
-      case AssetAction.DELETE:
-      case AssetAction.TRASH: {
-        const nextAsset = assetCursor.nextAsset ?? assetCursor.previousAsset;
-        assets.splice(
-          assets.findIndex((currentAsset) => currentAsset.id === action.asset.id),
-          1,
-        );
-        if (assets.length === 0) {
-          return await goto(Route.photos());
-        }
-        if (nextAsset) {
-          await navigateToAsset(nextAsset);
-        }
-        break;
-      }
-      // no default
+  const onAssetsRemove = async (assetIds: string[]) => {
+    if (assetIds.includes(assetCursor.current.id)) {
+      await removeViewedAsset();
     }
+  };
+
+  const onAssetUpdate = async ({ id, isArchived }: AssetResponseDto) => {
+    const listedAsset = assets.find((asset) => asset.id === id);
+    if (id === assetCursor.current.id && isArchived && listedAsset && !listedAsset.isArchived) {
+      await removeViewedAsset();
+    }
+  };
+
+  const removeViewedAsset = async () => {
+    const { current, nextAsset, previousAsset } =
+      listedCursor?.current.id === assetCursor.current.id ? listedCursor : assetCursor;
+    assets = assets.filter(({ id }) => id !== current.id);
+    await (assets.length === 0
+      ? navigate({ targetRoute: 'current', assetId: null })
+      : navigateToAsset(nextAsset ?? previousAsset));
+    onAssetRemove?.(current.id);
   };
 
   const assetMouseEventHandler = (asset: TimelineAsset | null) => {
@@ -560,11 +561,17 @@
   // Mounting the viewer through `{#await}` leaves it permanently unreactive on reopen.
   // See lazyComponent().
   const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
+  let listedCursor = $state<AssetCursor>();
+  $effect(() => {
+    if (navigationAssets.some(({ id }) => id === assetCursor.current?.id)) {
+      listedCursor = assetCursor;
+    }
+  });
 </script>
 
+<svelte:window {@attach shortcuts(shortcutList)} />
 <svelte:document
   onselectstart={onSelectStart}
-  use:shortcuts={shortcutList}
   onscroll={() => updateSlidingWindow()}
   onmousedowncapture={holdQuickTrash}
   onauxclickcapture={onQuickTrash}
@@ -685,9 +692,9 @@
   <Portal target="body">
     {#if LazyAssetViewer.current}
       {const AssetViewer = $derived(LazyAssetViewer.current)}
+      <OnEvents onAssetsDelete={onAssetsRemove} onAssetsArchive={onAssetsRemove} {onAssetUpdate} />
       <AssetViewer
         cursor={assetCursor}
-        onAction={handleAction}
         onRandom={handleRandom}
         onAssetChange={updateCurrentAsset}
         onClose={() => {

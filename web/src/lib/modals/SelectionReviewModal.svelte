@@ -6,7 +6,6 @@
   // reviewActions: Share, New album, Add to album or space) sit at the foot beside Done, with their keys (L, N); Escape
   // and a click beside the sheet close it too, and focus goes back to the count. Only the rows in view are drawn
   // (utils/review-grid), so a selection of thousands opens as fast as one of ten.
-  import { matchesShortcut, type Shortcut } from '#lib/actions/shortcut.ts';
   import {
     assetMultiSelectManager,
     type AssetMultiSelectManager,
@@ -15,7 +14,16 @@
   import { moveCaret, pxOf, reviewGrid, tilePosition, visibleRange } from '#lib/utils/review-grid.ts';
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
   import { AssetMediaSize } from '@immich/sdk';
-  import { Icon, Modal, ModalBody, ModalFooter, type ActionEvent, type ActionItem } from '@immich/ui';
+  import {
+    Icon,
+    Modal,
+    ModalBody,
+    ModalFooter,
+    matchesShortcut,
+    type ActionEvent,
+    type ActionItem,
+    type Shortcut,
+  } from '@immich/ui';
   import { mdiCheckCircle, mdiCheckboxBlankCircleOutline, mdiPlayCircleOutline } from '@mdi/js';
   import { tick } from 'svelte';
   import { t } from 'svelte-i18n';

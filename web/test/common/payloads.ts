@@ -5,11 +5,18 @@ import {
   withGalleryQueues,
   type UpstreamShape,
 } from '#test/common/gallery/payloads.ts';
+import { emptyMapStyleUrl } from '#test/common/helpers.ts';
 import type { ResponseOf } from '#test/common/types.ts';
+import type {
+  BackendFeaturesResponseDto,
+  ImmichBackupStatusDto,
+  IntegrationsResponseDto,
+} from '@futo-org/backups-orchestrator-ui/sdk';
 import {
   AudioCodec,
   CQMode,
   Colorspace,
+  ImageEffort,
   ImageFormat,
   LogLevel,
   OAuthTokenEndpointAuthMethod,
@@ -42,8 +49,8 @@ const publicConfig = (overrides: Partial<ResponseOf<'getPublicConfig'>> = {}): R
   ffmpeg: { realtime: { enabled: false } },
   map: {
     enabled: true,
-    lightStyle: 'https://tiles.immich.cloud/v1/style/light.json',
-    darkStyle: 'https://tiles.immich.cloud/v1/style/dark.json',
+    lightStyle: emptyMapStyleUrl,
+    darkStyle: emptyMapStyleUrl,
   },
   oauth: { autoLaunch: false, buttonText: 'Login with OAuth', enabled: false },
   passkey: { enabled: true },
@@ -74,7 +81,7 @@ const userConfig = (overrides: Partial<ResponseOf<'getUserConfig'>> = {}): Respo
   passwordLogin: { enabled: true },
   image: { thumbnail: { size: 250 }, preview: { size: 1440 }, fullsize: { enabled: false } },
   trash: { enabled: true, days: 30 },
-  notifications: { smtp: { enabled: false } },
+  notifications: { smtp: { enabled: false }, apprise: { enabled: false } },
   server: { externalDomain: '', loginPageMessage: '', publicUsers: true },
   user: { deleteDelay: 7 },
   ...overrides,
@@ -100,11 +107,26 @@ const serverFeatures = (overrides: Partial<ResponseOf<'getServerFeatures'>> = {}
   configFile: false,
   email: false,
   realtimeTranscoding: false,
-  backups: false,
   ...overrides,
 });
 
 const backups = (): ResponseOf<'listDatabaseBackups'> => ({ backups: [] });
+
+const storageTemplateOptions = (): ResponseOf<'getAdminStorageTemplateOptions'> => ({
+  secondOptions: ['s', 'ss', 'SSS'],
+  minuteOptions: ['m', 'mm'],
+  dayOptions: ['d', 'dd'],
+  weekOptions: ['W', 'WW'],
+  hourOptions: ['h', 'hh', 'H', 'HH'],
+  yearOptions: ['y', 'yy'],
+  monthOptions: ['M', 'MM', 'MMM', 'MMMM'],
+  presets: [
+    { template: '{{y}}/{{y}}-{{MM}}-{{dd}}/{{filename}}', preview: '2022/2022-02-03/IMAGE_56437' },
+    { template: '{{y}}/{{MM}}/{{dd}}/{{filename}}', preview: '2022/02/03/IMAGE_56437' },
+    { template: '{{y}}/{{MMMM}}/{{filename}}', preview: '2022/February/IMAGE_56437' },
+    { template: '{{album}}/{{filename}}', preview: 'Album Name/IMAGE_56437' },
+  ],
+});
 
 const aboutInfo = (overrides: Partial<ResponseOf<'getAboutInfo'>> = {}): ResponseOf<'getAboutInfo'> => ({
   version: 'v2.2.3',
@@ -159,6 +181,7 @@ const adminConfig = (
   overrides: Partial<ResponseOf<'getAdminConfig'>> = {},
 ): UpstreamShape<ResponseOf<'getAdminConfig'>> => ({
   backup: { database: { enabled: true, cronExpression: '0 02 * * *', keepLastAmount: 14 } },
+  upload: { maxSize: null, minSize: 1, maxAppendSize: null, minAppendSize: null, maxAge: 259_200 },
   ffmpeg: {
     crf: 23,
     threads: 0,
@@ -260,11 +283,11 @@ const adminConfig = (
     template: '{{y}}/{{y}}-{{MM}}-{{dd}}/{{filename}}',
   },
   image: {
-    thumbnail: { format: ImageFormat.Webp, size: 250, quality: 80, progressive: false },
-    preview: { format: ImageFormat.Jpeg, size: 1440, quality: 80, progressive: false },
+    thumbnail: { format: ImageFormat.Webp, size: 250, quality: 80, progressive: false, effort: ImageEffort.Medium },
+    preview: { format: ImageFormat.Jpeg, size: 1440, quality: 80, progressive: false, effort: ImageEffort.Medium },
     colorspace: Colorspace.P3,
     extractEmbedded: false,
-    fullsize: { enabled: false, format: ImageFormat.Jpeg, quality: 80, progressive: false },
+    fullsize: { enabled: false, format: ImageFormat.Jpeg, quality: 80, progressive: false, effort: ImageEffort.Medium },
   },
   newVersionCheck: { enabled: true, channel: ReleaseChannel.Stable },
   nightlyTasks: {
@@ -274,6 +297,7 @@ const adminConfig = (
     syncQuotaUsage: true,
     missingThumbnails: true,
     clusterNewFaces: true,
+    removeStaleUploads: true,
   },
   trash: { enabled: true, days: 30 },
   theme: { customCss: '' },
@@ -286,6 +310,7 @@ const adminConfig = (
       replyTo: '',
       transport: { ignoreCert: false, host: '', port: 587, secure: false, username: '', password: '' },
     },
+    apprise: { enabled: false, url: '', configId: '', username: '', password: '', timeout: 20 },
   },
   templates: { email: { welcomeTemplate: '', albumInviteTemplate: '', albumUpdateTemplate: '' } },
   user: { deleteDelay: 7 },
@@ -333,6 +358,12 @@ const integrityReport = (): ResponseOf<'getIntegrityReportSummary'> => ({
   untracked_file: 0,
 });
 
+const futoBackupsIntegrations = (): IntegrationsResponseDto => ({});
+
+const futoBackupsStatus = (): ImmichBackupStatusDto => ({ resticAvailable: true });
+
+const futoBackupsFeatures = (): BackendFeaturesResponseDto => ({ features: {} });
+
 export const payload = {
   serverConfig,
   publicConfig,
@@ -347,5 +378,9 @@ export const payload = {
   queues: withGalleryQueues(queues),
   notifications,
   backups,
+  storageTemplateOptions,
   integrityReport,
+  futoBackupsIntegrations,
+  futoBackupsStatus,
+  futoBackupsFeatures,
 };

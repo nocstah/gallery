@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { shortcut, shortcuts } from '#lib/actions/shortcut.ts';
   import { getMyImmichLink } from '#lib/commands.ts';
   import OnEvents from '#lib/components/OnEvents.svelte';
   import GlobalSearch from '#lib/components/global-search/global-search.svelte';
@@ -10,6 +9,7 @@
   import { markEdition } from '#lib/gallery/edition.ts';
   import { libraryTitle } from '#lib/gallery/libraries/library-words.ts';
   import { setupMotion } from '#lib/gallery/motion/index.ts';
+  import { documentShortcuts } from '#lib/gallery/utils/document-shortcuts.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { closePaletteOnNavigate } from '#lib/managers/close-palette-on-navigate.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
@@ -33,7 +33,15 @@
   import { closePeek, installTilePeek } from '#lib/utils/tile-peek.ts';
   import { getUiTranslations } from '#lib/utils/ui-translations.ts';
   import { getServerConfig } from '@immich/sdk';
-  import { TooltipProvider, modalManager, setLocale, setTranslations, themeManager, toastManager } from '@immich/ui';
+  import {
+    TooltipProvider,
+    modalManager,
+    setLocale,
+    setTranslations,
+    shortcut,
+    themeManager,
+    toastManager,
+  } from '@immich/ui';
   import { QueryClientProvider } from '@tanstack/svelte-query';
   import { En } from 'media-chrome/lang/en';
   import { addTranslation } from 'media-chrome/utils/i18n';
@@ -269,15 +277,15 @@
 </svelte:head>
 
 <svelte:document
-  use:shortcut={{
+  {@attach shortcut({
     shortcut: { ctrl: true, shift: true, key: 'm' },
     onShortcut: () => void copyToClipboard(getMyImmichLink().href),
-  }}
-  use:shortcut={{
+  })}
+  {@attach shortcut({
     shortcut: { shift: true, key: 't' },
     onShortcut: () => themeManager.toggle(),
-  }}
-  use:shortcuts={[
+  })}
+  {@attach documentShortcuts([
     {
       shortcut: { ctrl: true, key: 'k' },
       onShortcut: () => {
@@ -305,7 +313,7 @@
       },
     },
     ...searchShortcuts(openModalSearch),
-  ]}
+  ])}
 />
 
 <QueryClientProvider client={queryClient}>

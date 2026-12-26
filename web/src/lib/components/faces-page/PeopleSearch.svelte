@@ -3,8 +3,11 @@
   import { maximumLengthSearchPeople } from '#lib/constants.ts';
   import SearchBar from '#lib/elements/SearchBar.svelte';
   import { createPeopleSearch } from '#lib/gallery/people/people-search.ts';
+  import { queryClient } from '#lib/queries/client.ts';
+  import { QueryKeys } from '#lib/queries/query-keys.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { type PersonResponseDto } from '@immich/sdk';
+  import { isCancelledError } from '@tanstack/svelte-query';
   import { onDestroy } from 'svelte';
   import { t } from 'svelte-i18n';
 
@@ -23,7 +26,7 @@
 
   let {
     searchName = $bindable(),
-    // eslint-disable-next-line no-useless-assignment
+
     searchedPeopleLocal = $bindable(),
     type,
     numberPeopleToSearch = maximumLengthSearchPeople,
@@ -38,13 +41,23 @@
   const peopleSearch = createPeopleSearch({
     onResults: (people) => (searchedPeopleLocal = people),
     onLoading: (loading) => (showLoadingSpinner = loading),
-    onError: (error) => handleError(error, $t('errors.cant_search_people')),
+    onError: (error) => {
+      if (!isCancelledError(error)) {
+        handleError(error, $t('errors.cant_search_people'));
+      }
+    },
   });
 
-  onDestroy(peopleSearch.cancel);
+  const cancel = () => {
+    peopleSearch.cancel();
+    void queryClient.cancelQueries({ queryKey: QueryKeys.searchPerson() });
+  };
+
+  onDestroy(cancel);
 
   const handleReset = () => {
     peopleSearch.reset();
+    void queryClient.cancelQueries({ queryKey: QueryKeys.searchPerson() });
     onReset();
   };
 
@@ -65,7 +78,7 @@
     {showLoadingSpinner}
     {placeholder}
     onReset={handleReset}
-    onSearch={({ force }) => searchPeople(force ?? false)}
+    onSearch={({ force = false }) => searchPeople(force)}
   />
 {:else}
   <input
@@ -74,6 +87,6 @@
     {placeholder}
     bind:value={searchName}
     oninput={() => searchPeople(false)}
-    use:initInput
+    {@attach initInput}
   />
 {/if}

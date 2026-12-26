@@ -3,7 +3,6 @@
 </script>
 
 <script lang="ts">
-  import { shortcuts } from '#lib/actions/shortcut.ts';
   import OmarchyBar from '#lib/components/omarchy/OmarchyBar.svelte';
   import UserSidebar from '#lib/components/shared-components/side-bar/UserSidebar.svelte';
   import TimelineMonthHeading from '#lib/components/timeline/TimelineMonthHeading.svelte';
@@ -13,6 +12,7 @@
   import { sidebarMedia } from '#lib/stores/sidebar-media.svelte.ts';
   import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
   import type { HeaderButtonActionItem } from '#lib/types.ts';
+  import { getLinkProps } from '#lib/utils.ts';
   import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
   import { getTabbable } from '#lib/utils/focus-util.ts';
   import {
@@ -25,7 +25,7 @@
     sheetOffset,
     tightensFurther,
   } from '#lib/utils/page-bar-fit.ts';
-  import { Button, ContextMenuButton, HStack, Icon, isMenuItemType, type MenuItemType } from '@immich/ui';
+  import { Button, ContextMenuButton, HStack, Icon, isMenuItemType, shortcuts, type MenuItemType } from '@immich/ui';
   import { mdiDotsVertical } from '@mdi/js';
   import { tick, untrack, type Snippet } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -321,7 +321,7 @@
   );
 </script>
 
-<svelte:document use:shortcuts={sidebarShortcuts} />
+<svelte:window {@attach shortcuts(sidebarShortcuts)} />
 
 <!-- Local Omarchy layer: the page's title row, set into the middle of the one bar: its leading control (a back
      button), the title in the bar's heading face, the description in mono, then the page's own buttons and actions
@@ -353,8 +353,10 @@
           class="ws-page-title min-w-0 truncate"
           tabindex="-1"
           id={headerId}
-          data-testid="page-header">{title}</svelte:element
+          data-testid="page-header"
         >
+          {title}
+        </svelte:element>
       {/if}
       {#if description}
         <p class="ws-page-description shrink-0 whitespace-nowrap" data-testid="page-header-description">
@@ -414,7 +416,8 @@
                   size="small"
                   color={action.color ?? 'secondary'}
                   leadingIcon={action.icon}
-                  onclick={(event: MouseEvent) => action.onAction({ event, action })}
+                  {...getLinkProps(action)}
+                  onclick={(event: MouseEvent) => action.onAction?.({ event, action })}
                   title={action.data?.title ?? action.title}
                   aria-label={action.title}
                 >

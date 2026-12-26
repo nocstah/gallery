@@ -1,3 +1,4 @@
+import { assetFacesOf } from '#lib/gallery/__mocks__/asset-faces.ts';
 import { cropFacesFromAsset } from '#lib/gallery/stores/preferences.store.ts';
 import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { renderWithTooltips } from '#test/kioku/helpers.ts';
@@ -24,8 +25,6 @@ const { authManagerMock, faceManagerMock, zoomImageToBase64Mock } = vi.hoisted((
   },
   zoomImageToBase64Mock: vi.fn(),
 }));
-
-vi.mock('#lib/stores/face.svelte.ts', () => ({ faceManager: faceManagerMock }));
 
 vi.mock('#lib/utils/people-utils.ts', () => ({ zoomImageToBase64: zoomImageToBase64Mock }));
 
@@ -74,6 +73,7 @@ const renderPanel = (props: {
 }) => {
   authManagerMock.isSharedLink = props.sharedLink ?? false;
   return renderWithTooltips(DetailPanelPeople, {
+    assetFaces: assetFacesOf(faceManagerMock),
     asset: asset({
       ...(props.people && { people: props.people }),
       ...(props.assetType && { type: props.assetType }),
@@ -94,6 +94,7 @@ const rerenderPanel = async (
   await result.rerender({
     component: DetailPanelPeople,
     componentProps: {
+      assetFaces: assetFacesOf(faceManagerMock),
       asset: asset({ id: props.assetId }),
       isOwner: props.isOwner,
       canEditSpacePeople: undefined,
@@ -292,10 +293,9 @@ describe('DetailPanelPeople', () => {
     });
 
     it('uses the person thumbnail and never crops when the person has no face in this asset', async () => {
-      faceManagerMock.people = [person('Alice')];
-      faceManagerMock.facesByPersonId = new Map();
+      const bob = spaceBob();
 
-      const { container } = renderPanel({ isOwner: true });
+      const { container } = renderPanel({ isOwner: false, spaceId: 'space-1', people: [bob] });
       await tick();
 
       expect(zoomImageToBase64Mock).not.toHaveBeenCalled();

@@ -1,8 +1,9 @@
+import QueryTestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
 import { queryClient } from '#lib/queries/client.ts';
 import { getServerConfigQuery } from '#lib/queries/server-info.query.ts';
 import { sidebarRowsHidden } from '#lib/stores/sidebar-rows.ts';
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { get } from 'svelte/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +42,7 @@ vi.mock(import('#lib/managers/accordion-manager.svelte.ts'), () => ({
 
 // FeatureSettings reads the server config through createPreloadedQuery; the user config comes from gallery-setup's
 // defaults
+const renderSettings = () => render(QueryTestWrapper, { component: FeatureSettings, componentProps: {} });
 describe('FeatureSettings memory types', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -55,7 +57,7 @@ describe('FeatureSettings memory types', () => {
   });
 
   it('renders a toggle per available memory type reflecting the preference', () => {
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'memory_type_on_this_day' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'memory_type_birthday' })).not.toBeChecked();
@@ -64,20 +66,22 @@ describe('FeatureSettings memory types', () => {
 
   it('saves memory type changes without altering enabled or duration', async () => {
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
 
     await user.click(screen.getByRole('switch', { name: 'memory_type_birthday' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
-    expect(mocks.updateMyPreferences).toHaveBeenCalledWith({
-      userPreferencesUpdateDto: expect.objectContaining({
-        memories: {
-          enabled: true,
-          duration: 5,
-          types: { on_this_day: true, birthday: true, recent_trip: true },
-          sidebarWeb: true,
-        },
-      }),
+    await waitFor(() => {
+      expect(mocks.updateMyPreferences).toHaveBeenCalledWith({
+        userPreferencesUpdateDto: expect.objectContaining({
+          memories: {
+            enabled: true,
+            duration: 5,
+            types: { on_this_day: true, birthday: true, recent_trip: true },
+            sidebarWeb: true,
+          },
+        }),
+      });
     });
   });
 
@@ -85,7 +89,7 @@ describe('FeatureSettings memory types', () => {
     queryClient.setQueryData(getServerConfigQuery().queryKey, {
       availableMemoryTypes: ['on_this_day', 'birthday'],
     } as never);
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'memory_type_on_this_day' })).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: 'memory_type_recent_trip' })).toBeNull();
@@ -110,8 +114,9 @@ describe('memories preference payload', () => {
     mocks.updateMyPreferences.mockResolvedValue(mocks.preferences);
 
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
     await user.click(screen.getByRole('button', { name: 'save' }));
+    await waitFor(() => expect(mocks.updateMyPreferences).toHaveBeenCalled());
 
     const payload = mocks.updateMyPreferences.mock.calls.at(-1)?.[0].userPreferencesUpdateDto;
     expect(payload.memories).toEqual({
@@ -138,32 +143,33 @@ describe("People's sidebar switch", () => {
   });
 
   it('shows People in the sidebar here, whatever the server preference says', () => {
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'sidebar' })).toBeChecked();
   });
 
   it('hides People in this browser on Save, and sends no sidebar preference', async () => {
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
 
     await user.click(screen.getByRole('switch', { name: 'sidebar' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
+    await waitFor(() => expect(mocks.updateMyPreferences).toHaveBeenCalled());
     const payload = mocks.updateMyPreferences.mock.calls.at(-1)?.[0].userPreferencesUpdateDto;
     expect(payload.people).toEqual({ enabled: true, minimumFaces: 3 });
-    expect(get(sidebarRowsHidden)).toEqual({ people: true });
+    await waitFor(() => expect(get(sidebarRowsHidden)).toEqual({ people: true }));
   });
 
   it('shows it again from the switch', async () => {
     sidebarRowsHidden.set({ people: true });
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'sidebar' })).not.toBeChecked();
     await user.click(screen.getByRole('switch', { name: 'sidebar' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
-    expect(get(sidebarRowsHidden)).toEqual({});
+    await waitFor(() => expect(get(sidebarRowsHidden)).toEqual({}));
   });
 });

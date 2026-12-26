@@ -46,9 +46,7 @@ select
         select
           "asset_exif"."assetId",
           "asset_exif"."autoStackId",
-          "asset_exif"."bitsPerSample",
           "asset_exif"."city",
-          "asset_exif"."colorspace",
           "asset_exif"."country",
           "asset_exif"."dateTimeOriginal",
           "asset_exif"."description",
@@ -68,7 +66,6 @@ select
           "asset_exif"."model",
           "asset_exif"."modifyDate",
           "asset_exif"."orientation",
-          "asset_exif"."profileDescription",
           "asset_exif"."projectionType",
           "asset_exif"."rating",
           "asset_exif"."state",
@@ -279,6 +276,8 @@ select
           "asset_edit"
         where
           "asset_edit"."assetId" = "asset"."id"
+        order by
+          "asset_edit"."sequence" asc
       ) as agg
   ) as "edits",
   (
@@ -289,9 +288,7 @@ select
         select
           "asset_exif"."assetId",
           "asset_exif"."autoStackId",
-          "asset_exif"."bitsPerSample",
           "asset_exif"."city",
-          "asset_exif"."colorspace",
           "asset_exif"."country",
           "asset_exif"."dateTimeOriginal",
           "asset_exif"."description",
@@ -311,7 +308,6 @@ select
           "asset_exif"."model",
           "asset_exif"."modifyDate",
           "asset_exif"."orientation",
-          "asset_exif"."profileDescription",
           "asset_exif"."projectionType",
           "asset_exif"."rating",
           "asset_exif"."state",
@@ -340,6 +336,7 @@ select
           "asset_video"."frameCount",
           "asset_exif"."fps" as "frameRate",
           "asset_video"."timeBase",
+          "asset_video"."timeBaseNum",
           case
             when "asset_exif"."orientation" = '6' then -90
             when "asset_exif"."orientation" = '8' then 90
@@ -370,7 +367,8 @@ select
           "asset_video"."formatName",
           "asset_video"."formatLongName",
           "asset"."duration",
-          "asset_video"."bitrate"
+          "asset_video"."bitrate",
+          "asset_video"."isFragmented"
         from
           (
             select
@@ -546,9 +544,7 @@ select
         select
           "asset_exif"."assetId",
           "asset_exif"."autoStackId",
-          "asset_exif"."bitsPerSample",
           "asset_exif"."city",
-          "asset_exif"."colorspace",
           "asset_exif"."country",
           "asset_exif"."dateTimeOriginal",
           "asset_exif"."description",
@@ -568,7 +564,6 @@ select
           "asset_exif"."model",
           "asset_exif"."modifyDate",
           "asset_exif"."orientation",
-          "asset_exif"."profileDescription",
           "asset_exif"."projectionType",
           "asset_exif"."rating",
           "asset_exif"."state",
@@ -580,6 +575,22 @@ select
           "asset_exif"."assetId" = "asset"."id"
       ) as obj
   ) as "exifInfo",
+  (
+    select
+      coalesce(json_agg(agg), '[]')
+    from
+      (
+        select
+          "asset_edit"."action",
+          "asset_edit"."parameters"
+        from
+          "asset_edit"
+        where
+          "asset_edit"."assetId" = "asset"."id"
+        order by
+          "asset_edit"."sequence" asc
+      ) as agg
+  ) as "edits",
   (
     select
       coalesce(json_agg(agg), '[]')
@@ -657,19 +668,6 @@ from
 where
   "asset"."id" = $1
 
--- AssetJobRepository.getForSyncAssets
-select
-  "asset"."id",
-  "asset"."isOffline",
-  "asset"."libraryId",
-  "asset"."originalPath",
-  "asset"."status",
-  "asset"."fileModifiedAt"
-from
-  "asset"
-where
-  "asset"."id" = any ($1::uuid[])
-
 -- AssetJobRepository.getForAssetDeletion
 select
   "asset"."id",
@@ -716,8 +714,8 @@ from
             where
               "stack_asset"."stackId" = "stack"."id"
               and "stack_asset"."id" != "stack"."primaryAssetId"
-              and "stack_asset"."visibility" = $1
-              and "stack_asset"."status" != $2
+              and "stack_asset"."visibility" = 'timeline'
+              and "stack_asset"."status" != 'deleted'
           ) as agg
       ) as "assets"
     from
@@ -726,7 +724,7 @@ from
       "stack"."id" = "asset"."stackId"
   ) as "stack_result" on true
 where
-  "asset"."id" = $3
+  "asset"."id" = $1
 
 -- AssetJobRepository.streamForVideoConversion
 select
@@ -803,6 +801,7 @@ select
           "asset_video"."frameCount",
           "asset_exif"."fps" as "frameRate",
           "asset_video"."timeBase",
+          "asset_video"."timeBaseNum",
           case
             when "asset_exif"."orientation" = '6' then -90
             when "asset_exif"."orientation" = '8' then 90
@@ -833,7 +832,8 @@ select
           "asset_video"."formatName",
           "asset_video"."formatLongName",
           "asset"."duration",
-          "asset_video"."bitrate"
+          "asset_video"."bitrate",
+          "asset_video"."isFragmented"
         from
           (
             select
@@ -1010,3 +1010,19 @@ from
   "asset"
 where
   "asset"."deletedAt" is null
+
+-- AssetJobRepository.getForAssetUploadCleanupJob
+select
+  "path"
+from
+  "asset_upload"
+where
+  "id" = $1
+
+-- AssetJobRepository.streamForAssetUploadCleanupJob
+select
+  "id"
+from
+  "asset_upload"
+where
+  "createdAt" < $1

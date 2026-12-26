@@ -1,20 +1,19 @@
-import { mkdtemp, open, readdir, rm } from 'node:fs/promises';
+import { imageDimensions } from '@immich/native-core';
+import { mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import sharp from 'sharp';
-import { Colorspace, ImageFormat } from 'src/enum.js';
+import { Colorspace, ImageEffort, ImageFormat } from 'src/enum.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MediaRepository } from 'src/repositories/media.repository.js';
+import type { Bitmap } from 'src/types.js';
 import { automock } from 'test/utils.js';
 
 // libvips maps a JPEG or WebP it decodes from a path. A thumbnail rewritten in place is truncated first, so a job
 // still decoding the old file (the quality analysis or a person thumbnail reading the preview while a regeneration
 // rewrites it) faults with SIGBUS and the whole server exits with code 135. The new file must replace the old one,
 // leaving a reader of the old one its bytes.
-const bitmap = (width: number, height: number) =>
-  sharp({ create: { width, height, channels: 3, background: { r: 200, g: 100, b: 50 } } })
-    .raw()
-    .toBuffer({ resolveWithObject: true });
+const ppm = (width: number, height: number) =>
+  Buffer.concat([Buffer.from(`P6 ${width} ${height} 255\n`), Buffer.alloc(width * height * 3, 150)]);
 
 describe('MediaRepository (thumbnail rewrite)', () => {
   let sut: MediaRepository;
@@ -31,17 +30,21 @@ describe('MediaRepository (thumbnail rewrite)', () => {
   });
 
   const options = {
-    colorspace: Colorspace.Srgb,
-    format: ImageFormat.Jpeg,
     quality: 80,
-    processInvalidImages: false,
+    format: ImageFormat.Jpeg,
+    effort: ImageEffort.Medium,
     progressive: false,
     decodingTier: 0,
   } as const;
 
+  const thumbnail = async (size: number, output: string) => {
+    using decoded = await sut.decodeImage(ppm(size, size), { profile: Colorspace.Srgb, strict: true });
+    await sut.generateThumbnail(decoded, { ...options, size }, output);
+  };
+
   it('leaves a reader of the previous file its bytes when the thumbnail is regenerated', async () => {
     const output = join(folder, 'asset_preview.jpeg');
-    await sut.generateThumbnail(await bitmap(64, 64), { ...options, size: 64 }, output);
+    await thumbnail(64, output);
 
     const reader = await open(output, 'r');
     try {
@@ -49,7 +52,7 @@ describe('MediaRepository (thumbnail rewrite)', () => {
       const head = Buffer.alloc(before);
       await reader.read(head, 0, before, 0);
 
-      await sut.generateThumbnail(await bitmap(32, 32), { ...options, size: 32 }, output);
+      await thumbnail(32, output);
 
       const { size: after } = await reader.stat();
       const again = Buffer.alloc(before);
@@ -60,22 +63,24 @@ describe('MediaRepository (thumbnail rewrite)', () => {
       await reader.close();
     }
 
-    const { width } = await sharp(output).metadata();
-    expect(width).toBe(32);
+    expect(await imageDimensions(output)).toMatchObject({ width: 32 });
     expect(await readdir(folder)).toEqual(['asset_preview.jpeg']);
   });
 
   it('leaves the previous thumbnail and no temporary file when encoding fails', async () => {
-    const output = join(folder, 'asset_thumbnail.webp');
-    await sut.generateThumbnail(await bitmap(16, 16), { ...options, format: ImageFormat.Webp, size: 16 }, output);
+    const output = join(folder, 'asset_thumbnail.jpeg');
+    await thumbnail(16, output);
 
-    const broken = { data: Buffer.alloc(3), info: { width: 16, height: 16, channels: 3 as const } };
-    await expect(
-      sut.generateThumbnail(broken, { ...options, format: ImageFormat.Webp, size: 16 }, output),
-    ).rejects.toThrow();
+    // An encoder that has written part of its file when it fails.
+    const failing = {
+      save: async (path: string) => {
+        await writeFile(path, 'partial');
+        throw new Error('encode failed');
+      },
+    } as unknown as Bitmap;
+    await expect(sut.generateThumbnail(failing, { ...options, size: 16 }, output)).rejects.toThrow('encode failed');
 
-    expect(await readdir(folder)).toEqual(['asset_thumbnail.webp']);
-    const { width } = await sharp(output).metadata();
-    expect(width).toBe(16);
+    expect(await readdir(folder)).toEqual(['asset_thumbnail.jpeg']);
+    expect(await imageDimensions(output)).toMatchObject({ width: 16 });
   });
 });

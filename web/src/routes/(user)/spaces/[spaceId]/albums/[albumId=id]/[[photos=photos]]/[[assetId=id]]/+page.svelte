@@ -863,12 +863,12 @@
               <AlbumDescriptionField
                 id={album.id}
                 isEditor={isAlbumEditor}
-                bind:description={() => album.description, (description) => (album = { ...album, description })}
+                bind:description={() => album.description ?? '', (description) => (album = { ...album, description })}
               />
               <!-- Local Omarchy layer: the story of the event or trip the album holds, Curator's, so only for
                  Curator's owner (curatorIsMine) -->
               {#if curatorIsMine()}
-                <AlbumStory albumId={album.id} description={album.description} />
+                <AlbumStory albumId={album.id} description={album.description ?? ''} />
               {/if}
             </section>
 

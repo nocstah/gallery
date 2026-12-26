@@ -52,7 +52,7 @@
   };
 
   const edit = async () => {
-    draft = person.name;
+    draft = person.name ?? '';
     matches = [];
     open = true;
     editing = true;
@@ -117,8 +117,8 @@
     autocomplete="off"
     onsubmit={onSubmit}
     onfocusout={onFocusOut}
-    use:clickOutside={escape}
-    use:listNavigation={list}
+    {@attach clickOutside(escape)}
+    {@attach listNavigation(list)}
   >
     <SearchPeople
       bind:searchName={draft}
@@ -134,8 +134,8 @@
   {#if showList}
     <div
       bind:this={list}
-      use:portal
-      use:listNavigation={list}
+      {@attach portal()}
+      {@attach listNavigation(list)}
       class="ws-person-matches"
       style:left="{place.left}px"
       style:top="{place.top}px"
@@ -144,7 +144,7 @@
       aria-label={$t('people')}
       tabindex="-1"
       onfocusout={onFocusOut}
-      use:clickOutside={escape}
+      {@attach clickOutside(escape)}
     >
       {#if searching}
         <div class="ws-person-matches-wait"><LoadingSpinner /></div>

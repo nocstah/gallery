@@ -1,4 +1,7 @@
-import TestWrapper from '#lib/components/TestWrapper.svelte';
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
+import { queryClient } from '#lib/queries/client.ts';
+import { getAllPeopleQuery } from '#lib/queries/person.query.ts';
+import { getExploreDataQuery } from '#lib/queries/search.query.ts';
 import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { personFactory } from '#test/kioku/factories/person-factory.ts';
 import { Type, type AssetResponseDto, type PersonResponseDto, type SearchExploreResponseDto } from '@immich/sdk';
@@ -34,15 +37,16 @@ function renderPage(
   items: SearchExploreResponseDto[] = [],
   cities: AssetResponseDto[] = [],
 ) {
+  queryClient.setQueryData(getExploreDataQuery().queryKey, items);
+  queryClient.setQueryData(getAllPeopleQuery({ withHidden: false, withSharedSpaces: true }).queryKey, {
+    people,
+    total: people.length,
+    hidden: 0,
+    hasNextPage: false,
+  });
   const props = {
     data: {
-      explore: items,
-      people: {
-        people,
-        total: people.length,
-        hidden: 0,
-        hasNextPage: false,
-      },
+      memories: [],
       cities,
       week: [],
       meta: { title: 'Explore' },

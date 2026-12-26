@@ -519,6 +519,6 @@ export const albumYearsOf = (album: Pick<AlbumResponseDto, 'startDate' | 'endDat
 /** The people in the photo with a name, and how many more have none (the hidden left out, as the Info panel does). */
 export const peopleOf = (asset: AssetResponseDto): { named: PersonResponseDto[]; unnamed: number } => {
   const people = (asset.people ?? []).filter((person) => !person.isHidden);
-  const named = people.filter((person) => person.name.trim());
+  const named = people.filter((person) => (person.name ?? '').trim());
   return { named, unnamed: people.length - named.length };
 };

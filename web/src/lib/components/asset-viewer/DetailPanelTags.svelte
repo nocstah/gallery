@@ -2,12 +2,14 @@
   import HeaderActionButton from '#lib/components/HeaderActionButton.svelte';
   import OnEvents from '#lib/components/OnEvents.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { executeMutation, queryClient } from '#lib/queries/client.ts';
+  import { untagAssetsMutation } from '#lib/queries/tag.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetActions } from '#lib/services/asset.service.ts';
-  import { removeTag } from '#lib/utils/asset-utils.ts';
   import { buildContextualFilterUrl } from '#lib/utils/filter-target.ts';
   import { untaggedDone } from '#lib/utils/undoable.ts';
-  import { getAssetInfo, type AssetResponseDto } from '@immich/sdk';
+  import { type AssetResponseDto } from '@immich/sdk';
   import { Badge, IconButton, Link, Text } from '@immich/ui';
   import { mdiOpenInNew } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -42,21 +44,24 @@
 
   let tags = $derived(asset.tags || []);
 
-  const handleRemove = async (tagId: string) => {
+  const handleRemove = (tagId: string) => {
     const tag = tags.find(({ id }) => id === tagId);
-    const ids = await removeTag({ tagIds: [tagId], assetIds: [asset.id], showNotification: false });
-    if (ids) {
-      // Local Omarchy layer: a toast with an Undo, kept in the bar's undo history too (utils/undoable)
-      if (tag) {
-        untaggedDone(asset.id, tag);
-      }
-      asset = await getAssetInfo({ id: asset.id, spaceId: effectiveSpaceId });
-    }
+    return executeMutation(untagAssetsMutation, [{ id: tagId, bulkIdsDto: { ids: [asset.id] } }], {
+      onSuccess: () => {
+        // Local Omarchy layer: a toast with an Undo, kept in the bar's undo history too (utils/undoable)
+        if (tag) {
+          untaggedDone(asset.id, tag);
+        }
+        void queryClient
+          .query(getAssetInfoQuery({ id: asset.id, spaceId: effectiveSpaceId }))
+          .then((updated) => (asset = updated));
+      },
+    });
   };
 
   const onAssetsTag = async (ids: string[]) => {
     if (ids.includes(asset.id)) {
-      asset = await getAssetInfo({ id: asset.id, spaceId: effectiveSpaceId });
+      asset = await queryClient.query(getAssetInfoQuery({ id: asset.id, spaceId: effectiveSpaceId }));
     }
   };
 

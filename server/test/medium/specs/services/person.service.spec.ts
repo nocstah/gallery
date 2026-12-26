@@ -30,6 +30,7 @@ import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MachineLearningRepository } from 'src/repositories/machine-learning.repository.js';
 import { PersonUserRepository } from 'src/repositories/person-user.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
@@ -53,6 +54,7 @@ const setup = (db?: Kysely<DB>) => {
       AccessRepository,
       AssetJobRepository,
       ConfigRepository,
+      CryptoRepository,
       FaceIdentityRepository,
       FacePersonVerdictRepository,
       DatabaseRepository,
@@ -62,7 +64,14 @@ const setup = (db?: Kysely<DB>) => {
       AssetEditRepository,
       SharedSpaceRepository,
     ],
-    mock: [JobRepository, LoggingRepository, StorageRepository, MachineLearningRepository, SystemMetadataRepository],
+    mock: [
+      ResourceRepository,
+      JobRepository,
+      LoggingRepository,
+      StorageRepository,
+      MachineLearningRepository,
+      SystemMetadataRepository,
+    ],
   });
 
   // mergePerson resolves the cross-owner toggle via getConfig() before opening the merge transaction, so the
@@ -99,7 +108,14 @@ const setupFaceDetection = (db?: Kysely<DB>) => {
       PersonRepository,
       SharedSpaceRepository,
     ],
-    mock: [JobRepository, LoggingRepository, MachineLearningRepository, StorageRepository, SystemMetadataRepository],
+    mock: [
+      ResourceRepository,
+      JobRepository,
+      LoggingRepository,
+      MachineLearningRepository,
+      StorageRepository,
+      SystemMetadataRepository,
+    ],
   });
 
   ctx.getMock(JobRepository).queue.mockResolvedValue();
@@ -159,7 +175,7 @@ const setupRecognition = () => {
       FaceSearchRepository,
       SharedSpaceRepository,
     ],
-    mock: [JobRepository, LoggingRepository, SystemMetadataRepository],
+    mock: [ResourceRepository, JobRepository, LoggingRepository, SystemMetadataRepository],
   });
   const metadata = ctx.getMock(SystemMetadataRepository);
   metadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } } as any);
@@ -227,7 +243,14 @@ const setupFaceRecognition = (db?: Kysely<DB>) => {
       PersonRepository,
       SharedSpaceRepository,
     ],
-    mock: [JobRepository, LoggingRepository, MachineLearningRepository, StorageRepository, SystemMetadataRepository],
+    mock: [
+      ResourceRepository,
+      JobRepository,
+      LoggingRepository,
+      MachineLearningRepository,
+      StorageRepository,
+      SystemMetadataRepository,
+    ],
   });
 
   const jobMock = ctx.getMock(JobRepository);
@@ -957,7 +980,7 @@ describe(PersonService.name, () => {
         factory.auth({ user: { id: user.id } }),
       );
 
-      expect(buckets.reduce((total, bucket) => total + Number(bucket.count), 0)).toBe(2);
+      expect(buckets.reduce((total, bucket) => total + bucket.count, 0)).toBe(2);
     });
 
     it('repairs previously merged faces when people identity maintenance runs', async () => {
@@ -999,7 +1022,7 @@ describe(PersonService.name, () => {
         },
         factory.auth({ user: { id: user.id } }),
       );
-      expect(bucketsBeforeRepair.reduce((total, bucket) => total + Number(bucket.count), 0)).toBe(1);
+      expect(bucketsBeforeRepair.reduce((total, bucket) => total + bucket.count, 0)).toBe(1);
 
       jobMock.queue.mockResolvedValue();
       await expect(
@@ -1021,7 +1044,7 @@ describe(PersonService.name, () => {
         },
         factory.auth({ user: { id: user.id } }),
       );
-      expect(bucketsAfterRepair.reduce((total, bucket) => total + Number(bucket.count), 0)).toBe(2);
+      expect(bucketsAfterRepair.reduce((total, bucket) => total + bucket.count, 0)).toBe(2);
     });
   });
 

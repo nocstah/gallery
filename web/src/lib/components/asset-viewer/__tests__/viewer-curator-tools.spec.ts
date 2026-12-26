@@ -5,6 +5,7 @@ import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { renderWithTooltips } from '#test/kioku/helpers.ts';
 import { getResizeObserverMock } from '#test/kioku/mocks/resize-observer.mock.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { AssetTypeEnum, AssetVisibility } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { screen } from '@testing-library/svelte';
@@ -68,7 +69,7 @@ describe("the viewer's Curator tools", () => {
   });
 
   afterEach(() => {
-    authManager.reset();
+    resetAuth();
   });
 
   afterAll(() => {

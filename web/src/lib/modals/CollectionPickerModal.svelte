@@ -23,11 +23,11 @@
   import { vaultEdition } from '#lib/gallery/edition.ts';
   import { isLibrarySpace } from '#lib/managers/album-folders.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { createAlbumMutation } from '#lib/queries/album.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { lastAlbumId } from '#lib/utils/last-album.ts';
   import {
-    createAlbum,
     createSpace,
     getAlbumAddTargets,
     getAllAlbums,
@@ -410,12 +410,9 @@
 
   const onNewAlbum = async (name: string) => {
     name = name.trim();
-    try {
-      const album = await createAlbum({ createAlbumDto: { albumName: name } });
-      eventManager.emit('AlbumCreate', album);
+    const album = await executeMutation(createAlbumMutation, [{ createAlbumDto: { albumName: name } }]);
+    if (album) {
       onClose([albumToCollection(album)]);
-    } catch (error) {
-      handleError(error, $t('errors.failed_to_create_album'));
     }
   };
 

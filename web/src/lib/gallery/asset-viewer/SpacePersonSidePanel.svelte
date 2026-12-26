@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { shortcut } from '#lib/actions/shortcut.ts';
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
   import LoadingSpinner from '#lib/components/shared-components/LoadingSpinner.svelte';
   import { type PickerCandidate } from '#lib/gallery/people/PersonPickerGrid.svelte';
@@ -21,7 +20,7 @@
     type SharedSpacePersonResponseDto,
     type SpaceAssetFaceResponseDto,
   } from '@immich/sdk';
-  import { Button, IconButton } from '@immich/ui';
+  import { Button, IconButton, shortcut } from '@immich/ui';
   import { mdiArrowLeftThin, mdiCloseCircle, mdiPencil, mdiTrashCan } from '@mdi/js';
   import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -214,7 +213,7 @@
 </script>
 
 <svelte:document
-  use:shortcut={{ shortcut: { key: 'Escape' }, onShortcut: () => (pickerFaceId ? closePicker() : onClose()) }}
+  {@attach shortcut({ shortcut: { key: 'Escape' }, onShortcut: () => (pickerFaceId ? closePicker() : onClose()) })}
 />
 
 <section

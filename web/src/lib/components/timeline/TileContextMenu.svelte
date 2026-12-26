@@ -272,7 +272,7 @@
 
 <div
   class="ws-tile-menu"
-  use:contextMenuNavigation={{
+  {@attach contextMenuNavigation({
     closeDropdown: close,
     container: menuContainer,
     isOpen,
@@ -285,7 +285,7 @@
     openDropdown: () => {},
     selectedId: $selectedIdStore,
     selectionChanged: (id) => ($selectedIdStore = id),
-  }}
+  })}
 >
   {#if isOpen}
     <ContextMenu

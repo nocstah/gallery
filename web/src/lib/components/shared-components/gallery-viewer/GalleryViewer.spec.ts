@@ -591,12 +591,9 @@ describe('GalleryViewer grouping', () => {
 
 // Local Omarchy layer: B (To do) and V (Villa) work on search results and the other grids, as on the timeline
 describe('GalleryViewer special albums', () => {
-  beforeAll(() => {
+  beforeEach(() => {
     authManager.setUser(userAdminFactory.build({ id: 'user-1' }));
     authManager.setPreferences(preferencesFactory.build());
-  });
-
-  beforeEach(() => {
     specialMove.mockReset();
     specialDone.mockReset();
   });

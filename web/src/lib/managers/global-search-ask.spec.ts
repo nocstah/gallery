@@ -10,6 +10,7 @@ import {
 } from '#test/kioku/factories/library-context-factory.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { goto } from '$app/navigation';
 import { GlobalSearchManager } from './global-search-manager.svelte';
 
@@ -34,7 +35,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  authManager.reset();
+  resetAuth();
   resetLibraryContext();
   localStorage.clear();
 });

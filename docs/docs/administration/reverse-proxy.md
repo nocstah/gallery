@@ -1,4 +1,4 @@
-# Reverse Proxy
+# Reverse proxy
 
 Users can deploy a custom reverse proxy that forwards requests to Gallery. This way, the reverse proxy can handle TLS termination, load balancing, or other advanced features. All reverse proxies between Gallery and the user must forward all headers and set the `Host`, `X-Real-IP`, `X-Forwarded-Proto` and `X-Forwarded-For` headers to their appropriate values. Additionally, your reverse proxy should allow for big enough uploads. By following these practices, you ensure that all custom reverse proxies are fully compatible with Gallery.
 
@@ -8,6 +8,24 @@ Gallery does not support being served on a sub-path such as `location /gallery {
 
 :::info
 If your reverse proxy uses the [Let's Encrypt](https://letsencrypt.org/) [http-01 challenge](https://letsencrypt.org/docs/challenge-types/#http-01-challenge), you may want to verify that the Gallery well-known endpoint (`/.well-known/immich`) gets correctly routed to Gallery, otherwise it will likely be routed elsewhere and the mobile app may run into connection issues.
+:::
+
+:::caution
+The default compose file publishes `2283:2283` on every interface. If Gallery is hosted on a server that is reachable from the internet (e.g. VPS), it remains reachable over plain HTTP at `http://<server-ip>:2283`, bypassing the proxy and its TLS.
+
+If you're using a reverse proxy in such a setup, publish it only on loopback, `127.0.0.1:2283:2283`, and point the proxy at `127.0.0.1:2283`.
+
+```yaml
+services:
+  immich-server:
+    ports:
+      - '127.0.0.1:2283:2283'
+```
+
+```nginx
+proxy_pass http://127.0.0.1:2283;
+```
+
 :::
 
 ### Nginx example config
@@ -28,7 +46,7 @@ server {
     client_body_buffer_size 1024k;
 
     # Set headers
-    proxy_set_header Host              $host;
+    proxy_set_header Host              $http_host;
     proxy_set_header X-Real-IP         $remote_addr;
     proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -80,7 +98,7 @@ Below is an example config for Apache2 site configuration.
 </VirtualHost>
 ```
 
-### Traefik Proxy example config
+### Traefik proxy example config
 
 The example below is for Traefik version 3.
 

@@ -4,8 +4,8 @@
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
-  import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
   import TimelinePhotoMenu from '#lib/gallery/photo-menu/TimelinePhotoMenu.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
@@ -18,7 +18,7 @@
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
   import type { PageData } from './$types';
-  import RestoreAssets from './RestoreAction.svelte';
+  import RestoreAction from './RestoreAction.svelte';
 
   const query = createPreloadedQuery(getUserConfigQuery);
   const config = $derived(query.data);
@@ -37,15 +37,6 @@
     handlePromiseError(goto(Route.photos()));
   }
 
-  const handleEscape = () => {
-    if (!assetMultiSelectManager.selectionActive) {
-      return;
-    }
-
-    assetMultiSelectManager.clear();
-    return;
-  };
-
   const { Empty, RestoreAll } = $derived(getTrashActions($t, timelineManager?.assetCount ?? 0));
 </script>
 
@@ -62,7 +53,6 @@
       bind:timelineManager
       {options}
       assetInteraction={assetMultiSelectManager}
-      onEscape={handleEscape}
       {...timelineGrouping.timelineProps}
     >
       <p class="p-4 font-medium text-gray-500/60 dark:text-gray-300/60">
@@ -89,8 +79,8 @@
 {#if assetMultiSelectManager.selectionActive}
   <!-- Local Omarchy layer: no Share or Add to album here, so Show selected offers only Done -->
   <AssetSelectControlBar reviewActions={() => []}>
-    <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
-    <DeleteAssets force onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)} />
-    <RestoreAssets onRestore={(assetIds) => timelineManager.removeAssets(assetIds)} />
+    <SelectAllAction {timelineManager} assetInteraction={assetMultiSelectManager} />
+    <DeleteAssetsAction force onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)} />
+    <RestoreAction onRestore={(assetIds) => timelineManager.removeAssets(assetIds)} />
   </AssetSelectControlBar>
 {/if}

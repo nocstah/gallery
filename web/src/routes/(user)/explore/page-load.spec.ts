@@ -31,8 +31,11 @@ describe('explore page load', () => {
     await load({ url } as never);
 
     expect(authenticate).toHaveBeenCalledWith(url);
-    expect(sdkMock.getExploreData).toHaveBeenCalledWith();
-    expect(sdkMock.getAllPeople).toHaveBeenCalledWith({ withHidden: false, withSharedSpaces: true });
+    expect(sdkMock.getExploreData).toHaveBeenCalledOnce();
+    expect(sdkMock.getAllPeople).toHaveBeenCalledWith(
+      { withHidden: false, withSharedSpaces: true },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   // Local Omarchy layer: every place, so the row can show those that hold the most photos (managers/place-stats)

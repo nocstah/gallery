@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException } from '@nes
 import { writeFile } from 'node:fs/promises';
 import { JobName, UserMetadataKey } from 'src/enum.js';
 import { GalleryPeopleService } from 'src/gallery/services/gallery-people.service.js';
+import type { Bitmap } from 'src/types.js';
 import { ImmichStreamResponse } from 'src/utils/file.js';
 import { CROSS_OWNER_MERGE_ERROR_CODE } from 'src/utils/merge-policy.js';
 import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
@@ -409,10 +410,7 @@ describe(GalleryPeopleService.name, () => {
       mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
       mocks.asset.getForThumbnail.mockResolvedValue({ path: '/preview.jpg' } as any);
       vi.spyOn((sut as any).backendMedia, 'ensureLocalFile').mockResolvedValue({ localPath: '/preview.jpg', cleanup });
-      mocks.media.decodeImage.mockResolvedValue({
-        data: Buffer.from('decoded-image'),
-        info: { width: 250, height: 250, channels: 3 },
-      });
+      mocks.media.decodeImage.mockResolvedValue({ width: 250, height: 250, [Symbol.dispose]: () => {} } as Bitmap);
       mocks.media.generateThumbnail.mockImplementation(async (_input, _options, output) => {
         await writeFile(output, Buffer.from('cropped-face'));
       });

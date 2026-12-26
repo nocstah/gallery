@@ -209,6 +209,30 @@ export const FORK_DELETED_PATHS: { path: string; why: string }[] = [
     why: CLUSTER_GROUPS_UI,
   },
   {
+    path: 'web/src/lib/modals/ClusterGroupUsersModal.spec.ts',
+    why: CLUSTER_GROUPS_UI,
+  },
+  {
+    path: 'web/src/lib/queries/cluster-group.query.ts',
+    why: CLUSTER_GROUPS_UI,
+  },
+  {
+    path: 'web/src/routes/(user)/people/page.spec.ts',
+    why: PEOPLE_PAGE,
+  },
+  {
+    path: 'web/src/routes/(user)/people/[personId]/[[photos=photos]]/[[assetId=id]]/page.spec.ts',
+    why: PEOPLE_PAGE,
+  },
+  {
+    path: 'web/src/routes/(user)/map/[[photos=photos]]/[[assetId=id]]/page.spec.ts',
+    why: "upstream's map page requests; Gallery's map page loads filtered markers, see map-page.spec.ts",
+  },
+  {
+    path: 'web/test/medium/specs/purchase/purchase-settings.spec.ts',
+    why: 'product key activation; Gallery shows community links instead (PurchaseContent.svelte)',
+  },
+  {
     path: 'web/src/routes/(user)/people/PeopleCard.svelte',
     why: PEOPLE_PAGE,
   },

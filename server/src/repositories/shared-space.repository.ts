@@ -718,7 +718,8 @@ export class SharedSpaceRepository {
     return this.db
       .with(
         (wb) => wb('space_asset_id').materialized(),
-        () => spaceAssetIdSource(expressionBuilder<DB, keyof DB>(), { spaceId, albumTimelineGate: 'space-tab' }),
+        () =>
+          spaceAssetIdSource(expressionBuilder<DB, keyof DB>(), { scope: { spaceId }, albumTimelineGate: 'space-tab' }),
       )
       .selectFrom('space_asset_id')
       .innerJoin('asset', 'asset.id', 'space_asset_id.assetId')
@@ -1965,7 +1966,7 @@ export class SharedSpaceRepository {
       .where('album_asset.albumId', '=', albumId)
       .where('asset.deletedAt', 'is', null)
       .executeTakeFirst();
-    return Number(row?.count ?? 0);
+    return row?.count ?? 0;
   }
 
   @GenerateSql({ params: [DummyValue.UUID] })
@@ -2898,11 +2899,11 @@ export class SharedSpaceRepository {
 
     const row = result.rows[0];
     return {
-      detectedFaceCount: Number(row?.detectedFaceCount ?? 0),
-      assignedVisibleFaceCount: Number(row?.assignedVisibleFaceCount ?? 0),
-      namedVisiblePersonCount: Number(row?.namedVisiblePersonCount ?? 0),
-      assignedHiddenFaceCount: Number(row?.assignedHiddenFaceCount ?? 0),
-      unassignedFaceCount: Number(row?.unassignedFaceCount ?? 0),
+      detectedFaceCount: row?.detectedFaceCount ?? 0,
+      assignedVisibleFaceCount: row?.assignedVisibleFaceCount ?? 0,
+      namedVisiblePersonCount: row?.namedVisiblePersonCount ?? 0,
+      assignedHiddenFaceCount: row?.assignedHiddenFaceCount ?? 0,
+      unassignedFaceCount: row?.unassignedFaceCount ?? 0,
     };
   }
 
@@ -2966,8 +2967,8 @@ export class SharedSpaceRepository {
 
     const row = result.rows[0];
     return {
-      assets: Number(row?.assets ?? 0),
-      faces: Number(row?.faces ?? 0),
+      assets: row?.assets ?? 0,
+      faces: row?.faces ?? 0,
     };
   }
 

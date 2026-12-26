@@ -44,6 +44,7 @@ export default typescriptEslint.config([
       'unicorn/isolated-functions': 'off',
       'unicorn/prefer-promise-with-resolvers': 'off',
       'unicorn/no-declarations-before-early-exit': 'off',
+      'unicorn/prefer-smaller-scope': 'off',
       'unicorn/prefer-simple-condition-first': 'off',
       'unicorn/single-line-block-comment-style': ['error', 'single-line'],
       // The e2e harness is a test fixture, not a library: modules legitimately own
@@ -53,6 +54,7 @@ export default typescriptEslint.config([
       'unicorn/no-top-level-side-effects': 'off',
       'unicorn/no-top-level-assignment-in-function': 'off',
       'unicorn/no-break-in-nested-loop': 'off',
+      'unicorn/prefer-options-parameter': 'off',
       curly: 2,
       'prettier/prettier': 0,
       'unicorn/name-replacements': 'off',

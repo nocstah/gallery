@@ -1,6 +1,9 @@
-import TestWrapper from '#lib/components/TestWrapper.svelte';
 import { reactivePageMock as mockPage } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
+import { flattenMemoryPages, memoryPagesQuery, type MemoryPages } from '#lib/gallery/queries/memory-pages.query.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
+import { queryClient } from '#lib/queries/client.ts';
 import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { AssetTypeEnum, MemoryType, type MemoryResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
@@ -87,21 +90,6 @@ vi.mock('#lib/gallery/actions/ArchiveAction.svelte', async () => {
   return { default: MockComponent };
 });
 
-vi.mock('#lib/components/timeline/actions/ChangeDateAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
-vi.mock('#lib/components/timeline/actions/ChangeDescriptionAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
-vi.mock('#lib/components/timeline/actions/ChangeLocationAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
 vi.mock('#lib/components/timeline/actions/DeleteAssetsAction.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
@@ -112,7 +100,7 @@ vi.mock('#lib/components/timeline/actions/DownloadAction.svelte', async () => {
   return { default: MockComponent };
 });
 
-vi.mock('#lib/components/timeline/actions/FavoriteAction.svelte', async () => {
+vi.mock('#lib/gallery/actions/FavoriteAction.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
 });
@@ -194,6 +182,19 @@ function multiYearMemory(id: string, assets: { id: string; localDateTime: string
   };
 }
 
+// The viewer reads the paged list; one page holding every memory, and no page after it.
+const memoriesKey = () => memoryPagesQuery(memoryManager.filters).queryKey;
+const setMemories = (memories: MemoryResponseDto[]) => {
+  eventManager.emit('AuthLogout');
+  queryClient.clear();
+  memoryManager.memories = memories;
+  queryClient.setQueryData<MemoryPages>(memoriesKey(), {
+    pages: [{ memories, total: memories.length }],
+    pageParams: [1],
+  });
+};
+const getMemories = () => flattenMemoryPages(queryClient.getQueryData<MemoryPages>(memoriesKey()));
+
 function renderViewer() {
   return render(TestWrapper as Component<{ component: typeof MemoryViewer; componentProps: Record<string, never> }>, {
     component: MemoryViewer,
@@ -209,12 +210,12 @@ const openAllPhotos = async () => {
 
 describe('MemoryViewer view in timeline (#1047)', () => {
   beforeEach(() => {
-    memoryManager.memories = [memory('memory-1', ['memory-asset-1', 'memory-asset-2'])];
+    setMemories([memory('memory-1', ['memory-asset-1', 'memory-asset-2'])]);
     mockPage.reset('https://gallery.test/memories/memory-1?assetId=memory-asset-1', {
       routeId: '/(user)/memories/[id]/[[photos=photos]]/[[assetId=id]]',
       params: { id: 'memory-1' },
     });
-    mockGetAssetInfo.mockResolvedValue(memoryManager.memories[0].assets[0]);
+    mockGetAssetInfo.mockResolvedValue(getMemories()[0].assets[0]);
 
     vi.stubGlobal(
       'IntersectionObserver',
@@ -235,7 +236,7 @@ describe('MemoryViewer view in timeline (#1047)', () => {
   // own to land on. That held for /photos before #1047 and has to keep holding for a Space.
   it('lands on the stack primary for a stacked photo in a Space', async () => {
     mockGetAssetInfo.mockResolvedValue({
-      ...memoryManager.memories[0].assets[0],
+      ...getMemories()[0].assets[0],
       resolvedSpaceId: 'space-1',
       stack: { id: 'stack-1', primaryAssetId: 'stack-primary', assetCount: 2 },
     });
@@ -250,7 +251,7 @@ describe('MemoryViewer view in timeline (#1047)', () => {
 
   it('lands on the stack primary for a stacked photo in the personal library', async () => {
     mockGetAssetInfo.mockResolvedValue({
-      ...memoryManager.memories[0].assets[0],
+      ...getMemories()[0].assets[0],
       stack: { id: 'stack-1', primaryAssetId: 'stack-primary', assetCount: 2 },
     });
 
@@ -264,7 +265,7 @@ describe('MemoryViewer view in timeline (#1047)', () => {
   // right date and show nothing. The server resolves the space for exactly this case
   // (`resolvedSpaceId`, set only when the viewer is not the owner), so follow it.
   it('sends a photo the viewer only has through a Space to that Space timeline', async () => {
-    mockGetAssetInfo.mockResolvedValue({ ...memoryManager.memories[0].assets[0], resolvedSpaceId: 'space-1' });
+    mockGetAssetInfo.mockResolvedValue({ ...getMemories()[0].assets[0], resolvedSpaceId: 'space-1' });
 
     renderViewer();
 
@@ -280,13 +281,12 @@ describe('MemoryViewer memory-scoped navigation (#790)', () => {
     // The same asset id appears in two memories (e.g. a birthday memory and an on-this-day
     // memory). This duplication is the only reason memory-scoped navigation is observable at
     // all -- without it, any implementation (correct or regressed) resolves the same way.
-    //
     // Local Omarchy layer: memory-1 is the birthday, so the two do not read the same; memories that do are one card
     // and play as one film (utils/memory-cards, the describe block below).
-    memoryManager.memories = [
+    setMemories([
       { ...memory('memory-1', ['dup-asset', 'm1-only']), type: MemoryType.Birthday, data: { year: 1990 } },
       memory('memory-2', ['dup-asset', 'm2-only']),
-    ];
+    ]);
 
     // Route param names the memory; the query param names the asset within it -- upstream's
     // actual URL shape (Route.viewMemory -> `/memories/<id>?assetId=<assetId>`), not the fork's
@@ -296,7 +296,7 @@ describe('MemoryViewer memory-scoped navigation (#790)', () => {
       params: { id: 'memory-2' },
     });
 
-    mockGetAssetInfo.mockResolvedValue(memoryManager.memories[1].assets[0]);
+    mockGetAssetInfo.mockResolvedValue(getMemories()[1].assets[0]);
 
     vi.stubGlobal(
       'IntersectionObserver',
@@ -368,8 +368,8 @@ describe('MemoryViewer date overlay for a memory spanning years (#1029)', () => 
     });
 
   beforeEach(() => {
-    memoryManager.memories = [multiYearMemory('memory-1', berlin)];
-    mockGetAssetInfo.mockResolvedValue(memoryManager.memories[0].assets[0]);
+    setMemories([multiYearMemory('memory-1', berlin)]);
+    mockGetAssetInfo.mockResolvedValue(getMemories()[0].assets[0]);
 
     vi.stubGlobal(
       'IntersectionObserver',
@@ -414,13 +414,13 @@ describe('MemoryViewer date overlay for a memory spanning years (#1029)', () => 
   it('indexes within the current memory, not across the whole viewer', async () => {
     // berlin-2025 is asset 1 of memory-2, but asset 3 counting from the start of the viewer.
     // Reading [0] gives 2021; a viewer-wide index would run off the end of memory-2.
-    memoryManager.memories = [
+    setMemories([
       multiYearMemory('memory-1', [
         { id: 'paris-a', localDateTime: '2019-03-14T10:00:00.000Z' },
         { id: 'paris-b', localDateTime: '2019-03-14T11:00:00.000Z' },
       ]),
       multiYearMemory('memory-2', berlin),
-    ];
+    ]);
     viewAsset('memory-2', 'berlin-2025');
 
     renderViewer();
@@ -444,12 +444,12 @@ describe('MemoryViewer date overlay for a memory spanning years (#1029)', () => 
 // test belongs with that fix.
 describe('MemoryViewer bail-out effect', () => {
   beforeEach(() => {
-    memoryManager.memories = [memory('memory-1', ['memory-asset-1', 'memory-asset-2'])];
+    setMemories([memory('memory-1', ['memory-asset-1', 'memory-asset-2'])]);
     mockPage.reset('https://gallery.test/memories/memory-1?assetId=memory-asset-1', {
       routeId: '/(user)/memories/[id]/[[photos=photos]]/[[assetId=id]]',
       params: { id: 'memory-1' },
     });
-    mockGetAssetInfo.mockResolvedValue(memoryManager.memories[0].assets[0]);
+    mockGetAssetInfo.mockResolvedValue(getMemories()[0].assets[0]);
     vi.stubGlobal(
       'IntersectionObserver',
       class {
@@ -487,12 +487,12 @@ describe('MemoryViewer bail-out effect', () => {
 // The film's keys, through the page as a person presses them (film-keys.ts has the whole map).
 describe('MemoryViewer film keys', () => {
   beforeEach(() => {
-    memoryManager.memories = [memory('memory-1', ['memory-asset-1', 'memory-asset-2', 'memory-asset-3'])];
+    setMemories([memory('memory-1', ['memory-asset-1', 'memory-asset-2', 'memory-asset-3'])]);
     mockPage.reset('https://gallery.test/memories/memory-1?assetId=memory-asset-1', {
       routeId: '/(user)/memories/[id]/[[photos=photos]]/[[assetId=id]]',
       params: { id: 'memory-1' },
     });
-    mockGetAssetInfo.mockResolvedValue(memoryManager.memories[0].assets[0]);
+    mockGetAssetInfo.mockResolvedValue(getMemories()[0].assets[0]);
   });
 
   const started = async () => {
@@ -566,7 +566,7 @@ describe('MemoryViewer card of several memories', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // two days of the same August, so both read "August 2015"
-    memoryManager.memories = [
+    setMemories([
       dated('day-3', [
         ['b', '2015-08-03'],
         ['c', '2015-08-03'],
@@ -575,12 +575,12 @@ describe('MemoryViewer card of several memories', () => {
         ['a', '2015-08-02'],
         ['b', '2015-08-03'],
       ]),
-    ];
+    ]);
     mockPage.reset('https://gallery.test/memories/day-3?assetId=a', {
       routeId: '/(user)/memories/[id]/[[photos=photos]]/[[assetId=id]]',
       params: { id: 'day-3' },
     });
-    mockGetAssetInfo.mockResolvedValue(memoryManager.memories[1].assets[0]);
+    mockGetAssetInfo.mockResolvedValue(getMemories()[1].assets[0]);
   });
 
   it('plays the photos of both, each once, in the order they were taken', async () => {

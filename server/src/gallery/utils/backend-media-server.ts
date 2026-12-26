@@ -329,7 +329,11 @@ export class BackendMediaServer {
   so the caller removes the asset row and the local files. On success `file` and `sidecarFile` name the keys, so a
   later failure in the caller queues the uploaded objects (not the already-queued local files) for deletion.
   */
-  async moveUploadToBackend(asset: { id: string; ownerId: string }, file: UploadFile, sidecarFile?: UploadFile) {
+  async moveUploadToBackend(
+    asset: { id: string; ownerId: string },
+    file: Pick<UploadFile, 'originalPath'>,
+    sidecarFile?: Pick<UploadFile, 'originalPath'>,
+  ) {
     const writeBackend = await this.getRemoteWriteBackend();
     if (!writeBackend) {
       return;
@@ -383,6 +387,29 @@ export class BackendMediaServer {
     file.originalPath = backendFiles[0];
     if (sidecarFile) {
       sidecarFile.originalPath = backendFiles[1];
+    }
+  }
+
+  /**
+  Resumable uploads (immich-34070) finish on disk in the upload folder, as multipart uploads do, but after the asset
+  row exists. Move them to the write backend the same way. A sidecar sits next to the file as `<path>.xmp`. A failed
+  move leaves the asset on disk, where it is still served, rather than failing an upload the client already finished.
+  */
+  async moveResumableUploadToBackend(asset: { id: string; ownerId: string }, path: string) {
+    if (!(await this.getRemoteWriteBackend())) {
+      return;
+    }
+
+    const sidecarPath = `${path}.xmp`;
+    const hasSidecar = await this.deps.storageRepository.checkFileExists(sidecarPath);
+    try {
+      await this.moveUploadToBackend(
+        asset,
+        { originalPath: path },
+        hasSidecar ? { originalPath: sidecarPath } : undefined,
+      );
+    } catch (error: Error | any) {
+      this.deps.logger.error(`Failed to move upload ${asset.id} to the storage backend: ${error}`, error?.stack);
     }
   }
 
@@ -446,17 +473,16 @@ export class BackendMediaServer {
     const outputPath = join(tempDir, 'thumbnail.jpeg');
 
     try {
-      const decoded = await this.deps.mediaRepository.decodeImage(source.localPath, {
-        colorspace: image.colorspace,
-        processInvalidImages: process.env.IMMICH_PROCESS_INVALID_IMAGES === 'true',
+      using decoded = await this.deps.mediaRepository.decodeImage(source.localPath, {
+        profile: image.colorspace,
+        strict: process.env.IMMICH_PROCESS_INVALID_IMAGES !== 'true',
       });
 
       const thumbnailOptions: GenerateThumbnailOptions = {
-        colorspace: image.colorspace,
         format: ImageFormat.Jpeg,
         quality: image.thumbnail.quality,
         progressive: false,
-        processInvalidImages: false,
+        effort: image.thumbnail.effort,
         size: FACE_THUMBNAIL_SIZE,
         decodingTier: THUMBNAIL_DECODING_TIER,
         edits: [
@@ -465,7 +491,7 @@ export class BackendMediaServer {
             parameters: this.getFaceThumbnailCrop(
               {
                 old: { width: face.imageWidth, height: face.imageHeight },
-                new: { width: decoded.info.width, height: decoded.info.height },
+                new: { width: decoded.width, height: decoded.height },
               },
               cropBox,
             ),

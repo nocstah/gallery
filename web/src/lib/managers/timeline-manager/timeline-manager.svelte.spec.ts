@@ -2,7 +2,7 @@ import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
 import { scrollTimelineToTemporalAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { getTimelineMonthByDate } from '#lib/managers/timeline-manager/internal/search-support.svelte.ts';
-import { AbortError } from '#lib/utils.ts';
+import { websocketEvents } from '#lib/stores/websocket.ts';
 import { fromISODateTimeUTCToObject } from '#lib/utils/timeline-util.ts';
 import { assetFactory, timelineAssetFactory, toResponseDto } from '#test/kioku/factories/asset-factory.ts';
 import {
@@ -11,6 +11,7 @@ import {
   TimeBucketSize,
   type AssetResponseDto,
   type TimeBucketAssetResponseDto,
+  type TimeBucketsResponseDto,
 } from '@immich/sdk';
 import { Settings } from 'luxon';
 import { tick } from 'svelte';
@@ -148,7 +149,7 @@ describe('TimelineManager', () => {
       ]);
       sdkMock.getTimeBucket.mockImplementation(({ timeBucket }) => Promise.resolve(buckets[timeBucket]));
       await timelineManager.updateViewport({ width: 1588, height: 1000 });
-      await tick();
+      await vi.waitFor(() => expect(timelineManager.months.every((m) => m.timelineDays.length > 0)).toBe(true));
       return timelineManager;
     };
 
@@ -265,7 +266,7 @@ describe('TimelineManager', () => {
       sdkMock.getTimeBucket.mockImplementation(async ({ timeBucket }, { signal } = {}) => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         if (signal?.aborted) {
-          throw new AbortError();
+          throw new DOMException('The operation was aborted.', 'AbortError');
         }
         return bucketAssetsResponse[timeBucket];
       });
@@ -315,6 +316,75 @@ describe('TimelineManager', () => {
 
       await timelineManager.loadTimelineMonth({ year: 2024, month: 1 });
       expect(month!.getAssets().length).toEqual(3);
+    });
+  });
+
+  describe('concurrent timelines', () => {
+    const [first, second] = ['2024-01-05T00:00:00.000Z', '2024-01-06T00:00:00.000Z'].map((date) =>
+      deriveLocalDateTimeFromFileCreatedAt(
+        timelineAssetFactory.build({ isFavorite: true, fileCreatedAt: fromISODateTimeUTCToObject(date) }),
+      ),
+    );
+
+    beforeEach(() => {
+      sdkMock.getTimeBuckets.mockImplementation((params = {}) =>
+        Promise.resolve(
+          params.isFavorite
+            ? [{ count: 1, timeBucket: '2024-01-01T00:00:00.000Z' }]
+            : [
+                { count: 1, timeBucket: '2024-02-01T00:00:00.000Z' },
+                { count: 2, timeBucket: '2024-01-01T00:00:00.000Z' },
+              ],
+        ),
+      );
+      sdkMock.getTimeBucket.mockImplementation((params) =>
+        Promise.resolve(params.isFavorite ? toResponseDto(first) : toResponseDto(first, second)),
+      );
+    });
+
+    it('loads months for each timeline options', async () => {
+      const [all, favorites] = [new TimelineManager(), new TimelineManager()];
+
+      await Promise.all([all.updateOptions({}), favorites.updateOptions({ isFavorite: true })]);
+
+      expect(all.months).toHaveLength(2);
+      expect(favorites.months).toHaveLength(1);
+    });
+
+    it('loads month assets for each timeline options', async () => {
+      const [all, favorites] = [new TimelineManager(), new TimelineManager()];
+      await Promise.all([all.updateOptions({}), favorites.updateOptions({ isFavorite: true })]);
+
+      await Promise.all([
+        all.loadTimelineMonth({ year: 2024, month: 1 }),
+        favorites.loadTimelineMonth({ year: 2024, month: 1 }),
+      ]);
+
+      expect(getTimelineMonthByDate(all, { year: 2024, month: 1 })?.getAssets()).toHaveLength(2);
+      expect(getTimelineMonthByDate(favorites, { year: 2024, month: 1 })?.getAssets()).toHaveLength(1);
+    });
+  });
+
+  describe('loadTimelineMonth ordered by upload date', () => {
+    afterEach(() => {
+      Settings.defaultZone = 'system';
+    });
+
+    // Gallery: createdAt stays UTC to match the server's month buckets (see timeline-month.svelte.ts).
+    it.skip('groups recently added assets by the local upload day', async () => {
+      Settings.defaultZone = 'Pacific/Auckland';
+      const asset = timelineAssetFactory.build({
+        fileCreatedAt: fromISODateTimeUTCToObject('2024-01-05T12:00:00.000Z'),
+      });
+      sdkMock.getTimeBuckets.mockResolvedValue([{ count: 1, timeBucket: '2024-01-01T00:00:00.000Z' }]);
+      sdkMock.getTimeBucket.mockResolvedValue({ ...toResponseDto(asset), createdAt: ['2024-01-10T23:30:00.000Z'] });
+      const timelineManager = new TimelineManager();
+      await timelineManager.updateOptions({ orderBy: AssetOrderBy.CreatedAt });
+
+      await timelineManager.loadTimelineMonth({ year: 2024, month: 1 });
+
+      const month = getTimelineMonthByDate(timelineManager, { year: 2024, month: 1 });
+      expect(month?.timelineDays.map(({ day }) => day)).toEqual([11]);
     });
   });
 
@@ -585,6 +655,28 @@ describe('TimelineManager', () => {
     });
   });
 
+  describe('destroy', () => {
+    it('does not subscribe to live events when destroyed while the timeline is still loading', async () => {
+      const requested = Promise.withResolvers<void>();
+      const response = Promise.withResolvers<TimeBucketsResponseDto[]>();
+      sdkMock.getTimeBuckets.mockImplementation(() => {
+        requested.resolve();
+        return response.promise;
+      });
+      const subscribe = vi.spyOn(websocketEvents, 'on');
+      const sut = new TimelineManager();
+      const loading = sut.updateOptions({});
+      await requested.promise;
+
+      sut.destroy();
+
+      response.resolve([]);
+      await loading;
+      expect(subscribe).not.toHaveBeenCalled();
+      expect(sut.isInitialized).toBe(false);
+    });
+  });
+
   describe('AssetUpdate events', () => {
     let timelineManager: TimelineManager;
 
@@ -760,6 +852,30 @@ describe('TimelineManager', () => {
 
       expect(timelineManager.assetCount).toEqual(1);
       expect(timelineManager.months[0].getFirstAsset().isFavorite).toEqual(true);
+    });
+
+    it('keeps months in place while the timeline is hidden', async () => {
+      sdkMock.getTimeBuckets.mockResolvedValue([
+        { count: 1, timeBucket: '2024-03-01' },
+        { count: 100, timeBucket: '2024-02-01' },
+        { count: 3, timeBucket: '2024-01-01' },
+      ]);
+      sdkMock.getTimeBucket.mockReturnValue(new Promise(() => {}));
+      await timelineManager.updateOptions({ visibility: AssetVisibility.Timeline });
+      const asset = deriveLocalDateTimeFromFileCreatedAt(
+        timelineAssetFactory.build({
+          visibility: AssetVisibility.Timeline,
+          fileCreatedAt: fromISODateTimeUTCToObject('2024-02-15T12:00:00.000Z'),
+        }),
+      );
+
+      timelineManager.viewportHeight = 0;
+      timelineManager.viewportWidth = 0;
+      timelineManager.upsertAssetsFromLiveEvent([asset]);
+      timelineManager.viewportHeight = 1000;
+      timelineManager.viewportWidth = 1588;
+
+      expect(timelineManager.months.map(({ top }) => top)).toEqual([0, 283, 4091]);
     });
   });
 
@@ -1561,10 +1677,9 @@ describe('TimelineManager', () => {
 
       await timelineManager.updateOptions({ orderBy: AssetOrderBy.CreatedAt });
       await timelineManager.updateViewport({ width: 1588, height: 1000 });
-      await tick();
 
       const month = getTimelineMonthByDate(timelineManager, { year: 2026, month: 6 });
-      expect(month?.getAssets().length).toEqual(3);
+      await vi.waitFor(() => expect(month?.getAssets().length).toEqual(3));
     });
 
     it('buckets createdAt by its UTC month, not the browser-local month (boundary assets in a negative-offset timezone)', async () => {
@@ -1592,10 +1707,9 @@ describe('TimelineManager', () => {
 
         await timelineManager.updateOptions({ orderBy: AssetOrderBy.CreatedAt });
         await timelineManager.updateViewport({ width: 1588, height: 1000 });
-        await tick();
 
         const month = getTimelineMonthByDate(timelineManager, { year: 2026, month: 6 });
-        expect(month?.getAssets().length).toEqual(3);
+        await vi.waitFor(() => expect(month?.getAssets().length).toEqual(3));
       } finally {
         process.env.TZ = previousTz;
         Settings.resetCaches();

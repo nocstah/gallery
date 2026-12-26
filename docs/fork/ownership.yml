@@ -2,7 +2,7 @@ version: 1
 
 metadata:
   upstream_remote: upstream
-  upstream_branch: release/v3.4
+  upstream_branch: main
   fork_remote: origin
   fork_branch: main
   last_verified_fork_head: 499f9b3da23e0ab464d21db3360c5bef01dd48ff
@@ -14,11 +14,18 @@ fork_surface:
   preferred_namespaces:
     server:
       - server/src/gallery/**
+      - native/crates/native_core/src/gallery.rs
+      - native/crates/native_core/tests/gallery.rs
+      - native/crates/native_core_node/src/gallery.rs
       # fork tests of upstream code, beside the upstream spec (AGENTS.md rule 6)
       - server/src/**/*.gallery.spec.ts
       - server/test/medium/specs/gallery/**
+      # fork test setup (test/gallery/passkeys.setup.ts, registered in the vitest configs)
+      - server/test/gallery/**
     web:
       - web/src/lib/gallery/**
+      # FUTO Backups is hidden: its pages redirect (web/src/lib/gallery/futo-backups.ts)
+      - web/src/routes/admin/backups/+layout.ts
       - web/src/**/*.gallery.spec.ts
       # the i18n overlay; web and mobile both read it, i18n/*.json stay upstream's
       - i18n/gallery/**
@@ -887,7 +894,7 @@ patches:
   - id: immich-ui-command-patch
     package: '@immich/ui'
     version_source: pnpm-workspace.yaml
-    expected_patch: patches/@immich__ui@0.91.1.patch
+    expected_patch: patches/@immich__ui@0.96.0.patch
     required_check: fork-patches-check
 
 risk_patterns:

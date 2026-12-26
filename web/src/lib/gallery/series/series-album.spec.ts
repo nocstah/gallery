@@ -124,7 +124,7 @@ describe('A memory a day from this album, in the album’s menu', () => {
   it('opens the album’s series, as Curator answers with it, on its own page', async () => {
     const action = albumSeriesAction($t, album('album-riverton'));
     await waitFor(() => expect(action.$if?.()).toBe(true));
-    action.onAction({ action } as never);
+    action.onAction?.({ action } as never);
     await waitFor(() => expect(mocks.goto).toHaveBeenCalledExactlyOnceWith('/from-the-beginning/12'));
     expect(asked.filter(({ method }) => method === 'POST')).toEqual([
       { method: 'POST', path: '/api/series', body: { smart_album_id: 4 } },
@@ -135,7 +135,7 @@ describe('A memory a day from this album, in the album’s menu', () => {
     planned = () => Response.json({ detail: 'No smart album under that id' }, { status: 404 });
     const action = albumSeriesAction($t, album('album-riverton'));
     await waitFor(() => expect(action.$if?.()).toBe(true));
-    action.onAction({ action } as never);
+    action.onAction?.({ action } as never);
     await waitFor(() => expect(mocks.danger).toHaveBeenCalledExactlyOnceWith('No smart album under that id'));
     expect(mocks.goto).not.toHaveBeenCalled();
   });

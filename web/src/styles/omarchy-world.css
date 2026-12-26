@@ -1933,7 +1933,7 @@ div.z-70 > ul[role='menu'] {
   border-radius: 0;
   box-shadow: none;
 }
-ul[role='menu'] > li[role='menuitem'] {
+ul[role='menu'] [role='menuitem'] {
   gap: 0.6rem;
   padding: 0.36rem 0.55rem;
   border-radius: var(--ws-radius);
@@ -1945,22 +1945,22 @@ ul[role='menu'] > li[role='menuitem'] {
     background-color 90ms,
     color 90ms;
 }
-ul[role='menu'] > li[role='menuitem'] svg {
+ul[role='menu'] [role='menuitem'] svg {
   flex: none;
   width: 16px;
   height: 16px;
   opacity: 0.62;
   transition: opacity 90ms;
 }
-ul[role='menu'] > li[role='menuitem']:not(.bg-slate-100) {
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) {
   background: color-mix(in oklab, var(--ws-accent) 18%, transparent);
 }
-ul[role='menu'] > li[role='menuitem']:not(.bg-slate-100) svg {
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) svg {
   color: var(--ws-accent);
   opacity: 1;
 }
 /* the shortcut hint MenuOption puts after the label */
-ul[role='menu'] > li[role='menuitem'] .text-gray-500 {
+ul[role='menu'] [role='menuitem'] .text-gray-500 {
   color: var(--ws-menu-muted, var(--immich-ui-muted));
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--ws-text-data);
@@ -1968,27 +1968,27 @@ ul[role='menu'] > li[role='menuitem'] .text-gray-500 {
 }
 /* pointed at or reached with the keys, a row's hint takes its words' ink: on the accent's wash the muted hint fell to
    3.2:1 over a white photo (cyanotype, dark) */
-ul[role='menu'] > li[role='menuitem']:not(.bg-slate-100) .text-gray-500 {
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) .text-gray-500 {
   color: inherit;
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger'] {
+ul[role='menu'] [role='menuitem'][data-tone='danger'] {
   color: var(--ws-danger);
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger'] svg {
+ul[role='menu'] [role='menuitem'][data-tone='danger'] svg {
   color: inherit;
   opacity: 0.9;
 }
 /* pointed at or reached with the keys, a destructive row inverts in the danger role, its words and hint in the
    surface's colour: the same pair as at rest, so it reads as well (a red tint under red words took it under AA) */
-ul[role='menu'] > li[role='menuitem'][data-tone='danger']:not(.bg-slate-100) {
+ul[role='menu'] [role='menuitem'][data-tone='danger']:not(.bg-slate-100) {
   background: var(--ws-danger);
   color: var(--immich-ui-light);
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger']:not(.bg-slate-100) svg {
+ul[role='menu'] [role='menuitem'][data-tone='danger']:not(.bg-slate-100) svg {
   color: inherit;
   opacity: 1;
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger']:not(.bg-slate-100) .text-gray-500 {
+ul[role='menu'] [role='menuitem'][data-tone='danger']:not(.bg-slate-100) .text-gray-500 {
   color: inherit;
 }
 /* separators run edge to edge of the sheet (through its 6px padding) */

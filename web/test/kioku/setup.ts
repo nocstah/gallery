@@ -40,9 +40,14 @@ if (typeof globalThis.localStorage?.getItem !== 'function') {
 
 beforeAll(async () => {
   await init({ fallbackLocale: 'dev' });
-  Element.prototype.animate = vi.fn().mockImplementation(function () {
-    return { cancel: () => {}, finished: Promise.resolve() };
-  });
+  Element.prototype.animate = (() => ({
+    cancel: () => {},
+    finish: () => {},
+    pause: () => {},
+    play: () => {},
+    onfinish: null,
+    finished: Promise.resolve(),
+  })) as unknown as typeof Element.prototype.animate;
 });
 
 // bits-ui's body-scroll-lock does not release the body style when the locking component

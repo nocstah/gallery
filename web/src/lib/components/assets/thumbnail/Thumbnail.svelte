@@ -110,7 +110,7 @@
     thumbnailZoomManager.dayLabels || !asset.localDateTime ? '' : tileDateLabel(asset.localDateTime, $locale),
   );
   const tileMediaSize = $derived(
-    Math.max(Number(width) || 0, Number(height) || 0) * (globalThis.devicePixelRatio ?? 1) > THUMBNAIL_PX * 1.15
+    Math.max(width || 0, height || 0) * (globalThis.devicePixelRatio ?? 1) > THUMBNAIL_PX * 1.15
       ? AssetMediaSize.Preview
       : AssetMediaSize.Thumbnail,
   );
@@ -192,40 +192,40 @@
   let startX: number = 0;
   let startY: number = 0;
 
-  function longPress(element: HTMLElement, { onLongPress }: { onLongPress: () => void }) {
-    let didPress = false;
-    const start = (evt: PointerEvent) => {
-      startX = evt.clientX;
-      startY = evt.clientY;
-      didPress = false;
-      // Local Omarchy layer: on the timeline grid a mouse/pen hold picks the photo up (actions/marquee-select.ts)
-      if (evt.pointerType !== 'touch' && element.closest('[data-ws-gestures]')) {
-        return;
-      }
-      // 350ms for longpress. For reference: iOS uses 500ms for default long press, or 200ms for fast long press.
-      timer = setTimeout(() => {
-        onLongPress();
-        element.addEventListener('contextmenu', preventContextMenu, { once: true });
-        disposeables.push(() => element.removeEventListener('contextmenu', preventContextMenu));
-        didPress = true;
-      }, 350);
-    };
-    const click = (e: MouseEvent) => {
-      if (!didPress) {
-        return;
-      }
-      e.stopPropagation();
-      e.preventDefault();
-    };
-    element.addEventListener('click', click);
-    element.addEventListener('pointerdown', start, { capture: true });
-    element.addEventListener('pointerup', clearLongPressTimer, { capture: true, passive: true });
-    return {
-      destroy: () => {
+  function longPress({ onLongPress }: { onLongPress: () => void }) {
+    return (element: HTMLElement) => {
+      let didPress = false;
+      const start = (evt: PointerEvent) => {
+        startX = evt.clientX;
+        startY = evt.clientY;
+        didPress = false;
+        // Local Omarchy layer: on the timeline grid a mouse/pen hold picks the photo up (actions/marquee-select.ts)
+        if (evt.pointerType !== 'touch' && element.closest('[data-ws-gestures]')) {
+          return;
+        }
+        // 350ms for longpress. For reference: iOS uses 500ms for default long press, or 200ms for fast long press.
+        timer = setTimeout(() => {
+          onLongPress();
+          element.addEventListener('contextmenu', preventContextMenu, { once: true });
+          disposeables.push(() => element.removeEventListener('contextmenu', preventContextMenu));
+          didPress = true;
+        }, 350);
+      };
+      const click = (e: MouseEvent) => {
+        if (!didPress) {
+          return;
+        }
+        e.stopPropagation();
+        e.preventDefault();
+      };
+      element.addEventListener('click', click);
+      element.addEventListener('pointerdown', start, { capture: true });
+      element.addEventListener('pointerup', clearLongPressTimer, { capture: true, passive: true });
+      return () => {
         element.removeEventListener('click', click);
         element.removeEventListener('pointerdown', start, true);
         element.removeEventListener('pointerup', clearLongPressTimer, true);
-      },
+      };
     };
   }
   function moveHandler(e: PointerEvent) {
@@ -284,7 +284,7 @@
   onmouseleave={onMouseLeave}
   onfocus={() => inspectorFeed.point(asset)}
   onblur={() => inspectorFeed.unpoint(asset.id)}
-  use:longPress={{ onLongPress: () => onSelect?.($state.snapshot(asset)) }}
+  {@attach longPress({ onLongPress: () => onSelect?.($state.snapshot(asset)) })}
   onkeydown={(evt) => {
     if (evt.key === 'Enter') {
       callClickHandlers();
@@ -365,7 +365,7 @@
           <ImageThumbnail
             class={imageClass}
             {brokenAssetClass}
-            url={getAssetMediaUrl({ id: asset.id, size: AssetMediaSize.Original, cacheKey: asset.thumbhash })}
+            url={getAssetMediaUrl({ id: asset.id, size: 'original', cacheKey: asset.thumbhash })}
             altText={$getAltText(asset)}
             widthStyle="{width}px"
             heightStyle="{height}px"
@@ -485,6 +485,7 @@
            keeps the corner as a still photo's does. -->
       {#if asset.stack && showStackedIcon && !stackBadgeExpands}
         <div
+          data-testid="stack-icon"
           class={[
             'ws-tile-badge ws-stack-badge pointer-events-none absolute z-3',
             asset.isVideo ? 'ws-tile-badge-low inset-e-0' : 'ws-tile-corner inset-e-0 top-0',
@@ -498,6 +499,7 @@
         {const expanded = $derived(stackExpandManager.isExpanded(stackId))}
         <button
           type="button"
+          data-testid="stack-icon"
           class={[
             'ws-tile-badge ws-stack-badge absolute z-3',
             asset.isVideo ? 'ws-tile-badge-low inset-e-0' : 'ws-tile-corner inset-e-0 top-0',
@@ -529,8 +531,10 @@
         <span
           class="ws-month-mark"
           data-aside={!readonly && (mouseOver || selected || selectionCandidate) ? '' : undefined}
-          aria-hidden="true">{monthMark}</span
+          aria-hidden="true"
         >
+          {monthMark}
+        </span>
       {/if}
     </div>
 

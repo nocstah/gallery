@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { shortcuts } from '#lib/actions/shortcut.ts';
   import Portal from '#lib/elements/Portal.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { queryClient } from '#lib/queries/client.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { getAssetRatio, getNextAsset, getPreviousAsset } from '#lib/utils/asset-utils.ts';
   import {
@@ -12,8 +13,8 @@
   } from '#lib/utils/duplicate-utils.ts';
   import { lazyComponent } from '#lib/utils/lazy-component.svelte.ts';
   import { navigate } from '#lib/utils/navigation.ts';
-  import { getAssetInfo, type AssetResponseDto } from '@immich/sdk';
-  import { Icon } from '@immich/ui';
+  import { type AssetResponseDto } from '@immich/sdk';
+  import { Icon, shortcuts } from '@immich/ui';
   import { mdiCheck, mdiChevronDown, mdiChevronUp, mdiImageMultipleOutline, mdiTrashCanOutline } from '@mdi/js';
   import { onDestroy, onMount } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -86,7 +87,7 @@
   };
 
   const onViewAsset = async ({ id }: AssetResponseDto) => {
-    const asset = await getAssetInfo({ ...authManager.params, id });
+    const asset = await queryClient.query(getAssetInfoQuery({ ...authManager.params, id }));
     assetViewerManager.setAsset(asset);
     await navigate({ targetRoute: 'current', assetId: asset.id });
   };
@@ -114,8 +115,8 @@
   const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
 </script>
 
-<svelte:document
-  use:shortcuts={[
+<svelte:window
+  {@attach shortcuts([
     { shortcut: { key: 'a' }, onShortcut: onSelectAll },
     {
       shortcut: { key: 's' },
@@ -124,7 +125,7 @@
     { shortcut: { key: 'd' }, onShortcut: onSelectNone },
     { shortcut: { key: 'c', shift: true }, onShortcut: handleResolve },
     { shortcut: { key: 's', shift: true }, onShortcut: handleStack },
-  ]}
+  ])}
 />
 
 <!-- Local Omarchy layer: the group sits on the page's gutter, not in a centred card. A row of what to do comes first

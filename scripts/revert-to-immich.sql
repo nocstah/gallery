@@ -1132,9 +1132,20 @@ BEGIN
   END IF;
 END $$;
 
--- Post-tag upstream migrations this branch carries: none. `upstream.version` is 3.4.1, which
--- ships every upstream migration in this tree.
+-- Post-tag upstream migrations this branch carries: none. `upstream.version` is 4.0.1, which
+-- ships every upstream migration in this tree, and FUTO Backups 1.47.0 as this branch does.
 --
+-- The 4.0.0 -> 4.0.1 bump removed nothing: 4.0.1 adds no migrations.
+-- The 3.4.2 -> 4.0.0 bump removed thirteen entries, now shipped by the tag:
+-- 1795125596774-AddAssetVideoIsFragmented, 1795460399401-AddSessionSyncCheckpointIsPendingReset,
+-- 1795463242422-AddAuthChallengeCodeChallenge, 1795654396198-AssetOriginalPathByteOrder,
+-- 1796032388298-ChangeKeyframeTimesAndVideoBitrateToBigint, 1796321788275-AddAlbumIsPinnedColumn,
+-- 1796376249454-KeepClipModelForExistingInstances, 1796382226277-InlineVectors,
+-- 1796389612254-RemoveBackupsBetaConfig, 1796659651844-MarkSetupCompleteForExistingInstances,
+-- 1797011494026-AddAssetVideoTimeBaseNum, 1797014469784-CreateAssetUploadTable and
+-- 1797515777101-RemoveAssetReplacePermission (with their schema rollbacks), the six FUTO Backups
+-- orchestrator migrations 1.18.1 lacked (1796153668193-ResticEndpoints .. 1796331000000-RepositoryExcludes),
+-- and the AlbumV3 / SyncPendingResetV1 checkpoint values.
 -- The 3.4.0 -> 3.4.1 bump removed nothing: 3.4.1 adds no migrations.
 -- The 3.4.0-rc.3 -> 3.4.0 bump removed nothing: 3.4.0 adds no migrations.
 -- The 3.4.0-rc.2 -> 3.4.0-rc.3 bump removed nothing: rc.3 adds no migrations.
@@ -1327,7 +1338,7 @@ DELETE FROM "kysely_migrations"
    '1776735180298-ChangeDurationToInteger'
 
    -- Post-tag upstream migrations pulled in by rebase go here, paired with schema rollbacks in
-   -- step 7 and kept timestamp-sorted. None at `upstream.version` 3.4.0.
+   -- step 7 and kept timestamp-sorted. None at `upstream.version` 4.0.1.
  );
 
 -- Gallery builds since the ledger split record fork migrations in their own table instead. The

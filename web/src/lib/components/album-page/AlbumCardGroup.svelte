@@ -73,11 +73,23 @@
       <LazyAlbumGrid items={albums} gridClass="ws-album-grid">
         {#snippet chunk(chunkAlbums)}
           {#each chunkAlbums as album (album.id)}
-            {const { Edit, Pin, MoveToFolder, Merge, ToggleTimeline, Share, Download, MakeBook, Leave, Delete } =
-              $derived(getAlbumActions($t, album))}
+            {const {
+              Edit,
+              Pin,
+              PinAlbum,
+              MoveToFolder,
+              Merge,
+              ToggleTimeline,
+              Share,
+              Download,
+              MakeBook,
+              Leave,
+              Delete,
+            } = $derived(getAlbumActions($t, album))}
             {const items = $derived([
               Edit,
               Pin,
+              PinAlbum,
               MoveToFolder,
               Merge,
               ToggleTimeline,

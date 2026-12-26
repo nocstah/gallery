@@ -112,7 +112,7 @@ describe('the folder page’s photo menu', () => {
       'rotate_right',
       'rotate_left',
       'rotate_180',
-      'tag',
+      'tag_add_edit',
       'change_date',
       'change_location',
       'change_description',

@@ -8,6 +8,7 @@ import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { renderWithTooltips } from '#test/kioku/helpers.ts';
 import { getAnimateMock } from '#test/kioku/mocks/animate.mock.ts';
 import { getResizeObserverMock } from '#test/kioku/mocks/resize-observer.mock.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { AssetTypeEnum, AssetVisibility } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, screen } from '@testing-library/svelte';
@@ -35,13 +36,14 @@ vi.mock('#lib/stores/ocr.svelte.ts', () => ({
   ocrManager: { clear: vi.fn(), getAssetOcr: vi.fn(), hasOcrData: false, showOverlay: false, data: [] },
 }));
 
-vi.mock('#lib/stores/face.svelte.ts', () => ({
-  faceManager: { clear: vi.fn(), getAssetFaces: vi.fn(), data: [], people: [], facesByPersonId: new Map() },
-}));
-
 vi.mock('@immich/sdk', async () => {
   const sdk = await vi.importActual<typeof import('@immich/sdk')>('@immich/sdk');
-  return { ...sdk, getAllAlbums: vi.fn().mockResolvedValue([]), getStack: vi.fn() };
+  return {
+    ...sdk,
+    getAllAlbums: vi.fn().mockResolvedValue([]),
+    getFaces: vi.fn().mockResolvedValue([]),
+    getStack: vi.fn(),
+  };
 });
 
 const asset = () =>
@@ -72,7 +74,7 @@ describe('a panel of the viewer on a phone', () => {
 
   afterEach(() => {
     assetViewerManager.closeDetailPanel();
-    authManager.reset();
+    resetAuth();
     media.maxMd = false;
   });
 

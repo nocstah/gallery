@@ -59,7 +59,7 @@ describe('getMovePersonActions', () => {
 
   it('hands over the person alone, with no selection', () => {
     const [row] = getMovePersonActions($t, person);
-    void row.onAction({ action: row } as never);
+    void row.onAction?.({ action: row } as never);
     expect(mocks.show).toHaveBeenCalledWith(MoveDialog, {
       request: { kind: 'person', person: { id: person.id, name: 'Person A' } },
       destination: expect.objectContaining({ id: 'main' }),

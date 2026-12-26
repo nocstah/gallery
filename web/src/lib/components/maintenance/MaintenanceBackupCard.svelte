@@ -41,7 +41,7 @@
   // listed under; upstream counted elapsed time ("1 day ago" under the day before yesterday)
   const relativeTime = $derived(backupDateTime ? sinceByCalendar(backupDateTime.toMillis(), Date.now(), $locale) : '');
 
-  const version = $derived(filename.match(/-v(.*)-/)?.[1]);
+  const version = $derived(/-v(.*)-/.exec(filename)?.[1]);
 
   const status = $derived.by(() => {
     if (!version) {

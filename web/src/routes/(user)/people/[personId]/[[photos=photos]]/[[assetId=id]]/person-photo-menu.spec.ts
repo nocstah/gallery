@@ -161,7 +161,7 @@ describe('the person page’s photo menu', () => {
       'download',
       // the menu's own copies ride with Download: Curator's subject lift, for its owner
       'copy_subject',
-      'tag',
+      'tag_add_edit',
       'change_date',
       'change_location',
       'change_description',

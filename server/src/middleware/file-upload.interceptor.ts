@@ -132,7 +132,11 @@ export class FileUploadInterceptor implements NestInterceptor {
           return callback(error);
         }
         if (size === 0) {
-          return callback(new BadRequestException('File is empty'));
+          void this.storageRepository
+            .unlink(path)
+            .catch((error) => this.logger.warn(`Unable to remove empty upload ${path}: ${error}`))
+            .finally(() => callback(new BadRequestException('File is empty')));
+          return;
         }
         const checksum = hash?.digest();
         const uploadError = getUploadError(head(), checksum, request.headers);

@@ -1,6 +1,5 @@
 <script lang="ts">
   import OnEvents from '#lib/components/OnEvents.svelte';
-  import type { Action } from '#lib/components/asset-viewer/actions/action.ts';
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import EmptyState from '#lib/components/omarchy/EmptyState.svelte';
   import SharedFeedList from '#lib/components/omarchy/SharedFeed.svelte';
@@ -134,12 +133,16 @@
     handlePromiseError(navigate({ targetRoute: 'current', assetId: null }));
   };
 
-  const preAction = async ({ type }: Action) => {
-    if (type === 'trash') {
-      // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-      (await navigateToAsset(cursor.nextAsset)) || (await navigateToAsset(cursor.previousAsset)) || closeViewer();
-    }
-  };
+  onMount(() =>
+    assetViewerManager.on({
+      AssetLeave: async ({ reason }) => {
+        if (reason === 'trash' || reason === 'delete') {
+          // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+          (await navigateToAsset(cursor.nextAsset)) || (await navigateToAsset(cursor.previousAsset)) || closeViewer();
+        }
+      },
+    }),
+  );
 
   // Mounting the viewer through `{#await}` leaves it permanently unreactive on reopen. See lazyComponent().
   const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
@@ -202,7 +205,6 @@
         showNavigation={around.length > 1}
         isShared={!!viewerAlbum}
         album={viewerAlbum}
-        {preAction}
         onClose={closeViewer}
       />
     </Portal>

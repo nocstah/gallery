@@ -2,7 +2,7 @@
   // Local Omarchy layer: who a series leaves out (gallery/series). Curator keeps only Gallery person ids; their names and
   // faces come from Gallery with the owner's session, each person once while the page is open. Add someone opens the
   // people picker Kioku already has, without the people already listed; each change is saved at once.
-  import PeoplePickerModal from '#lib/modals/PeoplePickerModal.svelte';
+  import PeoplePickerModal from '#lib/gallery/asset-viewer/PeoplePickerModal.svelte';
   import { getPeopleThumbnailUrl } from '#lib/utils.ts';
   import { getPerson, type PersonResponseDto } from '@immich/sdk';
   import { Icon, modalManager } from '@immich/ui';

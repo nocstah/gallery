@@ -1,13 +1,8 @@
 <script lang="ts">
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import LoadingDots from '#lib/components/LoadingDots.svelte';
-  import ArchiveAction from '#lib/components/asset-viewer/actions/ArchiveAction.svelte';
-  import DeleteAction from '#lib/components/asset-viewer/actions/DeleteAction.svelte';
-  import RestoreAction from '#lib/components/asset-viewer/actions/RestoreAction.svelte';
   import SaveFrameAction from '#lib/components/asset-viewer/actions/SaveFrameAction.svelte';
-  import SetVisibilityAction from '#lib/components/asset-viewer/actions/SetVisibilityAction.svelte';
   import SpecialAlbumAction from '#lib/components/asset-viewer/actions/SpecialAlbumAction.svelte';
-  import type { OnAction, PreAction } from '#lib/components/asset-viewer/actions/action.ts';
   import { viewerTaken } from '#lib/components/asset-viewer/viewer-taken.ts';
   import { adjustPhoto } from '#lib/components/curator/adjust-photo.svelte.ts';
   import { liveEffects } from '#lib/components/curator/live-effects.svelte.ts';
@@ -22,6 +17,8 @@
   import { languageManager } from '#lib/managers/language-manager.svelte.ts';
   import { shareVideos } from '#lib/managers/share-video-manager.svelte.ts';
   import { offeredSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getPublicConfigQuery } from '#lib/queries/config-public.query.ts';
   import { getAlbumAssetActions } from '#lib/services/album.service.ts';
   import { getGlobalActions } from '#lib/services/app.service.ts';
   import { getAssetActions } from '#lib/services/asset.service.ts';
@@ -30,11 +27,9 @@
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { getSharedLink, isEnabled, withoutIcons } from '#lib/utils.ts';
-  import type { OnUndoDelete } from '#lib/utils/actions.ts';
   import { canEditAsset } from '#lib/utils/asset-editability.ts';
   import { copySubject } from '#lib/utils/copy-subject.ts';
   import { canShareVideo } from '#lib/utils/share-video.ts';
-  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import {
     AssetTypeEnum,
     AssetVisibility,
@@ -60,14 +55,14 @@
   } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
+  const query = createPreloadedQuery(getPublicConfigQuery);
+  const publicConfig = $derived(query.data);
+
   interface Props {
     asset: AssetResponseDto;
     album?: AlbumResponseDto;
     person?: PersonResponseDto | null;
     stack?: StackResponseDto;
-    preAction: PreAction;
-    onAction: OnAction;
-    onUndoDelete?: OnUndoDelete;
     onClose?: () => void;
     isPlayingOriginalVideo: boolean;
     setPlayOriginalVideo: (value: boolean) => void;
@@ -78,9 +73,6 @@
     album,
     person = null,
     stack,
-    preAction,
-    onAction,
-    onUndoDelete = undefined,
     onClose,
     isPlayingOriginalVideo = false,
     setPlayOriginalVideo,
@@ -211,10 +203,15 @@
   const adjustInBar = $derived(isEnabled(Adjust));
   const PhoneEdit = $derived(adjustInBar ? Adjust : Actions.Edit);
   const hasBottomBar = $derived(
-    isOwner ||
-      [Actions.Share, Actions.Favorite, Actions.Unfavorite, Actions.Info, PhoneEdit].some((action) =>
-        isEnabled(action),
-      ),
+    [
+      Actions.Share,
+      Actions.Favorite,
+      Actions.Unfavorite,
+      Actions.Info,
+      PhoneEdit,
+      Actions.Trash,
+      Actions.PermanentlyDelete,
+    ].some((action) => isEnabled(action)),
   );
   const taken = $derived(phone ? viewerTaken(asset, $locale) : undefined);
 </script>
@@ -254,10 +251,7 @@
   <ActionMenuItem action={ForTelegram} />
   <ActionMenuItem action={Actions.RotateLeft} />
   <ActionMenuItem action={Actions.Rotate180} />
-
-  {#if !isLocked && asset.isTrashed}
-    <RestoreAction {asset} {onAction} />
-  {/if}
+  <ActionMenuItem action={Actions.Restore} />
 
   <ActionMenuItem action={Actions.AddToAlbum} />
   <ActionMenuItem action={Actions.RemoveFromAlbum} />
@@ -278,24 +272,20 @@
   {/if}
 
   <ActionMenuItem action={Actions.SetProfilePicture} />
-
-  {#if isOwner && !isLocked}
-    <ArchiveAction {asset} {onAction} {preAction} />
+  <ActionMenuItem action={Actions.Archive} />
+  <ActionMenuItem action={Actions.Unarchive} />
+  {#if isOwner && !isLocked && !asset.isTrashed}
     <!-- Local Omarchy layer: into a special album (To do B, Villa V), or out of it again -->
-    {#if !asset.isTrashed}
-      {#each offeredSpecialAlbums() as special (special.key)}
-        <SpecialAlbumAction {special} {asset} {album} {onAction} {preAction} />
-      {/each}
-    {/if}
+    {#each offeredSpecialAlbums() as special (special.key)}
+      <SpecialAlbumAction {special} {asset} {album} />
+    {/each}
   {/if}
   <ActionMenuItem action={Actions.ViewInTimeline} />
   <ActionMenuItem action={Actions.ViewSimilar} />
+  <ActionMenuItem action={Actions.Lock} />
+  <ActionMenuItem action={Actions.Unlock} />
 
-  {#if !asset.isTrashed && isOwner}
-    <SetVisibilityAction asset={toTimelineAsset(asset)} {onAction} {preAction} />
-  {/if}
-
-  <ActionMenuItem action={PlayOriginalVideo} />
+  <ActionMenuItem action={PlayOriginalVideo} disabled={publicConfig.ffmpeg.realtime.enabled} />
 
   {#if isEditable}
     <hr />
@@ -329,7 +319,7 @@
     class="ws-viewer-bar ws-viewer-phone flex h-16 place-items-center justify-between gap-2"
     data-testid="asset-viewer-phone-bar"
   >
-    <div class="dark flex min-w-0 items-center">
+    <div class="dark pointer-events-auto flex min-w-0 items-center">
       <ActionButton action={Close} />
       {#if taken}
         <p class="ws-viewer-taken" data-testid="asset-viewer-taken">
@@ -339,7 +329,10 @@
       {/if}
     </div>
 
-    <div class="dark -m-1 flex shrink-0 items-center gap-2 p-1 *:shrink-0" data-testid="asset-viewer-navbar-actions">
+    <div
+      class="dark pointer-events-auto -m-1 flex shrink-0 items-center gap-2 p-1 *:shrink-0"
+      data-testid="asset-viewer-navbar-actions"
+    >
       {@render status()}
       <ActionButton action={Actions.Offline} />
       {#if sharedLink}
@@ -377,28 +370,32 @@
     </div>
 
     {#if hasBottomBar}
-      <div class="ws-viewer-bottom dark" role="group" aria-label={$t('actions')} data-testid="asset-viewer-bottom-bar">
+      <div
+        class="ws-viewer-bottom dark pointer-events-auto"
+        role="group"
+        aria-label={$t('actions')}
+        data-testid="asset-viewer-bottom-bar"
+      >
         <ActionButton action={Actions.Share} />
         <ActionButton action={Actions.Favorite} />
         <ActionButton action={Actions.Unfavorite} />
         <ActionButton action={Actions.Info} />
         <ActionButton action={PhoneEdit} />
-        {#if isOwner}
-          <DeleteAction {asset} {onAction} {preAction} {onUndoDelete} />
-        {/if}
+        <ActionButton action={Actions.Trash} />
+        <ActionButton action={Actions.PermanentlyDelete} />
       </div>
     {/if}
   </div>
 {:else}
   <div
-    class="ws-viewer-bar flex h-16 place-items-center justify-between bg-linear-to-b from-black/40 px-3 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200"
+    class="ws-viewer-bar relative isolate flex h-16 place-items-center justify-between px-3 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200"
   >
-    <div class="dark">
+    <div class="dark pointer-events-auto">
       <ActionButton action={Close} />
     </div>
 
     <div
-      class="dark -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
+      class="dark pointer-events-auto -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
       data-testid="asset-viewer-navbar-actions"
     >
       {@render status()}
@@ -430,9 +427,8 @@
         <SaveFrameAction {asset} {album} />
       </div>
       <div class="ws-viewer-group">
-        {#if isOwner}
-          <DeleteAction {asset} {onAction} {preAction} {onUndoDelete} />
-        {/if}
+        <ActionButton action={Actions.Trash} />
+        <ActionButton action={Actions.PermanentlyDelete} />
 
         {#if !sharedLink}
           <ButtonContextMenu

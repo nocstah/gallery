@@ -1,3 +1,5 @@
+import { queryClient } from '#lib/queries/client.ts';
+import { searchPersonQuery } from '#lib/queries/search.query.ts';
 import { searchPerson, type PersonResponseDto } from '@immich/sdk';
 
 /**
@@ -22,7 +24,8 @@ export const isPeopleSearchComplete = (rowCount: number, withSharedSpaces: boole
   rowCount < peopleSearchServerLimit(withSharedSpaces);
 
 /**
-`searchPerson` for a search field. It waits `peopleSearchDebounceMs` (unless `immediate`), then asks the server.
+Upstream's `searchPersonQuery` for a search field. It waits `peopleSearchDebounceMs` (unless `immediate`), then asks
+the server. A caller replacing the request aborts `signal` and cancels the query (`PeopleSearch.cancelPreviousRequest`).
 
 Once `signal` aborts, the returned promise never settles: a call that a newer keystroke replaced writes no stale
 result and runs none of the caller's `catch` or `finally`, which by then belong to the newer call. A caller that aborts
@@ -34,15 +37,14 @@ export const searchPersonAfterPause = (
 ): Promise<PersonResponseDto[]> =>
   new Promise((resolve, reject) => {
     const { signal } = options;
+    const query = searchPersonQuery({ name: dto.name, ...(dto.withSharedSpaces && { withSharedSpaces: true }) });
+
     const send = async () => {
       if (signal?.aborted) {
         return;
       }
       try {
-        const people = await searchPerson(
-          { name: dto.name, ...(dto.withSharedSpaces && { withSharedSpaces: true }) },
-          { signal },
-        );
+        const people = await queryClient.query(query);
         if (!signal?.aborted) {
           resolve(people);
         }
@@ -54,11 +56,21 @@ export const searchPersonAfterPause = (
     };
 
     if (options.immediate) {
+      signal?.addEventListener('abort', () => void queryClient.cancelQueries({ queryKey: query.queryKey }), {
+        once: true,
+      });
       void send();
       return;
     }
     const timer = setTimeout(() => void send(), peopleSearchDebounceMs);
-    signal?.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        void queryClient.cancelQueries({ queryKey: query.queryKey });
+      },
+      { once: true },
+    );
   });
 
 /**

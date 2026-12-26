@@ -3,16 +3,12 @@
   import IndividualSharedViewer from '#lib/components/share-page/IndividualSharedViewer.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { createMutation } from '#lib/queries/client.ts';
+  import { sharedLinkLoginMutation } from '#lib/queries/shared-link.query.ts';
   import { setSharedLink } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { navigate } from '#lib/utils/navigation.ts';
-  import {
-    SharedLinkType,
-    isHttpError,
-    sharedLinkLogin,
-    type AssetResponseDto,
-    type SharedLinkResponseDto,
-  } from '@immich/sdk';
+  import { SharedLinkType, isHttpError, type AssetResponseDto, type SharedLinkResponseDto } from '@immich/sdk';
   import { PasswordInput } from '@immich/ui';
   import { onDestroy, tick } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -40,7 +36,6 @@
   // Local Omarchy layer: a wrong password is said under the field (the server's 401 "Invalid password"), not in a
   // toast that leaves the field looking accepted; and one press opens the link once
   let wrongPassword = $state(false);
-  let unlocking = $state(false);
 
   if (passwordRequired) {
     assetViewerManager.showAssetViewer(false);
@@ -48,42 +43,45 @@
 
   const passwordField = () => document.querySelector<HTMLInputElement>('#shared-link-password');
 
-  const handlePasswordSubmit = async () => {
-    if (unlocking) {
+  const login = createMutation(() => ({
+    ...sharedLinkLoginMutation(),
+    meta: { error: { toast: false } },
+  }));
+
+  const onLogin = async (link: SharedLinkResponseDto) => {
+    sharedLink = link;
+    setSharedLink(link);
+    passwordRequired = false;
+    title = (link.album ? link.album.albumName : $t('public_share')) + ' - Immich';
+    await tick();
+    await navigate(
+      { targetRoute: 'current', assetId: null, assetGridRouteSearchParams: assetViewerManager.gridScrollTarget },
+      { forceNavigate: true, replace: true },
+    );
+  };
+
+  const onsubmit = (event: Event) => {
+    event.preventDefault();
+    if (login.isPending) {
       return;
     }
     if (!password) {
       passwordField()?.focus();
       return;
     }
-    unlocking = true;
     wrongPassword = false;
-    try {
-      sharedLink = await sharedLinkLogin({ key, slug, sharedLinkLoginDto: { password } });
-      setSharedLink(sharedLink);
-      passwordRequired = false;
-      title = (sharedLink.album ? sharedLink.album.albumName : $t('public_share')) + ' - Immich';
-      await tick();
-      await navigate(
-        { targetRoute: 'current', assetId: null, assetGridRouteSearchParams: assetViewerManager.gridScrollTarget },
-        { forceNavigate: true, replace: true },
-      );
-    } catch (error) {
-      if (isHttpError(error) && error.status === 401) {
-        wrongPassword = true;
-        // back in the field with what was typed selected, so it can be typed again at once
-        passwordField()?.select();
-      } else {
-        handleError(error, $t('errors.unable_to_get_shared_link'));
-      }
-    } finally {
-      unlocking = false;
-    }
-  };
-
-  const onsubmit = async (event: Event) => {
-    event.preventDefault();
-    await handlePasswordSubmit();
+    login.mutate([{ key, slug, sharedLinkLoginDto: { password } }], {
+      onSuccess: (link) => void onLogin(link),
+      onError: (error) => {
+        if (isHttpError(error) && error.status === 401) {
+          wrongPassword = true;
+          // back in the field with what was typed selected, so it can be typed again at once
+          passwordField()?.select();
+        } else {
+          handleError(error, $t('errors.unable_to_get_shared_link'));
+        }
+      },
+    });
   };
 
   onDestroy(() => {

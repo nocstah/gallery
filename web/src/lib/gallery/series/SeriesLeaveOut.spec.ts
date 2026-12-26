@@ -1,4 +1,4 @@
-import PeoplePickerModal from '#lib/modals/PeoplePickerModal.svelte';
+import PeoplePickerModal from '#lib/gallery/asset-viewer/PeoplePickerModal.svelte';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { addMessages } from 'svelte-i18n';

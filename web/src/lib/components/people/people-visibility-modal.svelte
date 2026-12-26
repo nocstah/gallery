@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { shortcut } from '#lib/actions/shortcut.ts';
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
   import DeferredPersonThumbnail from '#lib/components/people/deferred-person-thumbnail.svelte';
   import PeopleGrid from '#lib/components/people/people-grid.svelte';
@@ -14,7 +13,7 @@
   import { handleError } from '#lib/utils/handle-error.ts';
   import { getPetBadgeLabel } from '#lib/utils/pet-species.ts';
   import { toastUndoable } from '#lib/utils/undoable.ts';
-  import { Button, Icon, IconButton, toastManager } from '@immich/ui';
+  import { Button, Icon, IconButton, shortcut, toastManager } from '@immich/ui';
   import { mdiClose, mdiEye, mdiEyeOff, mdiEyeSettings, mdiPaw, mdiRestart } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { SvelteMap } from 'svelte/reactivity';
@@ -141,7 +140,7 @@
   let toggleButton = $derived(toggleButtonOptions[getNextVisibility(toggleVisibility)]);
 </script>
 
-<svelte:document use:shortcut={{ shortcut: { key: 'Escape' }, onShortcut: onClose }} />
+<svelte:document {@attach shortcut({ shortcut: { key: 'Escape' }, onShortcut: onClose })} />
 
 <div class="h-full overflow-y-auto">
   <div

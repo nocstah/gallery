@@ -34,6 +34,8 @@ src/lib/i18n/curator-offline-port.spec.ts
 src/lib/managers/album-folders.spec.ts
 src/lib/managers/film-video-manager.svelte.spec.ts
 src/lib/managers/folder-faces.svelte.spec.ts
+src/lib/managers/global-search-provider-albums.spec.ts
+src/lib/managers/global-search-provider-spaces.spec.ts
 src/lib/managers/month-jump.spec.ts
 src/lib/managers/photo-book-manager.svelte.spec.ts
 src/lib/managers/sidebar-drop.spec.ts

@@ -74,7 +74,7 @@ describe(searchPersonAfterPause.name, () => {
     sdkMock.searchPerson.mockResolvedValue([]);
 
     await expect(searchPersonAfterPause({ name: 'ann' }, { immediate: true })).resolves.toEqual([]);
-    expect(sdkMock.searchPerson).toHaveBeenCalledWith({ name: 'ann' }, { signal: undefined });
+    expect(sdkMock.searchPerson).toHaveBeenCalledWith({ name: 'ann' }, { signal: expect.any(AbortSignal) });
   });
 
   it('never sends a call aborted during the pause, and never settles it', async () => {

@@ -8,6 +8,11 @@ const answers: CuratorAnswer[] = [
   { method: 'GET', path: /^\/api\/smart-albums\/by-album\/[^/]+$/, json: null },
   // the story of an album, a memory or an event: not written
   { method: 'GET', path: /^\/api\/stories$/, json: { story: null } },
+  // Curator's tool catalogue and health probe (AssetViewerNavBar, OmarchyBar): none active in unit tests
+  { method: 'GET', path: /^\/api\/kinds$/, json: [] },
+  { method: 'GET', path: /^\/api\/health$/, json: {} },
+  // Curator's QR duplicate groups (utilities/duplicates): none
+  { method: 'GET', path: /^\/api\/duplicates\/qr$/, json: { groups: [] } },
 ];
 
 export const curatorAnswer = (method: string, pathname: string) =>

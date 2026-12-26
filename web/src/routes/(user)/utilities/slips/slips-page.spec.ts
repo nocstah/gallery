@@ -83,11 +83,11 @@ describe('Bank slips page', () => {
     register('en-US', () => import('#i18n/en.json'));
     await init({ fallbackLocale: 'en-US' });
     await waitLocale('en-US');
-    authManager.setUser(userAdminFactory.build({ id: 'user-1' }));
-    authManager.setPreferences(preferencesFactory.build());
   });
 
   beforeEach(() => {
+    authManager.setUser(userAdminFactory.build({ id: 'user-1' }));
+    authManager.setPreferences(preferencesFactory.build());
     curatorMock.slips.mockResolvedValue({ album_id: 'qr-album', slips: SLIPS, reading: null, auto: true });
     curatorMock.setSlipsAuto.mockReset().mockResolvedValue({ auto: false });
     moveMock.mockReset().mockResolvedValue({ added: [] });

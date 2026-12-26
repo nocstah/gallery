@@ -1,5 +1,7 @@
+import { queryClient } from '#lib/queries/client.ts';
+import { getAllTagsQuery } from '#lib/queries/tag.query.ts';
 import { renderWithTooltips } from '#test/unit/helpers.ts';
-import { AssetVisibility, type TagResponseDto } from '@immich/sdk';
+import { AssetVisibility, getAllTags, type TagResponseDto } from '@immich/sdk';
 import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import TagsPage from './+page.svelte';
@@ -79,21 +81,6 @@ vi.mock('#lib/gallery/actions/ArchiveAction.svelte', async () => {
   return { default: MockComponent };
 });
 
-vi.mock('#lib/components/timeline/actions/ChangeDateAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
-vi.mock('#lib/components/timeline/actions/ChangeDescriptionAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
-vi.mock('#lib/components/timeline/actions/ChangeLocationAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
 vi.mock('#lib/components/timeline/actions/DeleteAssetsAction.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
@@ -104,7 +91,7 @@ vi.mock('#lib/components/timeline/actions/DownloadAction.svelte', async () => {
   return { default: MockComponent };
 });
 
-vi.mock('#lib/components/timeline/actions/FavoriteAction.svelte', async () => {
+vi.mock('#lib/gallery/actions/FavoriteAction.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
 });
@@ -169,9 +156,11 @@ function makeTag(overrides: Partial<TagResponseDto> = {}): TagResponseDto {
 
 function renderPage(overrides: { tags?: TagResponseDto[]; path?: string; title?: string } = {}) {
   const title = overrides.title ?? 'Trips';
+  const tags = overrides.tags ?? [makeTag()];
+  queryClient.setQueryData(getAllTagsQuery().queryKey, tags);
+  vi.mocked(getAllTags).mockResolvedValue(tags);
   const props = {
     data: {
-      tags: overrides.tags ?? [makeTag()],
       path: overrides.path ?? 'Trips',
       meta: { title },
       // the page data's own fields since v5.11 (+page.ts): no asset open, no load error

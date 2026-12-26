@@ -8,6 +8,7 @@
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import AvatarEditModal from '#lib/modals/AvatarEditModal.svelte';
   import HelpAndFeedbackModal from '#lib/modals/HelpAndFeedbackModal.svelte';
+  import { createQuery } from '#lib/queries/client.ts';
   import { getAboutInfoQuery } from '#lib/queries/server-info.query.ts';
   import { Route } from '#lib/route.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
@@ -21,7 +22,6 @@
     mdiPencilOutline,
     mdiWrenchOutline,
   } from '@mdi/js';
-  import { createQuery } from '@tanstack/svelte-query';
   import { t } from 'svelte-i18n';
   import { fade } from 'svelte/transition';
   import { page } from '$app/state';
@@ -50,7 +50,13 @@
   };
 </script>
 
-<div in:fade={{ duration: 100 }} out:fade={{ duration: 100 }} id="account-info-panel" class="ws-account" use:focusTrap>
+<div
+  in:fade={{ duration: 100 }}
+  out:fade={{ duration: 100 }}
+  id="account-info-panel"
+  class="ws-account"
+  {@attach focusTrap()}
+>
   <div class="ws-account-head">
     <div class="ws-account-avatar">
       <UserAvatar user={authManager.user} size="lg" noTitle />

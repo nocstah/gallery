@@ -6,16 +6,13 @@
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import LinkLivePhotoAction from '#lib/components/timeline/actions/LinkLivePhotoAction.svelte';
-  import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import Portal from '#lib/elements/Portal.svelte';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
   import TimelinePhotoMenu from '#lib/gallery/photo-menu/TimelinePhotoMenu.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
@@ -86,10 +83,6 @@
     assetMultiSelectManager.clear();
   };
 
-  const handleEscape = () => {
-    assetMultiSelectManager.clear();
-  };
-
   const clearTemporalFilter = () => {
     filters = clearTimelineTemporalFilter(filters);
     timelineGrouping.temporalAnchor = undefined;
@@ -148,7 +141,6 @@
       enableRouting={false}
       barHeading={false}
       options={timelineOptions}
-      onEscape={handleEscape}
       assetInteraction={assetMultiSelectManager}
       showArchiveIcon
       withStacked
@@ -178,11 +170,11 @@
   <Portal target="body">
     <AssetSelectControlBar>
       <ActionButton action={Actions.CreateSharedLink} />
-      <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
+      <SelectAllAction {timelineManager} assetInteraction={assetMultiSelectManager} />
       <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-      <span class="ws-primary-action ws-select-labelled contents"
-        ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-      >
+      <span class="ws-primary-action ws-select-labelled contents">
+        <ActionButton action={Actions.AddToAlbum} type="button" />
+      </span>
 
       <FavoriteAction
         removeFavorite={assetMultiSelectManager.isAllFavorite}
@@ -202,13 +194,13 @@
               onUnlink={handleUnlink}
             />
           {/if}
-          <ChangeDate menuItem />
-          <ChangeDescription menuItem />
-          <ChangeLocation menuItem />
+          <ActionMenuItem action={Actions.ChangeDate} />
+          <ActionMenuItem action={Actions.ChangeDescription} />
+          <ActionMenuItem action={Actions.ChangeLocation} />
           <ActionMenuItem action={Actions.Archive} />
           <ActionMenuItem action={Actions.Unarchive} />
           <ActionMenuItem action={Actions.Tag} />
-          <DeleteAssets
+          <DeleteAssetsAction
             menuItem
             onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)}
             onUndoDelete={(assets) => timelineManager.upsertAssets(assets)}

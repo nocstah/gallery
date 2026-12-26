@@ -1,6 +1,5 @@
 <script lang="ts">
   import { scrollMemoryClearer } from '#lib/actions/scroll-memory.svelte.ts';
-  import { shortcuts } from '#lib/actions/shortcut.ts';
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import OnEvents from '#lib/components/OnEvents.svelte';
   import BirthdayConfetti from '#lib/components/memories/BirthdayConfetti.svelte';
@@ -10,22 +9,24 @@
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import GalleryViewer from '#lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
   import GalleryPhotoMenu from '#lib/gallery/photo-menu/GalleryPhotoMenu.svelte';
+  import { createViewerMemoryPages } from '#lib/gallery/queries/memory-pages.svelte.ts';
+  import { documentShortcuts } from '#lib/gallery/utils/document-shortcuts.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { filmVideos } from '#lib/managers/film-video-manager.svelte.ts';
   import { memoryFacts } from '#lib/managers/memory-facts.svelte.ts';
   import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
+  import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
   import MemoryShareModal from '#lib/modals/MemoryShareModal.svelte';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { createQuery } from '#lib/queries/client.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
@@ -35,14 +36,7 @@
   import { handleError } from '#lib/utils/handle-error.ts';
   import { memoryFilmWords } from '#lib/utils/memory-title.ts';
   import { fromISODateTimeUTC, toTimelineAsset } from '#lib/utils/timeline-util.ts';
-  import {
-    AssetTypeEnum,
-    BulkIdErrorReason,
-    MemoryType,
-    addMemoryAssets,
-    getAssetInfo,
-    type AssetResponseDto,
-  } from '@immich/sdk';
+  import { AssetTypeEnum, BulkIdErrorReason, MemoryType, addMemoryAssets, type AssetResponseDto } from '@immich/sdk';
   import {
     ActionButton,
     CommandPaletteDefaultProvider,
@@ -77,8 +71,17 @@
   // story in a box over the photo) is gone; its ⋮, its heart and View in timeline stay, in the film's top bar, and the
   // ⋮ adds Save as video for Curator's owner.
 
-  const current = $derived(memoryManager.current);
+  const filters = memoryManager.filters;
+  const memories = createViewerMemoryPages(
+    () => filters,
+    () => current?.memory.id,
+  );
+  const current = $derived(memoryManager.getCurrent(memories.data ?? []));
   const memoryId = $derived(current?.memory.id);
+  onResourceDelete(
+    () => current && `/memories/${current.memory.id}`,
+    () => void goto(memoryManager.memoriesHref, { replace: true, reset: false }),
+  );
 
   // All photos instead of the film: a page opened on the photo viewer goes back to the grid it came from
   let showGrid = $state(untrack(() => assetViewerManager.isViewing));
@@ -106,7 +109,7 @@
 
   // every memory's facts: they tell which memories share a card (utils/memory-cards), and one batch asks for them all
   $effect(() => {
-    memoryFacts.request(memoryManager.memories.map(({ id }) => id));
+    memoryFacts.request((memories.data ?? []).map(({ id }) => id));
   });
   const facts = $derived(memoryId ? memoryFacts.get(memoryId) : undefined);
   // Local Omarchy layer: a card of several memories plays their photos as one film, which drifts toward the faces in
@@ -213,25 +216,15 @@
 
   // ---- the photo on screen: where it was taken, and the way to it in the timeline ----
 
-  let filmAssetInfo = $state<AssetResponseDto>();
-  $effect(() => {
-    const id = filmAsset;
-    if (!id) {
-      return;
-    }
-    let live = true;
-    getAssetInfo({ ...authManager.params, id })
-      .then((asset) => {
-        if (live) {
-          filmAssetInfo = asset;
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  });
-  const shownInfo = $derived(filmAssetInfo && filmAssetInfo.id === filmAsset ? filmAssetInfo : undefined);
+  const queries = {
+    asset: createQuery(() => ({
+      ...getAssetInfoQuery({ ...authManager.params, id: filmAsset ?? '' }),
+      enabled: !!filmAsset,
+    })),
+  };
+  const shownInfo = $derived(
+    queries.asset.data && queries.asset.data.id === filmAsset ? queries.asset.data : undefined,
+  );
   const place = $derived(
     [shownInfo?.exifInfo?.city, shownInfo?.exifInfo?.country].filter(Boolean).join(', ') || undefined,
   );
@@ -274,7 +267,7 @@
 
   const removePhoto = async () => {
     await syncTo(filmAsset);
-    await memoryManager.deleteCurrentAsset(cardTitle);
+    await memoryManager.deleteCurrentAsset(current, cardTitle);
   };
 
   // Save as video (Curator's owner, once Curator says it saves films): the film's own plan and the song playing, drawn
@@ -347,7 +340,7 @@
   const handleSelectAll = () =>
     assetMultiSelectManager.selectAssets(current?.memory.assets.map((a) => toTimelineAsset(a)) || []);
 
-  const handleHideAssets = (ids: string[]) => handlePromiseError(memoryManager.hideAssets(ids));
+  const handleHideAssets = (ids: string[]) => handlePromiseError(memoryManager.hideAssets(current, ids));
 
   let gridWidth = $state(0);
   let viewportHeight = $state(0);
@@ -365,13 +358,14 @@
 
 <svelte:window bind:innerHeight={viewportHeight} />
 <svelte:document
-  use:shortcuts={showGrid && !assetViewerManager.isViewing && !assetMultiSelectManager.selectionActive
-    ? [{ shortcut: { key: 'Escape' }, onShortcut: () => close() }]
-    : []}
+  {@attach documentShortcuts(
+    showGrid && !assetViewerManager.isViewing && !assetMultiSelectManager.selectionActive
+      ? [{ shortcut: { key: 'Escape' }, onShortcut: () => close() }]
+      : [],
+  )}
 />
 
-<OnEvents onAssetsArchive={handleHideAssets} />
-
+<OnEvents onAssetsArchive={handleHideAssets} onAssetsDelete={handleHideAssets} />
 <section
   data-testid="memory-viewer"
   data-sveltekit-reset={false}
@@ -435,7 +429,7 @@
             variant="ghost"
             color="secondary"
             aria-label={current.memory.isSaved ? $t('unfavorite') : $t('favorite')}
-            onclick={() => memoryManager.toggleCurrentMemorySaved()}
+            onclick={() => memoryManager.toggleSaved(current)}
           />
           {#if shownInfo}
             <IconButton
@@ -462,7 +456,7 @@
             >
               {#if removable}
                 <MenuOption
-                  onClick={() => memoryManager.deleteCurrentMemory(cardTitle)}
+                  onClick={() => memoryManager.deleteCurrentMemory(current, cardTitle)}
                   text={$t('remove_memory')}
                   icon={mdiCardsOutline}
                 />
@@ -526,20 +520,20 @@
               />
 
               <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-              <span class="ws-primary-action ws-select-labelled contents"
-                ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-              >
+              <span class="ws-primary-action ws-select-labelled contents">
+                <ActionButton action={Actions.AddToAlbum} type="button" />
+              </span>
 
               <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} />
 
               <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
                 <DownloadAction menuItem />
-                <ChangeDate menuItem />
-                <ChangeDescription menuItem />
-                <ChangeLocation menuItem />
+                <ActionMenuItem action={Actions.ChangeDate} />
+                <ActionMenuItem action={Actions.ChangeDescription} />
+                <ActionMenuItem action={Actions.ChangeLocation} />
                 <ActionMenuItem action={Actions.Archive} />
                 <ActionMenuItem action={Actions.Tag} />
-                <DeleteAssets menuItem onAssetDelete={handleHideAssets} />
+                <DeleteAssetsAction menuItem onAssetDelete={handleHideAssets} />
               </ButtonContextMenu>
             </AssetSelectControlBar>
           </div>

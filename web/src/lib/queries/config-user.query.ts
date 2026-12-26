@@ -1,4 +1,5 @@
 import { vaultMapConfig } from '#lib/gallery/edition.ts';
+import { QueryKeys } from '#lib/queries/query-keys.ts';
 import { getUserConfig, type UserConfigDto } from '@immich/sdk';
 import { queryOptions } from '@tanstack/svelte-query';
 import { cloneDeep } from 'lodash-es';
@@ -22,7 +23,7 @@ const withEffectiveFlags = (dto: UserConfigDto) => {
 
 export const getUserConfigQuery = () =>
   queryOptions({
-    queryKey: ['config', 'user'],
+    queryKey: QueryKeys.userConfig(),
     // Local Omarchy layer: a vault's Gallery offers no map (gallery/edition)
     queryFn: async ({ signal }) => vaultMapConfig(await getUserConfig({ signal })),
     gcTime: Infinity,

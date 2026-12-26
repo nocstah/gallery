@@ -281,12 +281,14 @@
     class="ws-album-people-label"
     aria-hidden="true"
     data-testid="album-person-label"
-    use:portal
+    {@attach portal()}
     bind:this={labelBox}
     style:left={labelAt ? `${labelAt.left}px` : undefined}
     style:top={labelAt ? `${labelAt.top}px` : undefined}
-    style:visibility={labelAt ? undefined : 'hidden'}>{label.name}</span
+    style:visibility={labelAt ? undefined : 'hidden'}
   >
+    {label.name}
+  </span>
 {/if}
 
 <style>

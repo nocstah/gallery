@@ -299,7 +299,8 @@ export const parseTheme = (data: unknown): GalleryTheme => {
       background: palette.background as string,
       foreground: palette.foreground as string,
       accent: palette.accent as string,
-      ...(palette.lighterBackground && { lighterBackground: String(palette.lighterBackground) }),
+      ...(typeof palette.lighterBackground === 'string' &&
+        palette.lighterBackground && { lighterBackground: palette.lighterBackground }),
     },
   };
   if (typeof t.author === 'string') {

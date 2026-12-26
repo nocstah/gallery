@@ -120,7 +120,7 @@
   style:max-height={isVisible ? `${position.maxHeight}px` : '0px'}
   style:transition-property="none"
   style:scrollbar-color="rgba(85, 86, 87, 0.408) transparent"
-  use:clickOutside={{ onOutclick: onClose }}
+  {@attach clickOutside({ onOutclick: onClose })}
   use:watchSize
   use:toBody={portal}
   data-menu-portal={portal ? true : undefined}

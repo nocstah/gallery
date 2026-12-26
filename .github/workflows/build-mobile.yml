@@ -50,6 +50,7 @@ permissions: {}
 
 env:
   DEPLOY: ${{ inputs.environment == 'production' || github.ref == 'refs/heads/main' }}
+  MISE_ENV: ci
 
 jobs:
   pre-job:
@@ -105,7 +106,7 @@ jobs:
             build-mobile-rust-${{ runner.os }}-
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
           working_directory: ./mobile
@@ -190,7 +191,7 @@ jobs:
           fi
 
       - name: Comment APK download link on PR
-        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork }}
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && !github.event.pull_request.locked }}
         uses: immich-app/devtools/actions/sticky-comment@5f79a5a552b30a23aa7984ffa06c3dbfaf4330f6 # sticky-comment-action-v1.1.0
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -270,7 +271,7 @@ jobs:
             build-mobile-rust-${{ runner.os }}-
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
           working_directory: ./mobile

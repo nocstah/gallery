@@ -3,20 +3,18 @@
   import LoadingSpinner from '#lib/components/shared-components/LoadingSpinner.svelte';
   import { placeFaces } from '#lib/managers/place-faces.svelte.ts';
   import { placeStats } from '#lib/managers/place-stats.svelte.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getAssetsByCityQuery } from '#lib/queries/search.query.ts';
   import { locale, placesViewSettings } from '#lib/stores/preferences.store.ts';
   import { rankPlaces } from '#lib/utils/place-stats.ts';
   import { type AssetResponseDto } from '@immich/sdk';
   import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
-  import type { PageData } from './$types';
   import PlacesControls from './PlacesControls.svelte';
-  import Places from './PlacesList.svelte';
+  import PlacesList from './PlacesList.svelte';
 
-  interface Props {
-    data: PageData;
-  }
-
-  let { data }: Props = $props();
+  const query = createPreloadedQuery(getAssetsByCityQuery);
+  const items = $derived(query.data);
 
   type AssetWithCity = AssetResponseDto & {
     exifInfo: {
@@ -28,7 +26,7 @@
   let searchResultCount = $state(0);
   let placesGroups: string[] = $state([]);
 
-  let cities = $derived(data.items.filter((item): item is AssetWithCity => !!item.exifInfo?.city));
+  let cities = $derived(items.filter((item): item is AssetWithCity => !!item.exifInfo?.city));
 
   // Local Omarchy layer: the places that hold the most photos first (managers/place-stats; upstream: by the city's
   // name), each with its count and years. The grid waits for the counts (a moment at most) and keeps the order it
@@ -38,14 +36,14 @@
   const keyOf = (item: AssetWithCity) => ({ city: item.exifInfo.city, country: item.exifInfo.country });
   let order = $state<string[]>();
   onMount(() => {
-    const items = cities;
+    const list = cities;
     void placeStats
       .settle(
-        items.map((item) => keyOf(item)),
+        list.map((item) => keyOf(item)),
         PATIENCE_MS,
       )
       .then(() => {
-        const ranked = rankPlaces(items, keyOf, (place) => placeStats.get(place), $locale);
+        const ranked = rankPlaces(list, keyOf, (place) => placeStats.get(place), $locale);
         order = ranked.map(({ id }) => id);
         // Local Omarchy layer: the first screen's faces asked for first, the places with the most photos first
         // (managers/place-faces); each tile asks for its own as it comes near the view
@@ -79,7 +77,7 @@
   {/snippet}
 
   {#if order}
-    <Places
+    <PlacesList
       {places}
       userSettings={$placesViewSettings}
       {searchQuery}

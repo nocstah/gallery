@@ -4,7 +4,7 @@ import '#lib/gallery/__mocks__/sdk.mock.ts';
 import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
 import { queryClient } from '#lib/queries/client.ts';
 import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
-import { locale as formatLocale } from '#lib/stores/preferences.store.ts';
+import { localeSetting as formatLocale } from '#lib/stores/preferences.store.ts';
 import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { sharedLinkFactory } from '#test/kioku/factories/shared-link-factory.ts';
 import { getAnimateMock } from '#test/kioku/mocks/animate.mock.ts';

@@ -1,11 +1,11 @@
 <script lang="ts">
   import StarRating, { type Rating } from '#lib/elements/StarRating.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { handlePromiseError } from '#lib/utils.ts';
+  import { updateAssetMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
   import { applyContextualFilter } from '#lib/utils/filter-target.ts';
-  import { handleError } from '#lib/utils/handle-error.ts';
   import { ratingDone } from '#lib/utils/undoable.ts';
-  import { updateAsset, type AssetResponseDto } from '@immich/sdk';
+  import type { AssetResponseDto } from '@immich/sdk';
   import { IconButton } from '@immich/ui';
   import { mdiFilterOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -21,15 +21,16 @@
 
   let rating = $derived(asset.exifInfo?.rating ?? null) as Rating;
 
-  const handleChangeRating = async (next: Rating) => {
+  const handleChangeRating = (next: Rating) => {
     const before = rating;
-    try {
-      await updateAsset({ id: asset.id, updateAssetDto: { rating: next } });
-      // Local Omarchy layer: a rating can be taken back from the bar's undo (utils/undoable)
-      ratingDone(asset.id, before, next);
-    } catch (error) {
-      handleError(error, $t('errors.cant_apply_changes'));
-    }
+    return executeMutation(
+      () => updateAssetMutation({ error: { toast: 'errors.cant_apply_changes' } }),
+      [{ id: asset.id, updateAssetDto: { rating: next } }],
+      {
+        // Local Omarchy layer: a rating can be taken back from the bar's undo (utils/undoable)
+        onSuccess: () => ratingDone(asset.id, before, next),
+      },
+    );
   };
 
   /**
@@ -44,7 +45,7 @@
 
 {#if !authManager.isSharedLink && authManager.authenticated && authManager.preferences.ratings.enabled}
   <section class="flex items-center gap-2 px-4 pt-4" data-testid="detail-panel-rating">
-    <StarRating {rating} readOnly={!isOwner} onRating={(rating) => handlePromiseError(handleChangeRating(rating))} />
+    <StarRating {rating} readOnly={!isOwner} onRating={(rating) => void handleChangeRating(rating)} />
     {#if canFilter && filterableRating !== undefined}
       <IconButton
         icon={mdiFilterOutline}

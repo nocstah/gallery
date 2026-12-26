@@ -77,12 +77,14 @@ describe('VideoFaceDetector', () => {
       id: 'asset-id',
       visibility: AssetVisibility.Timeline,
       previewFile: { path: '/data/thumbs/preview.jpeg' },
+      exifInfo: { exifImageWidth: 1920, exifImageHeight: 1080 },
+      edits: [],
       faces: [],
     } as any);
     mocks.videoFace.getForDetect.mockResolvedValue(video() as any);
     mocks.videoFace.getPeopleRepresentedBy.mockResolvedValue([]);
     mocks.media.probe.mockResolvedValue({
-      format: { duration: 66, bitrate: 0 },
+      format: { duration: 66, bitrate: 0, isFragmented: false },
       videoStreams: [{ index: 0, width: 1920, height: 1080 } as any],
       audioStreams: [],
     });
@@ -190,7 +192,11 @@ describe('VideoFaceDetector', () => {
   });
 
   it('falls back to the poster when the video has no readable stream, stamped so Missing does not retry it', async () => {
-    mocks.media.probe.mockResolvedValue({ format: { duration: 6, bitrate: 0 }, videoStreams: [], audioStreams: [] });
+    mocks.media.probe.mockResolvedValue({
+      format: { duration: 6, bitrate: 0, isFragmented: false },
+      videoStreams: [],
+      audioStreams: [],
+    });
     mocks.machineLearning.detectFaces.mockResolvedValue({ imageWidth: 1920, imageHeight: 1080, faces: [] });
 
     await sut.handleDetectFaces({ id: 'asset-id' });
@@ -275,7 +281,7 @@ describe('VideoFaceDetector', () => {
       },
     });
     mocks.media.probe.mockResolvedValue({
-      format: { duration: 12, bitrate: 0 },
+      format: { duration: 12, bitrate: 0, isFragmented: false },
       videoStreams: [{ index: 0, width: 1920, height: 1080 } as any],
       audioStreams: [],
     });
@@ -420,7 +426,7 @@ describe('VideoFaceDetector', () => {
 
   it('samples a short clip at least once a second', async () => {
     mocks.media.probe.mockResolvedValue({
-      format: { duration: 6, bitrate: 0 },
+      format: { duration: 6, bitrate: 0, isFragmented: false },
       videoStreams: [{ index: 0, width: 1920, height: 1080 } as any],
       audioStreams: [],
     });
@@ -516,7 +522,7 @@ describe('VideoFaceDetector', () => {
         },
       });
       mocks.media.probe.mockResolvedValue({
-        format: { duration: 66, bitrate: 0 },
+        format: { duration: 66, bitrate: 0, isFragmented: false },
         videoStreams: [{ index: 0, width: 1920, height: 1080 } as any],
         audioStreams: [],
       });
@@ -586,7 +592,7 @@ describe('VideoFaceDetector', () => {
 
     it('logs progress every 10% for a long video, as transcoding does', async () => {
       mocks.media.probe.mockResolvedValue({
-        format: { duration: 400, bitrate: 0 },
+        format: { duration: 400, bitrate: 0, isFragmented: false },
         videoStreams: [{ index: 0, width: 1920, height: 1080 } as any],
         audioStreams: [],
       });

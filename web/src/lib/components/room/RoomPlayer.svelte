@@ -25,7 +25,7 @@
     searchAssets,
     type AssetResponseDto,
   } from '@immich/sdk';
-  import { Icon, isModalOpen } from '@immich/ui';
+  import { Icon, modalManager } from '@immich/ui';
   import { mdiClose, mdiFullscreen, mdiFullscreenExit, mdiPlay, mdiRefresh, mdiSkipNext } from '@mdi/js';
   import { DateTime } from 'luxon';
   import { onMount, tick, untrack } from 'svelte';
@@ -570,7 +570,7 @@
   let section = $state<HTMLElement>();
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey || isModalOpen() || inField(event.target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey || modalManager.isOpen() || inField(event.target)) {
       return;
     }
     if (event.key === 'f' || event.key === 'F') {

@@ -4,7 +4,7 @@
   import { getShortDateRange } from '#lib/utils/date-time.ts';
   import { type AlbumResponseDto } from '@immich/sdk';
   import { ContextMenuButton, Icon, type MenuItems } from '@immich/ui';
-  import { mdiEyeOffOutline } from '@mdi/js';
+  import { mdiEyeOffOutline, mdiPin } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
   type Props = {
@@ -42,7 +42,7 @@
   {#if contextMenuItems}
     <div
       id="icon-{album.id}"
-      class="absolute inset-e-6 top-6 opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+      class="absolute inset-e-6 top-6 z-20 opacity-0 group-hover:opacity-100 focus-within:opacity-100"
       data-testid="context-button-parent"
     >
       <ContextMenuButton
@@ -65,6 +65,14 @@
       <span class="ws-hidden-chip" data-testid="album-hidden-from-timeline">
         <Icon icon={mdiEyeOffOutline} size="14" aria-hidden={true} />
         {$t('album_not_in_photos')}
+      </span>
+    {/if}
+    {#if album.isPinned}
+      <span
+        class="absolute inset-e-1.5 top-1.5 z-10 rounded-full bg-white/90 p-0.5 shadow-sm"
+        title={$t('pinned_album')}
+      >
+        <Icon icon={mdiPin} size="1em" />
       </span>
     {/if}
   </div>

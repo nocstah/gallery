@@ -1,11 +1,12 @@
 <script lang="ts">
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import PeoplePickerModal from '#lib/gallery/asset-viewer/PeoplePickerModal.svelte';
   import { videoFaceBox } from '#lib/gallery/asset-viewer/video-face-box.svelte.ts';
   import { formatSightingTime, seekViewerVideo } from '#lib/gallery/asset-viewer/video-seek.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import PeoplePickerModal from '#lib/modals/PeoplePickerModal.svelte';
-  import { faceManager } from '#lib/stores/face.svelte.ts';
+  import { queryClient } from '#lib/queries/client.ts';
+  import { QueryKeys } from '#lib/queries/query-keys.ts';
   import { createUrl } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
@@ -20,6 +21,7 @@
     restoreAssetFaceSighting,
     splitAssetFaceSighting,
     updatePerson,
+    type AssetFaceResponseDto,
     type VideoFaceSightingDto,
     type VideoFaceSightingMoveResponseDto,
   } from '@immich/sdk';
@@ -344,7 +346,11 @@
 
   /** A face the person already has in this video, other than the ones this strip shows. */
   const faceOf = (person: string) =>
-    faceManager.facesByPersonId.get(person)?.find(({ id }) => !faceIds.includes(id))?.id;
+    queryClient
+      .getQueriesData<AssetFaceResponseDto[]>({ queryKey: QueryKeys.faces() })
+      .map(([, faces]) => faces ?? [])
+      .find((faces) => faces.some(({ id }) => faceIds.includes(id)))
+      ?.find((face) => face.person?.id === person && !faceIds.includes(face.id))?.id;
 
   const moveToPerson = async (sighting: Sighting, wholeFace: boolean) => {
     const people = await modalManager.show(PeoplePickerModal, { excludedIds: personId ? [personId] : [] });
@@ -352,7 +358,7 @@
     if (!person) {
       return;
     }
-    const target = { kind: 'person', id: person.id, name: person.name } as const;
+    const target = { kind: 'person', id: person.id, name: person.name ?? '' } as const;
     const existing = faceOf(person.id);
     if (existing && (await joinFace(sighting, existing, target)) !== undefined) {
       return;

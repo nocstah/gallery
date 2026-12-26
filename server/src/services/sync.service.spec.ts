@@ -1,12 +1,13 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Writable } from 'node:stream';
+import { TransactionHandle } from 'src/database.js';
 import { AlbumUserRole, AssetVisibility, MemoryType, SyncEntityType, SyncRequestType } from 'src/enum.js';
 import { GallerySyncStreams } from 'src/gallery/utils/gallery-sync.streams.js';
 import { SYNC_TYPES_ORDER, SyncService } from 'src/services/sync.service.js';
 import { ClientDisconnectedError } from 'src/utils/response.js';
 import { send, serialize, toAck } from 'src/utils/sync.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
-import { newUuid } from 'test/small.factory.js';
+import { factory, newUuid } from 'test/small.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
 type TestStream = {
@@ -226,6 +227,7 @@ describe('isForkAwareClient', () => {
   const upstreamTypes = [
     'AlbumsV1',
     'AlbumsV2',
+    'AlbumsV3',
     'AlbumUsersV1',
     'AlbumToAssetsV1',
     'AlbumAssetsV1',
@@ -255,6 +257,7 @@ describe('isForkAwareClient', () => {
     'AssetFacesV2',
     'AssetFacesV3',
     'UserMetadataV1',
+    'PendingResetV1',
   ] as SyncRequestType[];
 
   it('should be false for a request made only of upstream types', () => {
@@ -270,6 +273,12 @@ describe('isForkAwareClient', () => {
   });
 });
 
+// Streams read through this handle; the mocked repositories ignore it.
+const trx = {
+  commit: vi.fn(),
+  [Symbol.asyncDispose]: () => Promise.resolve(),
+} as unknown as TransactionHandle;
+
 describe(SyncService.name, () => {
   let sut: SyncService;
   let mocks: ServiceMocks;
@@ -277,6 +286,7 @@ describe(SyncService.name, () => {
 
   beforeEach(() => {
     ({ sut, mocks } = newTestService(SyncService));
+    mocks.database.transaction.mockResolvedValue(trx);
     syncSubs = setupSyncMocks(mocks);
     // These strict mocks need implementations since they're called in test paths
     mocks.syncCheckpoint.upsertAll.mockResolvedValue(undefined as any);
@@ -667,26 +677,6 @@ describe(SyncService.name, () => {
       expect(messages.some((m: any) => m.type === SyncEntityType.AssetEditV1)).toBe(true);
     });
 
-    it('should handle AlbumsV1 sync type', async () => {
-      const { writable, chunks } = makeWritable();
-      const deleteId = newUuid();
-      const updateId = newUuid();
-
-      mocks.session.isPendingSyncReset.mockResolvedValue(false);
-      mocks.syncCheckpoint.getAll.mockResolvedValue([]);
-      mocks.syncCheckpoint.getNow.mockResolvedValue({ nowId: 'now-id' });
-      syncSubs.album.getDeletes.mockReturnValue(makeStream([{ id: deleteId, albumId: 'alb-1' }]));
-      syncSubs.album.getUpserts.mockReturnValue(
-        makeStream([{ updateId, id: 'alb-1', albumName: 'My Album', ownerId: 'u1' }]),
-      );
-
-      await sut.stream(authStub.user1, writable, { types: [SyncRequestType.AlbumsV1] });
-
-      const messages = parseChunks(chunks);
-      expect(messages.some((m: any) => m.type === SyncEntityType.AlbumDeleteV1)).toBe(true);
-      expect(messages.some((m: any) => m.type === SyncEntityType.AlbumV1)).toBe(true);
-    });
-
     it('should handle MemoriesV1 sync type', async () => {
       const { writable, chunks } = makeWritable();
       const deleteId = newUuid();
@@ -954,19 +944,6 @@ describe(SyncService.name, () => {
       const messages = parseChunks(chunks);
       expect(messages.some((m: any) => m.type === SyncEntityType.AssetFaceDeleteV1)).toBe(true);
       expect(messages.some((m: any) => m.type === SyncEntityType.AssetFaceV3)).toBe(true);
-    });
-
-    it('should reject deprecated AssetFacesV1 sync type', async () => {
-      const { writable, chunks } = makeWritable();
-
-      mocks.session.isPendingSyncReset.mockResolvedValue(false);
-      mocks.syncCheckpoint.getAll.mockResolvedValue([]);
-      mocks.syncCheckpoint.getNow.mockResolvedValue({ nowId: 'now-id' });
-
-      await expect(sut.stream(authStub.user1, writable, { types: [SyncRequestType.AssetFacesV1] })).rejects.toThrow(
-        BadRequestException,
-      );
-      expect(chunks).toEqual([]);
     });
 
     it('should handle UserMetadataV1 sync type', async () => {
@@ -1481,11 +1458,8 @@ describe(SyncService.name, () => {
   describe('SYNC_TYPES_ORDER', () => {
     // Every request type whose mobile handler writes into `remote_asset_entity`.
     const assetBearingTypes = [
-      SyncRequestType.AssetsV1,
       SyncRequestType.AssetsV2,
-      SyncRequestType.PartnerAssetsV1,
       SyncRequestType.PartnerAssetsV2,
-      SyncRequestType.AlbumAssetsV1,
       SyncRequestType.AlbumAssetsV2,
       SyncRequestType.SharedSpaceAssetsV1,
       SyncRequestType.LibraryAssetsV1,
@@ -1553,4 +1527,19 @@ describe(SyncService.name, () => {
 
   // Removed: fork-era getFullSync/getDeltaSync tests — upstream PR #27804 "remove old timeline sync endpoints"
   // deleted AssetRepository.getAllForUserFullSync / getChangedDeltaSync and the corresponding service methods.
+});
+
+describe(SyncService.name, () => {
+  describe('setAcks', () => {
+    it('should reject a pending reset ack for a type that cannot reset', async () => {
+      const { sut, mocks } = newTestService(SyncService);
+      const auth = factory.auth({ session: {} });
+
+      await expect(sut.setAcks(auth, { acks: ['SyncPendingResetV1|AssetsV2'] })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+
+      expect(mocks.syncCheckpoint.deletePendingReset).not.toHaveBeenCalled();
+    });
+  });
 });

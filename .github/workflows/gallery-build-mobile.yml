@@ -93,6 +93,11 @@ concurrency:
 
 permissions: {}
 
+# .miserc.toml defaults mise to the dev env; CI runs in the ci env, as upstream's workflows do. The native
+# build hook does not see this variable: see "Trust mise configs".
+env:
+  MISE_ENV: ci
+
 jobs:
   build-sign-android:
     name: Build and sign Android
@@ -117,18 +122,30 @@ jobs:
           version: ${{ inputs.version }}
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
           working_directory: ./mobile
 
       # The native core's build hook runs rustup through the mise shims without this workflow's environment,
       # so MISE_TRUSTED_CONFIG_PATHS does not reach it: save the trust to disk (upstream's Fastfile does the same).
+      # MISE_ENV does not reach it either, so .miserc.toml's dev env would load native/mise.dev.toml, whose
+      # libvips (immich-33808) only the server's addon needs: the hook is told on disk to skip that file.
       - name: Trust mise configs
         run: |
           for config in ./mise.toml ./mobile/mise.toml ./native/mise.toml; do
             mise trust "$config"
           done
+          # mise reads this setting before any config file, so it lives in the user's miserc.
+          mkdir -p ~/.config/mise
+          printf 'ignored_config_paths = ["%s"]\n' "$PWD/native/mise.dev.toml" >> ~/.config/mise/miserc.toml
+          # The hook runs without MISE_ENV; check the dev config stays out there too.
+          configs=$(cd native && env -u MISE_ENV mise config ls)
+          echo "$configs"
+          if [[ "$configs" == *mise.dev.toml* ]]; then
+            echo "::error::native/mise.dev.toml still loads without MISE_ENV"
+            exit 1
+          fi
 
       - name: Create the Keystore
         env:
@@ -375,11 +392,11 @@ jobs:
       contents: read
     if: ${{ !github.event.pull_request.head.repo.fork && (inputs.build_target == '' || inputs.build_target == 'both' || inputs.build_target == 'ios') }}
     environment: mobile-build
-    runs-on: macos-15
+    runs-on: xcode-27
 
     steps:
-      - name: Select Xcode 26
-        run: sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+      - name: Select Xcode 27.1
+        run: sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
 
       - name: Checkout code
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -393,18 +410,30 @@ jobs:
           version: ${{ inputs.version }}
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
           working_directory: ./mobile
 
       # The native core's build hook runs rustup through the mise shims without this workflow's environment,
       # so MISE_TRUSTED_CONFIG_PATHS does not reach it: save the trust to disk (upstream's Fastfile does the same).
+      # MISE_ENV does not reach it either, so .miserc.toml's dev env would load native/mise.dev.toml, whose
+      # libvips (immich-33808) only the server's addon needs: the hook is told on disk to skip that file.
       - name: Trust mise configs
         run: |
           for config in ./mise.toml ./mobile/mise.toml ./native/mise.toml; do
             mise trust "$config"
           done
+          # mise reads this setting before any config file, so it lives in the user's miserc.
+          mkdir -p ~/.config/mise
+          printf 'ignored_config_paths = ["%s"]\n' "$PWD/native/mise.dev.toml" >> ~/.config/mise/miserc.toml
+          # The hook runs without MISE_ENV; check the dev config stays out there too.
+          configs=$(cd native && env -u MISE_ENV mise config ls)
+          echo "$configs"
+          if [[ "$configs" == *mise.dev.toml* ]]; then
+            echo "::error::native/mise.dev.toml still loads without MISE_ENV"
+            exit 1
+          fi
 
       - name: Setup Flutter SDK
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0

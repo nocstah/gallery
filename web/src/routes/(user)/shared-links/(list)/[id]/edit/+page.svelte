@@ -1,5 +1,6 @@
 <script lang="ts">
   import SharedLinkFormFields from '#lib/components/SharedLinkFormFields.svelte';
+  import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getSharedLinkQuery } from '#lib/queries/shared-link.query.ts';
   import { Route } from '#lib/route.ts';
@@ -26,15 +27,16 @@
   let expiresAt = $state(sharedLink.expiresAt);
 
   const onClose = () => void goto(Route.sharedLinks());
+  onResourceDelete(() => `/shared-links/${sharedLink.id}`, onClose);
   const onSubmit = async () => {
     const sharedLinkEditDto = {
-      description,
-      password: password ?? null,
+      description: description || null,
+      password: password || null,
       expiresAt,
       allowUpload,
       allowDownload,
       showMetadata,
-      slug: slug.trim() ?? null,
+      slug: slug.trim() || null,
     };
     // Local Omarchy layer: upstream's mutation, through the service that also tells Kioku's share sheets
     if (await handleUpdateSharedLink(sharedLink, sharedLinkEditDto)) {

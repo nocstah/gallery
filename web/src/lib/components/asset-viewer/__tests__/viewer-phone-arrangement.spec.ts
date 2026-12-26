@@ -9,7 +9,9 @@ import { sharedLinkFactory } from '#test/kioku/factories/shared-link-factory.ts'
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { renderWithTooltips } from '#test/kioku/helpers.ts';
 import { getResizeObserverMock } from '#test/kioku/mocks/resize-observer.mock.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { AssetTypeEnum, AssetVisibility, type AssetResponseDto } from '@immich/sdk';
+import { commandPaletteManager } from '@immich/ui';
 import '@testing-library/jest-dom';
 import { fireEvent, screen, within } from '@testing-library/svelte';
 
@@ -33,8 +35,8 @@ vi.mock('#lib/utils/curator.ts', async (importOriginal) => {
 });
 
 // Delete's own key, without trashing anything
-vi.mock('#lib/utils/actions.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('#lib/utils/actions.ts')>()),
+vi.mock('@immich/sdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@immich/sdk')>()),
   deleteAssets: trash,
 }));
 
@@ -113,6 +115,7 @@ describe("the viewer's actions on a phone and on a desktop", () => {
   beforeAll(() => {
     Element.prototype.animate = vi.fn().mockImplementation(() => ({ cancel: () => {} }));
     vi.stubGlobal('ResizeObserver', getResizeObserverMock());
+    commandPaletteManager.enable();
   });
 
   beforeEach(() => {
@@ -129,7 +132,7 @@ describe("the viewer's actions on a phone and on a desktop", () => {
   afterEach(() => {
     setSharedLink(undefined);
     saveFrame.reset();
-    authManager.reset();
+    resetAuth();
     media.maxMd = false;
     trash.mockClear();
   });
@@ -226,7 +229,7 @@ describe("the viewer's actions on a phone and on a desktop", () => {
       render(photo(), { phone: true });
 
       expect(screen.getAllByLabelText('delete')).toHaveLength(1);
-      await fireEvent.keyDown(document, { key: 'Delete' });
+      await fireEvent.keyDown(document.body, { key: 'Delete' });
       await vi.waitFor(() => expect(trash).toHaveBeenCalledTimes(1));
     });
 

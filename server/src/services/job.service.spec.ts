@@ -114,6 +114,19 @@ describe(JobService.name, () => {
       expect(mocks.logger.error).not.toHaveBeenCalled();
     });
 
+    it('should emit JobError and rethrow when a job handler throws', async () => {
+      const error = new Error('Job execution failed');
+      mocks.job.run.mockRejectedValue(error);
+
+      const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow(error);
+
+      expect(mocks.event.emit).toHaveBeenCalledWith('JobStart', QueueName.BackgroundTask, job);
+      expect(mocks.event.emit).toHaveBeenCalledWith('JobError', { job, error });
+      expect(mocks.event.emit).toHaveBeenCalledWith('JobComplete', QueueName.BackgroundTask, job);
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('JobSuccess', expect.anything());
+    });
+
     it.each([JobStatus.Success, JobStatus.Skipped])(
       'should queue metadata extraction after a %s sidecar check and preserve its source',
       async (status) => {
@@ -144,7 +157,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(error);
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).toHaveBeenCalledWith('JobStart', QueueName.BackgroundTask, job);
       expect(mocks.event.emit).toHaveBeenCalledWith('JobError', { job, error });
@@ -155,7 +168,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(new Error('failure'));
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).toHaveBeenCalledWith('JobComplete', QueueName.BackgroundTask, job);
     });
@@ -829,7 +842,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(new Error('job failed'));
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).not.toHaveBeenCalledWith('JobSuccess', expect.anything());
     });
@@ -838,7 +851,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(new Error('job failed'));
 
       const job: JobItem = { name: JobName.SidecarCheck, data: { id: 'asset-1' } };
-      await sut.onJobRun(QueueName.Sidecar, job);
+      await expect(sut.onJobRun(QueueName.Sidecar, job)).rejects.toThrow();
 
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
@@ -847,7 +860,7 @@ describe(JobService.name, () => {
       mocks.event.emit.mockRejectedValueOnce(new Error('emit failed'));
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).toHaveBeenCalledWith('JobError', {
         job,

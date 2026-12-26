@@ -166,7 +166,6 @@ class SpaceBadges {
 
 export const spaceBadges = new SpaceBadges();
 
-// eslint-disable-next-line unicorn/no-top-level-side-effects
 eventManager.on({
   SpaceAddAssets: ({ assetIds }) => {
     spaceBadges.spacesChanged();
@@ -191,7 +190,6 @@ eventManager.on({
   },
   AlbumAddAssets: ({ assetIds }) => spaceBadges.refresh(assetIds),
   AlbumRemoveAssets: ({ assetIds }) => spaceBadges.refresh(assetIds),
-  AlbumDelete: () => spaceBadges.refreshAll(),
   // Changes made elsewhere (another tab or device, another member, a library) show on the next page.
   AppNavigate: () => spaceBadges.refreshAll(),
   AuthLogout: () => spaceBadges.reset(),

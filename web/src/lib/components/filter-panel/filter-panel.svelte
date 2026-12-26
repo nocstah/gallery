@@ -978,8 +978,8 @@
     <div
       class="ws-filter-sheet"
       data-testid="filter-panel-sheet"
-      use:portal
-      use:clickOutside={{ onOutclick: () => void closeSheet(false), onEscape: () => void closeSheet(true) }}
+      {@attach portal()}
+      {@attach clickOutside({ onOutclick: () => void closeSheet(false), onEscape: () => void closeSheet(true) })}
     >
       <button
         type="button"
@@ -999,7 +999,7 @@
         role="dialog"
         aria-modal="true"
         aria-label={$t('filters')}
-        use:focusTrap
+        {@attach focusTrap()}
         in:fly={sheetIn()}
         out:fly={sheetOut()}
       >

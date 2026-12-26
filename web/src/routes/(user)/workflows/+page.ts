@@ -9,7 +9,7 @@ export const load = (async ({ url }) => {
   // Local Omarchy layer: one of the owner's tools ("Owner tools only for me"): a family account lands on Photos
   await authenticate(url, { admin: true });
 
-  await Promise.all([queryClient.query({ ...searchWorkflowsQuery(), staleTime: 0 }), pluginManager.ready()]);
+  await Promise.all([queryClient.query(searchWorkflowsQuery()), pluginManager.ready()]);
   const $t = await getFormatter();
 
   return {

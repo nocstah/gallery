@@ -14,6 +14,8 @@
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { getAlbumContributionsQuery } from '#lib/queries/album.query.ts';
+  import { createQuery } from '#lib/queries/client.ts';
   import {
     getAlbumActions,
     handleRemoveUserFromAlbum,
@@ -58,6 +60,13 @@
 
   const me = $derived(authManager.user.id);
   const people = $derived(album.albumUsers.filter(({ role }) => role !== AlbumUserRole.Owner));
+  const contributionsQuery = createQuery(() => ({
+    ...getAlbumContributionsQuery(album.id),
+    enabled: album.shared,
+  }));
+  const contributions = $derived(
+    Object.fromEntries(contributionsQuery.data?.map(({ userId, assetCount }) => [userId, assetCount]) ?? []),
+  );
   const shownIn = $derived(new Set((album.sharedSpaceLinks ?? []).map(({ spaceId }) => spaceId)));
   const others = $derived(spaces.filter(({ id }) => id !== lead?.id));
   // newest first: the link made last is the one shown with its QR, any older ones follow as rows
@@ -242,7 +251,14 @@
                 <div class="ws-sheet-person">
                   <span class="ws-sheet-person-name">
                     <UserAvatar {user} size="md" />
-                    <span class="truncate">{user.name}</span>
+                    <span class="min-w-0">
+                      <span class="block truncate">{user.name}</span>
+                      {#if contributions[user.id] !== undefined}
+                        <span class="block text-xs text-muted">
+                          {$t('items_count', { values: { count: contributions[user.id] } })}
+                        </span>
+                      {/if}
+                    </span>
                   </span>
                   <Field class="w-32">
                     <Select

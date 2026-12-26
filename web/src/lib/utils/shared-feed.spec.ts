@@ -33,7 +33,7 @@ const user = (id: string, name: string): UserResponseDto => ({
 });
 const mom = user('mom', 'Mom');
 const dad = user('dad', 'Dad');
-const me: FeedPerson = { ...user('me', 'Me') };
+const me: FeedPerson = { ...user('me', 'Me'), name: 'Me', profileImagePath: '' };
 
 const space = { id: 'family', name: 'Family' };
 let row = 0;

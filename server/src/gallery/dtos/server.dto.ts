@@ -1,4 +1,4 @@
-import { createZodDto } from 'nestjs-zod';
+import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import z from 'zod';
 import { DataSaverVideoServerFeatures } from 'src/gallery/dtos/data-saver-video.dto.js';
 import { RawUploadServerFeatures } from 'src/gallery/dtos/raw-upload.dto.js';

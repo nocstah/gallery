@@ -134,7 +134,7 @@ describe('IndividualSharedViewer GalleryViewer grouping', () => {
   it('keeps the existing single-asset shared-link viewer path out of GalleryViewer grouping', async () => {
     renderViewer({ assets: [assetFactory.build({ id: 'single-asset' })], allowUpload: false });
 
-    await waitFor(() => expect(mockGetAssetInfo).toHaveBeenCalledWith({ id: 'single-asset' }));
+    await waitFor(() => expect(mockGetAssetInfo).toHaveBeenCalledWith({ id: 'single-asset' }, expect.anything()));
     expect(screen.queryByTestId('gallery-viewer')).not.toBeInTheDocument();
   });
 });

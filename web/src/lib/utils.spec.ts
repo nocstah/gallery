@@ -1,5 +1,5 @@
 import en from '#i18n/en.json';
-import { getAssetMediaUrl, getAssetUrl, memoryLaneTitle, semverToName } from '#lib/utils.ts';
+import { getAssetMediaUrl, getAssetUrl, getLinkProps, memoryLaneTitle, semverToName } from '#lib/utils.ts';
 import { validThumbhash } from '#test/common/factories.ts';
 import { factory } from '#test/unit/factories.ts';
 import { AssetMediaSize, AssetTypeEnum, MemoryType, type MemoryResponseDto } from '@immich/sdk';
@@ -11,7 +11,7 @@ describe('utils', () => {
     it('adds download=true to original media URLs when requested', () => {
       const url = getAssetMediaUrl({
         id: 'asset-1',
-        size: AssetMediaSize.Original,
+        size: 'original',
         edited: false,
         cacheKey: 'cache-1',
         download: true,
@@ -131,6 +131,16 @@ describe('utils', () => {
 
     it('should fall back when the person has no name', () => {
       expect(birthday({ personName: undefined })).toBe('Unknown');
+    });
+  });
+
+  describe(getLinkProps.name, () => {
+    it('should pass the href of a link action', () => {
+      expect(getLinkProps({ title: 'Edit', href: '/edit' })).toEqual({ href: '/edit' });
+    });
+
+    it('should not add an href to a button action', () => {
+      expect(getLinkProps({ title: 'Delete', onAction: () => {} })).toEqual({});
     });
   });
 });

@@ -129,7 +129,7 @@ describe('DetailPanel camera filter', () => {
       mockPage.reset(url);
       const asset = buildAsset({ exifInfo: { make: 'Apple', model: 'iPhone 17 Pro Max' } });
 
-      await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+      await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
       await page.getByLabelText(/filter_by_camera/).click();
 
@@ -151,7 +151,7 @@ describe('DetailPanel camera filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ exifInfo: { model: 'iPhone 17 Pro Max', make: undefined } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-camera')).toBeInTheDocument();
     expect(page.getByLabelText(/filter_by_camera/).elements()).toHaveLength(1);
@@ -169,7 +169,7 @@ describe('DetailPanel camera filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ exifInfo: { make: 'Canon', model: 'EOS R5' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(/filter_by_camera/).click();
 
@@ -185,7 +185,7 @@ describe('DetailPanel camera filter', () => {
     );
     const asset = buildAsset({ exifInfo: { make: 'Apple', model: 'iPhone 17 Pro Max' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(/search_everywhere/).click();
 
@@ -203,7 +203,7 @@ describe('DetailPanel camera filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ exifInfo: { make: 'Apple', model: 'iPhone 17 Pro Max' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByLabelText(/filter_by_camera/)).toBeInTheDocument();
     await expect.element(page.getByLabelText(/search_everywhere/)).not.toBeInTheDocument();
@@ -214,7 +214,7 @@ describe('DetailPanel camera filter', () => {
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1');
     const asset = buildAsset({ exifInfo: { make: 'Apple', model: 'iPhone 17 Pro Max' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByLabelText(/search_everywhere/)).toBeInTheDocument();
   });
@@ -226,7 +226,7 @@ describe('DetailPanel camera filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ exifInfo: { make: ' '.repeat(3), model: undefined } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-camera')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/filter_by_camera/)).not.toBeInTheDocument();
@@ -240,7 +240,7 @@ describe('DetailPanel camera filter', () => {
     mockPage.reset('https://gallery.test/share/abc/photos/asset-1');
     const asset = buildAsset({ exifInfo: { make: 'Apple', model: 'iPhone 17 Pro Max' } });
 
-    const { container } = await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    const { container } = await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-camera')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/filter_by_camera/)).not.toBeInTheDocument();
@@ -266,7 +266,7 @@ describe('DetailPanel shared-space coverage (#732)', () => {
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1');
     const asset = buildAsset({ ownerId: 'someone-else', exifInfo: { make: 'Apple', model: 'iPhone 17 Pro' } });
 
-    const { container } = await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    const { container } = await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(/filter_by_camera/).click();
 
@@ -282,7 +282,7 @@ describe('DetailPanel shared-space coverage (#732)', () => {
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1');
     const asset = buildAsset({ ownerId: 'someone-else', exifInfo: { lensModel: 'iPhone 17 Pro front camera' } });
 
-    const { container } = await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    const { container } = await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(/filter_by_lens/).click();
 
@@ -307,7 +307,7 @@ describe('DetailPanel filename filter', () => {
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1');
     const asset = buildAsset({ originalFileName });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(`filter_by_filename: ${basename}`).click();
 
@@ -326,7 +326,7 @@ describe('DetailPanel filename filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ originalFileName: '.jpg' });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-filename')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/^filter_by_filename/)).not.toBeInTheDocument();
@@ -339,7 +339,7 @@ describe('DetailPanel filename filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ originalFileName: 'IMG_1234.jpg', originalPath: '/photos/IMG_1234.jpg' });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByLabelText('show_file_location')).toBeInTheDocument();
     await page.getByLabelText('show_file_location').click();
@@ -352,7 +352,7 @@ describe('DetailPanel filename filter', () => {
     mockPage.reset('https://gallery.test/share/abc/photos/asset-1');
     const asset = buildAsset({ originalFileName: 'IMG_1234.jpg' });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-filename')).toBeInTheDocument();
     await expect.element(page.getByText('IMG_1234.jpg')).toBeInTheDocument();
@@ -366,7 +366,7 @@ describe('DetailPanel lens filter', () => {
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1');
     const asset = buildAsset({ exifInfo: { lensModel: 'RF 24-70mm f/2.8L' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(/filter_by_lens/).click();
 
@@ -380,7 +380,7 @@ describe('DetailPanel lens filter', () => {
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1?city=Berlin');
     const asset = buildAsset({ exifInfo: { lensModel: 'RF 24-70mm f/2.8L' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await page.getByLabelText(/search_everywhere/).click();
 
@@ -395,7 +395,7 @@ describe('DetailPanel lens filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ exifInfo: { lensModel: 'RF 24-70mm f/2.8L' } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByLabelText(/filter_by_lens/)).toBeInTheDocument();
     await expect.element(page.getByLabelText(/search_everywhere/)).not.toBeInTheDocument();
@@ -405,7 +405,7 @@ describe('DetailPanel lens filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     const asset = buildAsset({ exifInfo: { lensModel: ' '.repeat(3) } });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-lens')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/filter_by_lens/)).not.toBeInTheDocument();
@@ -416,7 +416,7 @@ describe('DetailPanel lens filter', () => {
     mockPage.reset('https://gallery.test/share/abc/photos/asset-1');
     const asset = buildAsset({ exifInfo: { lensModel: 'RF 24-70mm f/2.8L' } });
 
-    const { container } = await renderWithTooltips(DetailPanel, { asset, currentAlbum: null });
+    const { container } = await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-lens')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/filter_by_lens/)).not.toBeInTheDocument();
@@ -457,7 +457,7 @@ describe('DetailPanel shared-by filter', () => {
     mockPage.reset('https://gallery.test/albums/album-1/photos/asset-1');
     const asset = buildAsset({ owner: OWNER });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum });
 
     await page.getByLabelText('filter_by_owner: Bob').click();
 
@@ -474,7 +474,7 @@ describe('DetailPanel shared-by filter', () => {
     mockPage.reset('https://gallery.test/share/abc/photos/asset-1');
     const asset = buildAsset({ owner: OWNER });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum });
 
     await expect.element(page.getByText('Bob')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/^filter_by_owner/)).not.toBeInTheDocument();
@@ -487,7 +487,7 @@ describe('DetailPanel appears-in album filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     getAllAlbumsMock.mockResolvedValue([albumDto('album-7', 'Iceland')]);
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset(), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset: buildAsset(), currentAlbum: null });
 
     await page.getByLabelText('filter_by_album: Iceland').click();
 
@@ -501,7 +501,7 @@ describe('DetailPanel appears-in album filter', () => {
     mockPage.reset('https://gallery.test/photos/asset-1');
     getAllAlbumsMock.mockResolvedValue([albumDto('album-7', 'Iceland')]);
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset(), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset: buildAsset(), currentAlbum: null });
 
     await expect.element(page.getByLabelText('filter_by_album: Iceland')).toBeInTheDocument();
     const button = page.getByLabelText('filter_by_album: Iceland').element();
@@ -519,7 +519,11 @@ describe('DetailPanel appears-in album filter', () => {
     mockPage.reset('https://gallery.test/albums/album-7/photos/asset-1');
     getAllAlbumsMock.mockResolvedValue([albumDto('album-7', 'Iceland'), albumDto('album-8', 'Norway')]);
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset(), currentAlbum: albumDto('album-7', 'Iceland') });
+    await renderWithTooltips(DetailPanel, {
+      assetFaces: [],
+      asset: buildAsset(),
+      currentAlbum: albumDto('album-7', 'Iceland'),
+    });
 
     // The cards still render (they navigate to the album) — only the filter affordance is withheld.
     await expect.element(page.getByText('Norway')).toBeInTheDocument();
@@ -534,7 +538,7 @@ describe('DetailPanel appears-in album filter', () => {
     // affordance's absence regardless of what the fetch would have returned.
     getAllAlbumsMock.mockResolvedValue([albumDto('album-7', 'Iceland')]);
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset(), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset: buildAsset(), currentAlbum: null });
 
     await expect.element(page.getByTestId('detail-panel-filename')).toBeInTheDocument();
     await expect.element(page.getByLabelText(/^filter_by_album/)).not.toBeInTheDocument();
@@ -548,7 +552,7 @@ describe('DetailPanel appears-in album filter', () => {
     mockPage.reset('https://gallery.test/map/photos/asset-1?spaceId=space-1');
     getAllAlbumsMock.mockResolvedValue([albumDto('album-7', 'Iceland')]);
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset(), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset: buildAsset(), currentAlbum: null });
 
     // The album card still renders (it navigates); only the filter affordance is withheld.
     await expect.element(page.getByText('Iceland')).toBeInTheDocument();
@@ -561,7 +565,7 @@ describe('DetailPanel appears-in album filter', () => {
     mockPage.reset('https://gallery.test/map/photos/asset-1');
     getAllAlbumsMock.mockResolvedValue([albumDto('album-7', 'Iceland')]);
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset(), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset: buildAsset(), currentAlbum: null });
 
     await expect.element(page.getByLabelText('filter_by_album: Iceland')).toBeInTheDocument();
   });
@@ -577,7 +581,11 @@ describe('DetailPanel embedded map: open in map view', () => {
     featureFlagsMock.value.map = true;
     mockPage.reset('https://gallery.test/spaces/space-1/photos/asset-1?make=Apple');
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset({ exifInfo: BERLIN }), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, {
+      assetFaces: [],
+      asset: buildAsset({ exifInfo: BERLIN }),
+      currentAlbum: null,
+    });
 
     await page.getByTestId('map-stub-open-in-map-view').click();
 
@@ -594,7 +602,11 @@ describe('DetailPanel embedded map: open in map view', () => {
     featureFlagsMock.value.map = true;
     mockPage.reset('https://gallery.test/albums/album-1/photos/asset-1');
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset({ exifInfo: BERLIN }), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, {
+      assetFaces: [],
+      asset: buildAsset({ exifInfo: BERLIN }),
+      currentAlbum: null,
+    });
 
     await expect.element(page.getByTestId('map-stub')).toBeInTheDocument();
     await expect.element(page.getByTestId('map-stub-open-in-map-view')).not.toBeInTheDocument();
@@ -605,7 +617,11 @@ describe('DetailPanel embedded map: open in map view', () => {
     featureFlagsMock.value.map = true;
     mockPage.reset('https://gallery.test/share/abc/photos/asset-1');
 
-    await renderWithTooltips(DetailPanel, { asset: buildAsset({ exifInfo: BERLIN }), currentAlbum: null });
+    await renderWithTooltips(DetailPanel, {
+      assetFaces: [],
+      asset: buildAsset({ exifInfo: BERLIN }),
+      currentAlbum: null,
+    });
 
     await expect.element(page.getByTestId('map-stub')).toBeInTheDocument();
     await expect.element(page.getByTestId('map-stub-open-in-map-view')).not.toBeInTheDocument();
@@ -628,7 +644,7 @@ describe('DetailPanel shared-by filter on a space album (#874)', () => {
     mockPage.reset('https://gallery.test/albums/album-1/photos/asset-1');
     const asset = buildAsset({ ownerId: 'owner-2', owner: OWNER });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: spaceAlbum() });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: spaceAlbum() });
 
     await page.getByLabelText('filter_by_owner: Bob').click();
     const expected = buildContextualFilterUrl(mockPage.url, { ownerId: 'owner-2' });
@@ -640,7 +656,7 @@ describe('DetailPanel shared-by filter on a space album (#874)', () => {
     mockPage.reset('https://gallery.test/albums/album-1/photos/asset-1');
     const asset = buildAsset({ ownerId: 'album-owner', owner: albumOwner });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: spaceAlbum() });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: spaceAlbum() });
 
     await expect.element(page.getByLabelText(/^filter_by_owner/)).not.toBeInTheDocument();
     await expect.element(page.getByText('shared_by')).not.toBeInTheDocument();
@@ -656,7 +672,7 @@ describe('DetailPanel shared-by filter on a space album (#874)', () => {
       ],
     });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum });
 
     await expect.element(page.getByLabelText('filter_by_owner: Alice')).toBeInTheDocument();
   });
@@ -665,7 +681,7 @@ describe('DetailPanel shared-by filter on a space album (#874)', () => {
     mockPage.reset('https://gallery.test/albums/album-1/photos/asset-1');
     const asset = buildAsset({ ownerId: 'owner-2', owner: OWNER });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum });
 
     await expect.element(page.getByLabelText('filter_by_owner: Bob')).toBeInTheDocument();
     expect(page.getByText('shared_by').elements()).toHaveLength(1);
@@ -703,7 +719,7 @@ describe('DetailPanel shared-by filter on a space album (#874)', () => {
     mockPage.reset('https://gallery.test/share/abc/photos/asset-1');
     const asset = buildAsset({ ownerId: 'owner-2', owner: OWNER });
 
-    await renderWithTooltips(DetailPanel, { asset, currentAlbum: spaceAlbum({ albumUsers: [] }) });
+    await renderWithTooltips(DetailPanel, { assetFaces: [], asset, currentAlbum: spaceAlbum({ albumUsers: [] }) });
 
     await expect.element(page.getByTestId('space-album-shared-by')).not.toBeInTheDocument();
   });

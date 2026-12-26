@@ -27,19 +27,15 @@
   import TimelineMonthHeading from '#lib/components/timeline/TimelineMonthHeading.svelte';
   import TimelineOverviewSwitch from '#lib/components/timeline/TimelineOverviewSwitch.svelte';
   import TimelineWorkspaces from '#lib/components/timeline/TimelineWorkspaces.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import LinkLivePhotoAction from '#lib/components/timeline/actions/LinkLivePhotoAction.svelte';
   import RotateAction from '#lib/components/timeline/actions/RotateAction.svelte';
-  import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SpecialAlbumAction from '#lib/components/timeline/actions/SpecialAlbumAction.svelte';
-  import { AssetAction } from '#lib/constants.ts';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
   import LibraryViewFilter from '#lib/gallery/library-view/LibraryViewFilter.svelte';
   import {
@@ -52,7 +48,6 @@
   import RemoveFromSpaceButton from '#lib/gallery/space-remove/RemoveFromSpaceButton.svelte';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
-  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { registerSelectionContext } from '#lib/managers/command-context-manager.svelte.ts';
@@ -70,6 +65,8 @@
     ViewportTopMonth,
   } from '#lib/managers/timeline-manager/types.ts';
   import SearchAddAllToCollectionModal from '#lib/modals/SearchAddAllToCollectionModal.svelte';
+  import { createQuery } from '#lib/queries/client.ts';
+  import { searchMemoriesQuery } from '#lib/queries/memory.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import type { SearchTerms } from '#lib/services/search.service.ts';
@@ -156,7 +153,9 @@
   let viewportMonth = $state<ViewportTopMonth>(undefined);
   let temporalAnchor = $state<TimelineTemporalAnchor | undefined>();
   let committedQuery = $state(initialSearchState.query);
-  let lastHandledSearchState = $state(`${initialSearchState.query}:${initialSearchState.sortOrder}:${page.url.search}`);
+  // Plain, not $state: the URL effect must depend on page.url alone, so recording a URL as handled from a click
+  // handler never re-runs it (#1386).
+  let lastHandledSearchState = `${initialSearchState.query}:${initialSearchState.sortOrder}:${page.url.search}`;
   let isLoading = $state(false);
   const showSearchResults = $derived(committedQuery.trim().length > 0);
   // Loaded smart search results. The timeline (and its TimelineManager) is unmounted while
@@ -501,16 +500,6 @@
     return assetMultiSelectManager.isAllUserOwned && (isLivePhoto || isLivePhotoCandidate);
   });
 
-  const handleEscape = () => {
-    if (assetViewerManager.isViewing) {
-      return;
-    }
-    if (assetMultiSelectManager.selectionActive) {
-      assetMultiSelectManager.clear();
-      return;
-    }
-  };
-
   const handleLink: OnLink = ({ still, motion }) => {
     timelineManager.removeAssets([motion.id]);
     timelineManager.upsertAssets([still]);
@@ -612,6 +601,9 @@
     if (!nextUrl || nextUrl === page.url.pathname + page.url.search) {
       return;
     }
+    const url = new URL(nextUrl, page.url.href);
+    const nextSearchState = getSearchablePageState(url);
+    lastHandledSearchState = `${nextSearchState.query}:${nextSearchState.sortOrder}:${url.search}`;
     void goto(nextUrl, { replace: true, reset: false });
   }
 
@@ -760,8 +752,12 @@
     });
   });
 
+  const memoryLaneFilters = { $for: DateTime.now().toISODate() };
+  memoryManager.setFilters(memoryLaneFilters);
+  const memoryLane = createQuery(() => searchMemoriesQuery(memoryLaneFilters));
+
   const items = $derived(
-    memoryManager.memories.map((memory) => ({
+    (memoryLane.data ?? []).map((memory) => ({
       id: memory.id,
       title: $memoryLaneTitle(memory),
       href: Route.viewMemory({ id: memory.id, assetId: memory.assets[0].id }),
@@ -770,9 +766,6 @@
       type: memory.type,
     })),
   );
-
-  memoryManager.setFilters({ $for: DateTime.now().toISODate() });
-
   // Local Omarchy layer: the memories strip above the timeline is put away for now (2026-10-12); memories stay on the
   // sidebar's Memories page and the desktop bar's On this day widget. true brings the strip back.
   const showMemoryStrip = false;
@@ -993,8 +986,6 @@
             bind:timelineManager
             {options}
             assetInteraction={assetMultiSelectManager}
-            removeAction={AssetAction.ARCHIVE}
-            onEscape={handleEscape}
             onTimelineBucketActivate={handleTimelineBucketActivate}
             bucketAction={yearRoom}
             {temporalAnchor}
@@ -1089,14 +1080,14 @@
           <ActionMenuItem action={MenuStackActions.Unstack} />
         {/if}
         <ActionMenuItem action={Edits.Tag} hint />
-        <ChangeDate menuItem />
-        <ChangeLocation menuItem />
-        <ChangeDescription menuItem />
+        <ActionMenuItem action={Edits.ChangeDate} />
+        <ActionMenuItem action={Edits.ChangeLocation} />
+        <ActionMenuItem action={Edits.ChangeDescription} />
         <hr />
         <MoveToActions menuItem />
         <ArchiveAction menuItem onArchive={handleArchive} />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
-        <DeleteAssets menuItem onAssetDelete={handleAssetDelete} onUndoDelete={handleUndoDelete} />
+        <DeleteAssetsAction menuItem onAssetDelete={handleAssetDelete} onUndoDelete={handleUndoDelete} />
       {/if}
     {/snippet}
   </TileContextMenu>
@@ -1113,18 +1104,18 @@
          and the rest under the ⋮ -->
     <SelectionGroup>
       {#if showSearchResults}
-        <SelectAllAssets
+        <SelectAllAction
           assetInteraction={assetMultiSelectManager}
           onSelectAll={() => selectAllSearchResults(searchResults, assetMultiSelectManager)}
         />
       {:else}
-        <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
+        <SelectAllAction {timelineManager} assetInteraction={assetMultiSelectManager} />
       {/if}
     </SelectionGroup>
     <SelectionGroup>
-      <span class="ws-primary-action ws-select-labelled contents"
-        ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-      >
+      <span class="ws-primary-action ws-select-labelled contents">
+        <ActionButton action={Actions.AddToAlbum} type="button" />
+      </span>
       <ActionButton action={Actions.CreateSharedLink} />
       <!-- #763: a favorite is a per-user overlay row, so it needs no ownership gate. -->
       <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} onFavorite={handleFavorite} />
@@ -1159,13 +1150,13 @@
             />
           {/if}
           <RotateAction />
-          <ChangeDate menuItem />
-          <ChangeDescription menuItem />
-          <ChangeLocation menuItem />
+          <ActionMenuItem action={Actions.ChangeDate} />
+          <ActionMenuItem action={Actions.ChangeDescription} />
+          <ActionMenuItem action={Actions.ChangeLocation} />
           <MoveToActions menuItem />
           <ArchiveAction menuItem onArchive={handleArchive} />
           <ActionMenuItem action={Actions.Tag} />
-          <DeleteAssets menuItem onAssetDelete={handleAssetDelete} onUndoDelete={handleUndoDelete} />
+          <DeleteAssetsAction menuItem onAssetDelete={handleAssetDelete} onUndoDelete={handleUndoDelete} />
           <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
           <hr />
           <ActionMenuItem action={Actions.RegenerateThumbnailJob} />

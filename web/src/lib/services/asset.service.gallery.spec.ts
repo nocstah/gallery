@@ -16,6 +16,7 @@ import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { factory } from '#test/unit/factories.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { LibraryView, updateAsset, updateAssetFavorites, type AssetResponseDto, type UserConfigDto } from '@immich/sdk';
 import { modalManager, toastManager } from '@immich/ui';
 import { vitest } from 'vitest';
@@ -54,6 +55,10 @@ vitest.mock('@immich/sdk', async () => {
     updateAssetFavorites: vitest.fn(),
   };
 });
+
+vitest.mock('#lib/managers/feature-flags-manager.svelte.js', () => ({
+  featureFlagsManager: { value: { trash: true } },
+}));
 
 vitest.mock('#lib/managers/asset-viewer-manager.svelte.js', () => ({
   assetViewerManager: {
@@ -176,7 +181,10 @@ describe('view in timeline', () => {
 });
 
 describe('add to album/space entry points', () => {
-  beforeEach(() => vitest.mocked(modalManager.show).mockClear());
+  beforeEach(() => {
+    vitest.mocked(modalManager.show).mockClear();
+    authManager.setUser(factory.user({ id: 'me' }));
+  });
 
   it('timeline bulk "+" opens the unified collection modal with the selected ids', () => {
     const action = getAssetBulkActions(((k: string) => k) as never).AddToAlbum;
@@ -201,7 +209,7 @@ describe('add to album/space entry points', () => {
     // user and the preferences are set, so setting only the user would make every case look
     // non-owned and the assertions unfalsifiable.
     beforeEach(() => authManager.setPreferences(factory.preferences()));
-    afterEach(() => authManager.reset());
+    afterEach(() => resetAuth());
 
     it('opens the same picker as the timeline when a space editor opens a photo they do not own (#1119)', () => {
       authManager.setUser(factory.user({ id: 'editor-1' }));
@@ -274,7 +282,7 @@ describe('bulk NewAlbum action (N)', () => {
     authManager.setPreferences(preferencesFactory.build());
     authManager.setUser(userAdminFactory.build({ id: 'me' }));
   });
-  afterEach(() => authManager.reset());
+  afterEach(() => resetAuth());
 
   it('is the N key', () => {
     expect(newAlbum().shortcuts).toEqual([{ key: 'n' }]);
@@ -323,7 +331,7 @@ describe('bulk CreateSharedLink action', () => {
     authManager.setUser(factory.user({ id: 'me' }));
   });
   afterEach(() => {
-    authManager.reset();
+    resetAuth();
     delete selection.ownedAssets;
   });
 
@@ -377,7 +385,7 @@ describe('bulk CreateSharedLink action', () => {
   });
 
   it('opens nothing for a viewer who is not signed in, though ownedAssets would fall back to every asset', async () => {
-    authManager.reset();
+    resetAuth();
     selection.ownedAssets = [{ id: 'x1' }, { id: 'x2' }];
     await shareSelection(((k: string) => k) as never);
     expect(modalManager.show).not.toHaveBeenCalled();
@@ -400,7 +408,7 @@ describe('bulk Tag action', () => {
     selection.isAllUserOwned = false;
   });
   afterEach(() => {
-    authManager.reset();
+    resetAuth();
     delete selection.isAllUserOwned;
   });
 
@@ -432,14 +440,14 @@ describe('favorite actions — per-user, un-gated from ownership (#763 slice 5)'
   let emitSpy: ReturnType<typeof vitest.spyOn>;
 
   beforeEach(() => {
-    authManager.reset();
+    resetAuth();
     setSharedLink(undefined);
     emitSpy = vitest.spyOn(eventManager, 'emit');
   });
 
   afterEach(() => {
     emitSpy.mockRestore();
-    authManager.reset();
+    resetAuth();
     setSharedLink(undefined);
   });
 
@@ -560,5 +568,37 @@ describe('favorite actions — per-user, un-gated from ownership (#763 slice 5)'
     await assetActions.Favorite.onAction({ action: assetActions.Favorite, event: new Event('click') });
 
     expect(emitSpy).not.toHaveBeenCalledWith('AssetUpdate', expect.anything());
+  });
+});
+
+describe('bulk favorite actions are not limited to owned assets (#763)', () => {
+  it.each([true, false])('favorites and unfavorites a co-member’s asset (isAllFavorite: %s)', async (isAllFavorite) => {
+    vi.mocked(updateAssetFavorites)
+      .mockReset()
+      .mockResolvedValue(undefined as never);
+    vi.mocked(getFormatter).mockResolvedValue(((key: string) => key) as never);
+    authManager.setUser(factory.user());
+    authManager.setPreferences(factory.preferences());
+    const clear = vi.fn();
+    const theirs = factory.timelineAsset({ id: 'theirs', ownerId: 'someone-else', isFavorite: isAllFavorite });
+    Object.assign(assetMultiSelectManager, {
+      assets: [theirs],
+      ownedAssets: [],
+      isAllUserOwned: false,
+      isAllFavorite,
+      clear,
+    });
+
+    const { Favorite, Unfavorite } = getAssetBulkActions(((k: string) => k) as never);
+    const action = isAllFavorite ? Unfavorite : Favorite;
+
+    expect(Favorite.$if?.()).toBe(!isAllFavorite);
+    expect(Unfavorite.$if?.()).toBe(isAllFavorite);
+    await action.onAction({ action, event: new Event('click') } as never);
+
+    expect(updateAssetFavorites).toHaveBeenCalledWith({
+      assetFavoriteUpdateDto: { ids: ['theirs'], isFavorite: !isAllFavorite },
+    });
+    expect(clear).toHaveBeenCalled();
   });
 });

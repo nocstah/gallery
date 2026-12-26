@@ -4,6 +4,7 @@ import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { renderWithTooltips } from '#test/kioku/helpers.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { AssetVisibility, type AlbumResponseDto, type AssetResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, screen } from '@testing-library/svelte';
@@ -40,7 +41,7 @@ describe('SaveFrameAction', () => {
   });
 
   afterEach(() => {
-    authManager.reset();
+    resetAuth();
     vi.restoreAllMocks();
   });
 

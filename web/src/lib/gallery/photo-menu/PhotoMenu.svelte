@@ -9,31 +9,25 @@
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import TileContextMenu from '#lib/components/timeline/TileContextMenu.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
   import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import RemoveFromSpaceAction from '#lib/components/timeline/actions/RemoveFromSpaceAction.svelte';
   import RotateAction from '#lib/components/timeline/actions/RotateAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SpecialAlbumAction from '#lib/components/timeline/actions/SpecialAlbumAction.svelte';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
+  import type { OnArchive, OnFavorite } from '#lib/gallery/actions/on-archive.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
+  import ChangeDate from '#lib/gallery/timeline/actions/ChangeDateAction.svelte';
+  import ChangeDescription from '#lib/gallery/timeline/actions/ChangeDescriptionAction.svelte';
+  import ChangeLocation from '#lib/gallery/timeline/actions/ChangeLocationAction.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { offeredSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { getStackBulkActions } from '#lib/services/stack.service.ts';
-  import type {
-    OnArchive,
-    OnDelete,
-    OnFavorite,
-    OnRestore,
-    OnSetVisibility,
-    OnUndoDelete,
-  } from '#lib/utils/actions.ts';
+  import type { OnDelete, OnRestore, OnSetVisibility, OnUndoDelete } from '#lib/utils/actions.ts';
   import type { AlbumResponseDto, PersonResponseDto } from '@immich/sdk';
   import { mdiAccountMultipleCheckOutline, mdiImageOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';

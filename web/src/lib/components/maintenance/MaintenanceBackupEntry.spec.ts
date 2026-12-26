@@ -1,4 +1,4 @@
-import { locale } from '#lib/stores/preferences.store.ts';
+import { localeSetting } from '#lib/stores/preferences.store.ts';
 import { relativeTime } from '#lib/utils/relative-time.ts';
 import { renderWithTooltips } from '#test/kioku/helpers.ts';
 import { screen } from '@testing-library/svelte';
@@ -23,7 +23,7 @@ describe('MaintenanceBackupEntry', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-03-24T12:00:00Z'));
-    locale.set('en');
+    localeSetting.set('en');
   });
 
   afterEach(() => {

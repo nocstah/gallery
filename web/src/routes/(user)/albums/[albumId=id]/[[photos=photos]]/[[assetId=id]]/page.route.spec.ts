@@ -1,5 +1,6 @@
 import { reactivePageMock as mockPage } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
 import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
@@ -11,14 +12,14 @@ import { albumFactory } from '#test/kioku/factories/album-factory.ts';
 import { timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
-import { renderWithTooltips } from '#test/kioku/helpers.ts';
 import { getAnimateMock } from '#test/kioku/mocks/animate.mock.ts';
 import { defaultUserConfig } from '#test/unit/gallery-config-defaults.ts';
 import { AlbumUserRole, AssetOrder, type AlbumResponseDto } from '@immich/sdk';
 import { modalManager } from '@immich/ui';
 import '@testing-library/jest-dom';
-import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import type { Component } from 'svelte';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AlbumPage from './+page.svelte';
 
@@ -164,7 +165,13 @@ function renderPage(album = albumFactory.build({ assetCount: 2 })) {
 
   sdkMock.getSearchSuggestions.mockImplementation((() => Promise.resolve([] as string[])) as never);
 
-  return renderWithTooltips(AlbumPage, albumPageProps(album));
+  return render(
+    TestWrapper as Component<{ component: typeof AlbumPage; componentProps: ReturnType<typeof albumPageProps> }>,
+    {
+      component: AlbumPage,
+      componentProps: albumPageProps(album),
+    },
+  );
 }
 
 // The page reads its album and the user config from preloaded queries (upstream's album queries), as its load leaves
@@ -648,7 +655,7 @@ describe('album detail filter panel route', () => {
 
     renderPage(album);
 
-    await waitFor(() => expect(screen.getByTestId('active-filters-bar')).toHaveTextContent(owner.name));
+    await waitFor(() => expect(screen.getByTestId('active-filters-bar')).toHaveTextContent(owner.name!));
     expect(screen.getByTestId('active-filters-bar')).not.toHaveTextContent(owner.id);
     expect(sdkMock.getUser).not.toHaveBeenCalled();
   });

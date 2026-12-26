@@ -5,6 +5,7 @@ import SelectionReviewModal from '#lib/modals/SelectionReviewModal.svelte';
 import { timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { modalManager, type ActionItem } from '@immich/ui';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import type { Component } from 'svelte';
@@ -38,7 +39,7 @@ describe('AssetSelectControlBar', () => {
   });
   afterEach(() => {
     assetMultiSelectManager.clear();
-    authManager.reset();
+    resetAuth();
   });
 
   it('opens Show selected from the count, with the page’s main actions: Share, New album, Add to album', async () => {

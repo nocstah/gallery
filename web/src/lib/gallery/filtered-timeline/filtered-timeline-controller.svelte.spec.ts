@@ -8,10 +8,11 @@ import type { TimelineManager } from '#lib/managers/timeline-manager/timeline-ma
 import type { TimelineManagerOptions } from '#lib/managers/timeline-manager/types.ts';
 import { storeTypedSearchNames } from '#lib/utils/typed-search/typed-search-name-cache.ts';
 import { factory } from '#test/unit/factories.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { LibraryView, type SmartSearchFacetsResponseDto } from '@immich/sdk';
 import type { ActionItem } from '@immich/ui';
 import { flushSync } from 'svelte';
-import { createAlbumTimeline } from './album-timeline';
+import { createAlbumTimeline, hydrateAlbumFilters } from './album-timeline';
 import { FilteredTimelineController, type FilteredTimelineConfig } from './filtered-timeline-controller.svelte';
 import { createPhotosTimeline } from './photos-timeline';
 import { createRecentlyAddedTimeline } from './recently-added-timeline.svelte';
@@ -149,7 +150,7 @@ describe('FilteredTimelineController', () => {
       cleanup();
     }
     assetMultiSelectManager.clear();
-    authManager.reset();
+    resetAuth();
   });
 
   // 1
@@ -175,6 +176,27 @@ describe('FilteredTimelineController', () => {
       const explicit = createController();
       explicit.onFiltersChange({ ...explicit.filters, isFavorite: true });
       expect(gotoMock.mock.calls[0][0]).toContain('sort=desc');
+    });
+
+    // #1386: the URL effect writing the filters during a flush left the timeline's months uncommitted.
+    it('applies a filter change in the handler, so the URL effect has nothing to write', () => {
+      const sut = createController();
+      sut.onFiltersChange({ ...sut.filters, isFavorite: true });
+      expect(sut.filters.isFavorite).toBe(true);
+      const applied = sut.filters;
+
+      navigate(gotoMock.mock.calls[0][0]);
+      expect(sut.filters).toBe(applied);
+    });
+
+    it('still re-hydrates the filters from a URL it did not write', () => {
+      const sut = createController();
+      sut.onFiltersChange({ ...sut.filters, isFavorite: true });
+      navigate(gotoMock.mock.calls[0][0]);
+
+      navigate('/photos?type=video');
+      expect(sut.filters.isFavorite).toBeUndefined();
+      expect(sut.filters.mediaType).toBe('video');
     });
 
     it('does not navigate when the URL would not change', () => {
@@ -371,7 +393,7 @@ describe('FilteredTimelineController', () => {
     });
 
     it('clears the temporal filter on a timeline chip removal in filter-state mode', () => {
-      const sut = createController({ urlMode: 'filter-state', hydrate: () => createFilterState() });
+      const sut = createController({ urlMode: 'filter-state', hydrate: hydrateAlbumFilters });
       sut.filters = { ...sut.filters, selectedYear: 2020, selectedMonth: 3, isFavorite: true };
       sut.onRemoveFilter('timeline');
       expect(sut.filters.selectedYear).toBeUndefined();

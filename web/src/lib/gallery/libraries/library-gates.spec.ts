@@ -14,6 +14,7 @@ import {
 } from '#test/kioku/factories/library-context-factory.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { AssetVisibility } from '@immich/sdk';
 import { loadLibraryContext, resetLibraryContext } from './library-context.svelte';
 import { CURATOR_FEATURES, type CuratorFeature } from './library-file';
@@ -49,7 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  authManager.reset();
+  resetAuth();
   resetLibraryContext();
 });
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { scrollMemory } from '#lib/actions/scroll-memory.svelte.ts';
   import OnEvents from '#lib/components/OnEvents.svelte';
-  import Albums from '#lib/components/album-page/AlbumsList.svelte';
+  import AlbumsList from '#lib/components/album-page/AlbumsList.svelte';
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import EmptyState from '#lib/components/omarchy/EmptyState.svelte';
   import SpaceAlbumFolderBreadcrumb from '#lib/components/spaces/space-album-folder-breadcrumb.svelte';
@@ -252,7 +252,7 @@
     </div>
   {/if}
 
-  <Albums
+  <AlbumsList
     ownedAlbums={ownedHere}
     sharedAlbums={sharedHere}
     userSettings={$albumViewSettings}
@@ -279,5 +279,5 @@
         />
       {/if}
     {/snippet}
-  </Albums>
+  </AlbumsList>
 </UserPageLayout>

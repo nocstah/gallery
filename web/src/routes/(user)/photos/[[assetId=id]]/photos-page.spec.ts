@@ -1,7 +1,7 @@
-import TestWrapper from '#lib/components/TestWrapper.svelte';
 import type { FilterState } from '#lib/components/filter-panel/filter-panel.ts';
 import { reactivePageMock as mockPage } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
 import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { lang } from '#lib/stores/preferences.store.ts';
 import { buildPhotosTimelineOptions } from '#lib/utils/photos-filter-options.ts';
@@ -35,7 +35,6 @@ const {
     user: { id: 'cccccccc-cccc-4ccc-cccc-cccccccccccc' },
   },
   mockMemoryManager: {
-    memories: [] as unknown[],
     // The page scopes the timeline lane to today via upstream's manager filters (immich-28675).
     setFilters: vi.fn(),
   },
@@ -112,21 +111,6 @@ vi.mock('#lib/gallery/actions/ArchiveAction.svelte', async () => {
   return { default: MockComponent };
 });
 
-vi.mock('#lib/components/timeline/actions/ChangeDateAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
-vi.mock('#lib/components/timeline/actions/ChangeDescriptionAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
-vi.mock('#lib/components/timeline/actions/ChangeLocationAction.svelte', async () => {
-  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
-  return { default: MockComponent };
-});
-
 vi.mock('#lib/components/timeline/actions/DeleteAssetsAction.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
@@ -137,7 +121,7 @@ vi.mock('#lib/components/timeline/actions/DownloadAction.svelte', async () => {
   return { default: MockComponent };
 });
 
-vi.mock('#lib/components/timeline/actions/FavoriteAction.svelte', async () => {
+vi.mock('#lib/gallery/actions/FavoriteAction.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
 });
@@ -257,7 +241,6 @@ describe('Photos page search URL state', () => {
     lang.set('de');
     mockAssetMultiSelectManager.selectionActive = false;
     mockAssetMultiSelectManager.assets = [];
-    mockMemoryManager.memories = [];
     // Shared object across the whole file, and nothing else puts it back - the memories test
     // below turns it on and every test after it would otherwise render the strip too.
     mockAuthManager.preferences.memories.enabled = false;
@@ -942,10 +925,11 @@ describe('Photos page search URL state', () => {
       expect.objectContaining({
         country: 'Germany',
         selectedYear: 2015,
-        selectedMonth: undefined,
       }),
       MY_USER_ID,
     );
+    // The filters are read back from the URL, which carries no month: the key is absent, not undefined.
+    expect(vi.mocked(buildPhotosTimelineOptions).mock.lastCall?.[0].selectedMonth).toBeUndefined();
     // D2 — the year rides along in the URL now, rather than in a carry-over slot beside it.
     expect(goto).toHaveBeenLastCalledWith('/photos?country=Germany&year=2015', {
       replace: true,
@@ -976,11 +960,12 @@ describe('Photos page search URL state', () => {
         personIds: ['person-1'],
         dateAfter: '2024-01-01',
         dateBefore: '2024-12-31',
-        selectedYear: undefined,
-        selectedMonth: undefined,
       }),
       MY_USER_ID,
     );
+    const lastRangeFilters = vi.mocked(buildPhotosTimelineOptions).mock.lastCall?.[0];
+    expect(lastRangeFilters?.selectedYear).toBeUndefined();
+    expect(lastRangeFilters?.selectedMonth).toBeUndefined();
     expect(goto).toHaveBeenLastCalledWith('/photos?people=person-1&from=2024-01-01&to=2024-12-31', {
       replace: true,
       reset: false,
@@ -1223,7 +1208,7 @@ describe('Photos page search URL state', () => {
   it.skip('drops the memories strip top margin the grouping bar now provides', () => {
     mockPage.url = new URL('https://gallery.test/photos');
     mockAuthManager.preferences.memories.enabled = true;
-    mockMemoryManager.memories = [{ id: 'memory-1', assets: [{ id: 'asset-1' }] }];
+    sdkMock.searchMemories.mockResolvedValue([{ id: 'memory-1', assets: [{ id: 'asset-1' }] } as never]);
 
     const { container } = renderPage();
 
@@ -1366,7 +1351,6 @@ describe('Photos page — SpaceAddAssets timeline reload (#1041)', () => {
     lang.set('en');
     mockAssetMultiSelectManager.selectionActive = false;
     mockAssetMultiSelectManager.assets = [];
-    mockMemoryManager.memories = [];
     mockAuthManager.preferences.memories.enabled = false;
     mockRegisterSearchablePageFilters.mockReturnValue(vi.fn());
     sessionStorage.clear();
@@ -1427,7 +1411,6 @@ describe('Photos page — empty state under active filters (#763)', () => {
     lang.set('en');
     mockAssetMultiSelectManager.selectionActive = false;
     mockAssetMultiSelectManager.assets = [];
-    mockMemoryManager.memories = [];
     mockAuthManager.preferences.memories.enabled = false;
     mockRegisterSearchablePageFilters.mockReturnValue(vi.fn());
     sessionStorage.clear();

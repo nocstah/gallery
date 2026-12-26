@@ -172,10 +172,10 @@
     {#if !bellInAccount}
       <div
         class="ws-bar-anchor"
-        use:clickOutside={{
+        {@attach clickOutside({
           onOutclick: () => (showNotifications = false),
           onEscape: () => (showNotifications = false),
-        }}
+        })}
       >
         <button
           type="button"
@@ -196,7 +196,7 @@
 
     <!-- the account, once someone is signed in (authManager.user throws before) -->
     {#if authManager.authenticated}
-      <div class="ws-bar-anchor" use:clickOutside={{ onOutclick: closeAccount, onEscape: closeAccount }}>
+      <div class="ws-bar-anchor" {@attach clickOutside({ onOutclick: closeAccount, onEscape: closeAccount })}>
         <button
           type="button"
           class="ws-bar-avatar"

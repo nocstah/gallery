@@ -1,5 +1,6 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { factory } from '#test/unit/factories.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
@@ -40,7 +41,7 @@ const banner = () => page.getByRole('region', { name: 'open_in_app_banner_aria_l
 
 const setUser = (id: string | null) => {
   if (id === null) {
-    authManager.reset();
+    resetAuth();
   } else {
     authManager.setUser(factory.user({ id }));
     authManager.setPreferences(factory.preferences());

@@ -43,7 +43,7 @@
     const chosen = await modalManager.show(SelectionReviewModal, { actions: reviewActions });
     reviewing = false;
     if (chosen) {
-      await chosen.action.onAction(chosen);
+      await chosen.action.onAction?.(chosen);
       return;
     }
     // (a bar that left while every photo was out, and came back with one put back, has a count of its own)

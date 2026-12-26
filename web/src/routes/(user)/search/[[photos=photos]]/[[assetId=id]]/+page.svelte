@@ -8,17 +8,14 @@
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
   import GalleryViewer from '#lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import RotateAction from '#lib/components/timeline/actions/RotateAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SpecialAlbumAction from '#lib/components/timeline/actions/SpecialAlbumAction.svelte';
   import { QueryParameter } from '#lib/constants.ts';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import GalleryPhotoMenu from '#lib/gallery/photo-menu/GalleryPhotoMenu.svelte';
   import { parseSearchTerms } from '#lib/gallery/search/parse-search-terms.ts';
   import {
@@ -35,15 +32,17 @@
   import { offeredSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
   import type { TimelineAsset, Viewport } from '#lib/managers/timeline-manager/types.ts';
   import SearchAddAllToCollectionModal from '#lib/modals/SearchAddAllToCollectionModal.svelte';
-  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { createInfiniteQuery, createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
+  import { getPersonQuery } from '#lib/queries/person.query.ts';
+  import { searchAssetsQuery, searchSmartQuery, updateSearchResults } from '#lib/queries/search.query.ts';
+  import { getTagByIdQuery } from '#lib/queries/tag.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { countSearchResults, countSmartSearchResults, type SearchTerms } from '#lib/services/search.service.ts';
   import { lang, locale } from '#lib/stores/preferences.store.ts';
-  import { getAssetMediaUrl, handlePromiseError } from '#lib/utils.ts';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
   import { parseUtcDate } from '#lib/utils/date-time.ts';
-  import { handleError } from '#lib/utils/handle-error.ts';
   import { isAlbumsRoute, isPeopleRoute } from '#lib/utils/navigation.ts';
   import {
     clearRecentSearches,
@@ -59,16 +58,7 @@
     type TextSearchMode,
   } from '#lib/utils/search-mode-terms.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
-  import {
-    AssetMediaSize,
-    AssetVisibility,
-    getPerson,
-    getTagById,
-    searchAssets,
-    searchSmart,
-    type AlbumResponseDto,
-    type AssetResponseDto,
-  } from '@immich/sdk';
+  import { AssetMediaSize, AssetVisibility, type AssetBulkUpdateDto, type AssetResponseDto } from '@immich/sdk';
   import { ActionButton, CommandPaletteDefaultProvider, Icon, IconButton, modalManager } from '@immich/ui';
   import { mdiClose, mdiDotsVertical, mdiHistory, mdiPlus, mdiSelectAll } from '@mdi/js';
   import { untrack } from 'svelte';
@@ -103,14 +93,8 @@
   // manually and navigate back to that.
   let previousRoute = $state<string>(Route.explore());
 
-  let nextPage = $state(1);
-  let searchResultAlbums: AlbumResponseDto[] = $state([]);
-  let searchResultAssets: AssetResponseDto[] = $state([]);
-  let isLoading = $state(true);
-  // Local Omarchy layer: the last search failed (handleError said why), so the page offers it again instead of
-  // claiming there are no results; how many photos the search finds, when the statistics endpoint can count them, less
-  // those taken out of the results since; and a counter that outdates answers still on their way for an older search
-  let loadFailed = $state(false);
+  // Local Omarchy layer: how many photos the search finds, when the statistics endpoint can count them, less those
+  // taken out of the results since; and a counter that outdates answers still on their way for an older search
   let searchTotal = $state<number>();
   let removedCount = $state(0);
   let searchSerial = 0;
@@ -165,13 +149,90 @@
   const narrowBar = new MediaQuery('max-width: 767px');
   let barRoomy = $state(!narrowBar.current);
 
+  const isSmartSearch = $derived(('query' in terms || 'queryAssetId' in terms) && smartSearchEnabled);
+  const searchDto = $derived({
+    withExif: true,
+    visibility: AssetVisibility.Timeline,
+    ...searchTerms,
+  });
+  const searchOptions = $derived(
+    isSmartSearch ? searchSmartQuery({ ...searchDto, language: $lang }) : searchAssetsQuery(searchDto),
+  );
+  const resultsQuery = createInfiniteQuery(() => ({
+    ...searchOptions,
+    enabled: hasSearch,
+  }));
+  const searchResultAssets = $derived(resultsQuery.data?.pages.flatMap(({ assets }) => assets.items) ?? []);
+
+  const loadNextPage = () => {
+    if (hasSearch && resultsQuery.hasNextPage && !resultsQuery.isFetchingNextPage) {
+      void resultsQuery.fetchNextPage();
+    }
+  };
+
+  // Local Omarchy layer: what leaves the results leaves the count too
+  const updateResults = (update: (assets: AssetResponseDto[]) => AssetResponseDto[]) => {
+    let delta = 0;
+    updateSearchResults(searchOptions.queryKey, (assets) => {
+      const next = update(assets);
+      delta += assets.length - next.length;
+      return next;
+    });
+    if (delta > 0) {
+      removedCount += delta;
+    }
+  };
+
+  const replaceResult = (updated: AssetResponseDto) =>
+    updateSearchResults(searchOptions.queryKey, (assets) =>
+      assets.map((asset) => (asset.id === updated.id ? updated : asset)),
+    );
+
+  const onAssetsUpdate = ({ ids, isFavorite }: AssetBulkUpdateDto) => {
+    if (isFavorite === undefined) {
+      return;
+    }
+
+    const updatedIds = new Set(ids);
+    updateSearchResults(searchOptions.queryKey, (assets) =>
+      assets.map((asset) => (updatedIds.has(asset.id) ? { ...asset, isFavorite } : asset)),
+    );
+  };
+
+  const removeResults = (assetIds: string[]) => {
+    const ids = new Set(assetIds);
+    updateResults((assets) => assets.filter(({ id }) => !ids.has(id)));
+  };
+
+  const reloadResults = () => {
+    removedCount = 0;
+    searchTotal = undefined;
+    searchSerial++;
+    if (hasSearch) {
+      void countResults(searchSerial);
+    }
+    void queryClient.resetQueries({ queryKey: searchOptions.queryKey });
+  };
+
   $effect(() => {
     // we want this to *only* be reactive on `terms`
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions
     terms;
     untrack(() => {
       scroller?.scrollTo({ top: 0 });
-      handlePromiseError(onSearchQueryUpdate());
+      searchSerial++;
+      searchTotal = undefined;
+      removedCount = 0;
+      // Local Omarchy layer: nothing asked yet (a bare /search): the page says how to search rather than listing
+      // every photo, which is what an empty search finds, and offers the searches run here before
+      if (!hasSearch) {
+        recentSearches = userId ? readRecentSearches(userId) : [];
+        return;
+      }
+      if (modeText && userId) {
+        rememberSearch(userId, { text: modeText.text, mode: modeText.mode, terms });
+      }
+      void countResults(searchSerial);
     });
   });
 
@@ -193,73 +254,37 @@
     }
   });
 
-  // Local Omarchy layer: what leaves the results leaves the count too
-  const removeResults = (assetIds: string[]) => {
-    const assetIdSet = new Set(assetIds);
-    const before = searchResultAssets.length;
-    searchResultAssets = searchResultAssets.filter((asset: AssetResponseDto) => !assetIdSet.has(asset.id));
-    removedCount += before - searchResultAssets.length;
-  };
-
-  const onAssetDelete = (assetIds: string[]) => {
+  const handleSetVisibility = (assetIds: string[]) => {
+    assetMultiSelectManager.clear();
     removeResults(assetIds);
   };
 
-  const handleSetVisibility = (assetIds: string[]) => {
-    assetMultiSelectManager.clear();
-    onAssetDelete(assetIds);
-  };
-
-  // Local Omarchy layer: the search asks for Timeline unless told otherwise (loadNextPage), so what is archived (To do,
+  // Local Omarchy layer: the search asks for Timeline unless told otherwise, so what is archived (To do,
   // Villa) leaves the results, as it leaves the timeline; and what leaves the results leaves the count too
   const { onFavorite, onArchive } = registerSearchSelection({
-    getAssets: () => searchResultAssets,
-    setAssets: (assets) => {
-      removedCount += searchResultAssets.length - assets.length;
-      searchResultAssets = assets;
-    },
-    getVisibility: () => terms.visibility ?? AssetVisibility.Timeline,
-    onDelete: onAssetDelete,
-    reload: onSearchQueryUpdate,
+    updateAssets: updateResults,
+    getVisibility: () => searchDto.visibility,
+    onDelete: removeResults,
+    reload: reloadResults,
   });
 
   const handleSelectAll = () => {
     assetMultiSelectManager.selectAssets(searchResultAssets.map((asset) => toTimelineAsset(asset)));
   };
 
-  async function onSearchQueryUpdate() {
-    searchSerial++;
-    nextPage = 1;
-    searchResultAssets = [];
-    searchResultAlbums = [];
-    loadFailed = false;
-    searchTotal = undefined;
-    removedCount = 0;
-    // Local Omarchy layer: nothing asked yet (a bare /search): the page says how to search rather than listing
-    // every photo, which is what an empty search finds, and offers the searches run here before
-    if (!hasSearch) {
-      isLoading = false;
-      recentSearches = userId ? readRecentSearches(userId) : [];
-      return;
-    }
-    if (modeText && userId) {
-      rememberSearch(userId, { text: modeText.text, mode: modeText.mode, terms });
-    }
-    void countResults(searchSerial);
-    await loadNextPage(true);
-  }
-
   // Local Omarchy layer: the count of a search the statistics endpoint can count (a place, a description, OCR text),
   // or of a smart search when the server cuts its ranking off at a distance (smartSearchHasCutoff); without that a
   // smart search ranks every photo, so its count is what has loaded, with a + while more follow
   const countResults = async (serial: number) => {
-    const terms = { visibility: AssetVisibility.Timeline, ...searchTerms };
+    const countTerms = { visibility: AssetVisibility.Timeline, ...searchTerms };
     const smart = ('query' in searchTerms || 'queryAssetId' in searchTerms) && smartSearchEnabled;
     if (smart && !featureFlagsManager.value.smartSearchHasCutoff) {
       return;
     }
     try {
-      const total = smart ? await countSmartSearchResults(terms, { language: $lang }) : await countSearchResults(terms);
+      const total = smart
+        ? await countSmartSearchResults(countTerms, { language: $lang })
+        : await countSearchResults(countTerms);
       if (serial === searchSerial) {
         searchTotal = total;
       }
@@ -268,51 +293,12 @@
     }
   };
 
-  // eslint-disable-next-line svelte/valid-prop-names-in-kit-pages
-  export const loadNextPage = async (force?: boolean) => {
-    if (!hasSearch || !nextPage || (isLoading && !force)) {
-      return;
-    }
-    const serial = searchSerial;
-    isLoading = true;
-
-    const searchDto: SearchTerms = { page: nextPage, withExif: true, ...searchTerms };
-
-    try {
-      const { albums, assets } =
-        ('query' in searchDto || 'queryAssetId' in searchDto) && config.machineLearning.clip.enabled
-          ? await searchSmart({
-              smartSearchDto: { visibility: AssetVisibility.Timeline, ...searchDto, language: $lang },
-            })
-          : await searchAssets({ metadataSearchDto: { visibility: AssetVisibility.Timeline, ...searchDto } });
-
-      // Local Omarchy layer: a search refined since this one was asked has cleared the results for its own
-      if (serial !== searchSerial) {
-        return;
-      }
-      searchResultAlbums.push(...albums.items);
-      searchResultAssets.push(...assets.items);
-
-      nextPage = Number(assets.nextPage) || 0;
-    } catch (error) {
-      if (serial !== searchSerial) {
-        return;
-      }
-      loadFailed = true;
-      handleError(error, $t('loading_search_results_failed'));
-    } finally {
-      if (serial === searchSerial) {
-        isLoading = false;
-      }
-    }
-  };
-
   // Local Omarchy layer: the field's search, run in place: its text in the mode beside it, with the chips' terms kept.
   // The same search again (Enter on an unchanged field) runs it again.
   const search = async (text: string, searchMode: TextSearchMode) => {
     const next = withSearchModeText(terms, searchMode, text);
     if (Route.search(next) === Route.search(terms)) {
-      await onSearchQueryUpdate();
+      reloadResults();
       return;
     }
     assetMultiSelectManager.clear();
@@ -331,10 +317,10 @@
   // Local Omarchy layer: the number of results, in data type: exact once every page has loaded or when the search can
   // be counted, otherwise what has loaded so far with a + (a smart search ranks every photo, best match first)
   const resultCount = $derived.by(() => {
-    if (!hasSearch || loadFailed || (isLoading && searchResultAssets.length === 0)) {
+    if (!hasSearch || resultsQuery.isError || (resultsQuery.isLoading && searchResultAssets.length === 0)) {
       return;
     }
-    if (!nextPage) {
+    if (!resultsQuery.hasNextPage) {
       return { count: searchResultAssets.length, exact: true };
     }
     if (searchTotal !== undefined) {
@@ -364,7 +350,6 @@
       language: $lang,
     });
   };
-
   function getHumanReadableDate(dateString: string) {
     const date = parseUtcDate(dateString).startOf('day');
     return date.toLocaleString(
@@ -413,7 +398,7 @@
           return scopedPersonNames.get(personId) || $t('no_name');
         }
 
-        const person = await getPerson({ id: personId });
+        const person = await queryClient.query(getPersonQuery(personId));
 
         if (person.name === '') {
           return $t('no_name');
@@ -432,7 +417,7 @@
     }
     const tagNames = await Promise.all(
       tagIds.map(async (tagId) => {
-        const tag = await getTagById({ id: tagId });
+        const tag = await queryClient.query(getTagByIdQuery(tagId));
 
         return tag.value;
       }),
@@ -459,7 +444,7 @@
   // TODO: add back in opposite case
   const onAssetsUnarchive = (assets: TimelineAsset[]) => {
     if (terms.visibility === AssetVisibility.Archive) {
-      removeResults(assets.map((asset) => asset.id));
+      removeResults(assets.map(({ id }) => id));
     }
   };
 
@@ -483,7 +468,7 @@
   });
 </script>
 
-<OnEvents {onAlbumAddAssets} {onAssetsArchive} {onAssetsUnarchive} />
+<OnEvents {onAlbumAddAssets} {onAssetsArchive} {onAssetsUnarchive} {onAssetsUpdate} />
 
 <!-- Local Omarchy layer: every result into an album or a Space, right beside the count it adds (in the bar, or under it
      with the count on a narrow bar): it stood at the end of the chips row, some 1,700px from the count on the AORUS.
@@ -644,21 +629,23 @@
         onEndReached={loadNextPage}
         showArchiveIcon={true}
         {viewport}
-        onReload={onSearchQueryUpdate}
+        onReload={reloadResults}
+        onAssetChange={replaceResult}
+        onAssetRemove={(id) => removeResults([id])}
         slidingWindowOffset={searchResultsElement?.offsetTop ?? 0}
         enableGrouping
         scrollElement={scroller}
       />
-    {:else if loadFailed}
+    {:else if resultsQuery.isError}
       <div class="ws-empty" data-testid="search-failed">
         <h2 class="ws-empty-title">{$t('loading_search_results_failed')}</h2>
         <div class="ws-empty-actions">
-          <button type="button" class="ws-empty-action" onclick={() => void onSearchQueryUpdate()}>
+          <button type="button" class="ws-empty-action" onclick={() => reloadResults()}>
             {$t('retry')}
           </button>
         </div>
       </div>
-    {:else if !isLoading}
+    {:else if !resultsQuery.isLoading}
       <div class="ws-empty" data-testid="search-no-results">
         <h2 class="ws-empty-title">{$t('no_results')}</h2>
         <p class="ws-empty-body">{$t('no_results_description')}</p>
@@ -673,7 +660,7 @@
       </div>
     {/if}
 
-    {#if isLoading}
+    {#if resultsQuery.isLoading || resultsQuery.isFetchingNextPage}
       <div class="flex items-center justify-center py-16">
         <LoadingSpinner size="giant" />
       </div>
@@ -690,8 +677,8 @@
   {onFavorite}
   {onArchive}
   onVisibilitySet={handleSetVisibility}
-  {onAssetDelete}
-  onUndoDelete={onSearchQueryUpdate}
+  onAssetDelete={removeResults}
+  onUndoDelete={reloadResults}
 />
 
 {#if assetMultiSelectManager.selectionActive}
@@ -709,9 +696,9 @@
       onclick={handleSelectAll}
     />
     <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-    <span class="ws-primary-action ws-select-labelled contents"
-      ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-    >
+    <span class="ws-primary-action ws-select-labelled contents">
+      <ActionButton action={Actions.AddToAlbum} type="button" />
+    </span>
     <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} {onFavorite} />
 
     {#if assetMultiSelectManager.isAllUserOwned}
@@ -723,13 +710,13 @@
         <ActionMenuItem action={Actions.AddToAlbum} />
         <DownloadAction menuItem />
         <RotateAction />
-        <ChangeDate menuItem />
-        <ChangeDescription menuItem />
-        <ChangeLocation menuItem />
+        <ActionMenuItem action={Actions.ChangeDate} />
+        <ActionMenuItem action={Actions.ChangeDescription} />
+        <ActionMenuItem action={Actions.ChangeLocation} />
         <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} {onArchive} />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <ActionMenuItem action={Actions.Tag} />
-        <DeleteAssets menuItem {onAssetDelete} onUndoDelete={onSearchQueryUpdate} />
+        <DeleteAssetsAction menuItem onAssetDelete={removeResults} onUndoDelete={reloadResults} />
         <hr />
         <ActionMenuItem action={Actions.RegenerateThumbnailJob} />
         <ActionMenuItem action={Actions.RefreshMetadataJob} />

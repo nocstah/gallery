@@ -1,14 +1,12 @@
 <script lang="ts">
-  import { shortcut } from '#lib/actions/shortcut.ts';
-  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { updateAssetMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
   import { applyContextualFilter } from '#lib/utils/filter-target.ts';
-  import { handleError } from '#lib/utils/handle-error.ts';
   import { descriptionDone } from '#lib/utils/undoable.ts';
-  import { updateAsset, type AssetResponseDto } from '@immich/sdk';
-  import { IconButton, Textarea } from '@immich/ui';
+  import type { AssetResponseDto } from '@immich/sdk';
+  import { IconButton, Textarea, shortcut } from '@immich/ui';
   import { mdiFilterOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
-  import { fromAction } from 'svelte/attachments';
 
   interface Props {
     asset: AssetResponseDto;
@@ -40,15 +38,18 @@
     if (description === currentDescription) {
       return;
     }
-    try {
-      await updateAsset({ id: asset.id, updateAssetDto: { description } });
-      // Local Omarchy layer: the toast gains an Undo, kept in the bar's undo history too (utils/undoable); the open
-      // photo learns its new words, so the next change (or its undo) starts from them rather than the first ones
-      descriptionDone(asset, currentDescription);
-      eventManager.emit('AssetUpdate', { ...asset, exifInfo: { ...asset.exifInfo, description } });
-    } catch (error) {
-      handleError(error, $t('cannot_update_the_description'));
-    }
+    await executeMutation(
+      () =>
+        updateAssetMutation({
+          error: { toast: 'cannot_update_the_description' },
+        }),
+      [{ id: asset.id, updateAssetDto: { description: description || null } }],
+      {
+        // Local Omarchy layer: the toast gains an Undo, kept in the bar's undo history too (utils/undoable); the open
+        // photo learns its new words through updateAssetMutation's AssetUpdate event
+        onSuccess: () => descriptionDone(asset, currentDescription),
+      },
+    );
   };
 </script>
 
@@ -78,10 +79,10 @@
         onfocusout={handleFocusOut}
         placeholder={$t('add_a_description')}
         data-testid="autogrow-textarea"
-        {@attach fromAction(shortcut, () => ({
+        {@attach shortcut({
           shortcut: { key: 'Enter', ctrl: true },
           onShortcut: (e) => e.currentTarget.blur(),
-        }))}
+        })}
       />
     </div>
     {@render filterButton()}

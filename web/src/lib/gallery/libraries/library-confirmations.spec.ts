@@ -68,7 +68,7 @@ afterEach(() => {
 
 const asked = () =>
   mocks.showDialog.mock.calls.map((call) => (call as unknown[])[0] as { title?: string; prompt?: string });
-const run = (action: ActionItem) => action.onAction({ action, event: new Event('click') });
+const run = (action: ActionItem) => action.onAction?.({ action, event: new Event('click') });
 
 describe('emptying the trash', () => {
   it('names the library in its question outside Main', async () => {

@@ -72,9 +72,9 @@ const unique = <T>(values: Iterable<T>) => [...new Set(values)];
 
 export const toFeedPerson = (user: UserResponseDto): FeedPerson => ({
   id: user.id,
-  name: user.name,
+  name: user.name ?? '',
   email: user.email,
-  profileImagePath: user.profileImagePath,
+  profileImagePath: user.profileImagePath ?? '',
   avatarColor: user.avatarColor,
   profileChangedAt: user.profileChangedAt,
 });

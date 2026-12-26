@@ -15,5 +15,6 @@ export const albumFactory = Sync.makeFactory<AlbumResponseDto>({
   albumUsers: Sync.each(() => [{ user: userFactory.build(), role: AlbumUserRole.Owner }]),
   hasSharedLink: false,
   isActivityEnabled: true,
+  isPinned: false,
   order: AssetOrder.Desc,
 });

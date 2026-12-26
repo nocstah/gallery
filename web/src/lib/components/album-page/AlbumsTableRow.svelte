@@ -8,7 +8,7 @@
   import { locale } from '#lib/stores/preferences.store.ts';
   import { AlbumUserRole, type AlbumResponseDto } from '@immich/sdk';
   import { Icon, menuManager } from '@immich/ui';
-  import { mdiEyeOffOutline, mdiShareVariantOutline } from '@mdi/js';
+  import { mdiEyeOffOutline, mdiPin, mdiShareVariantOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
 
@@ -20,9 +20,9 @@
 
   let contextMenuAnchor: HTMLDivElement | undefined = $state();
   const items = $derived.by(() => {
-    const { Edit, Pin, MoveToFolder, Merge, ToggleTimeline, Share, Download, MakeBook, Leave, Delete } =
+    const { Edit, Pin, PinAlbum, MoveToFolder, Merge, ToggleTimeline, Share, Download, MakeBook, Leave, Delete } =
       getAlbumActions($t, album);
-    return [Edit, Pin, MoveToFolder, Merge, ToggleTimeline, Share, Download, MakeBook, Leave, Delete];
+    return [Edit, Pin, PinAlbum, MoveToFolder, Merge, ToggleTimeline, Share, Download, MakeBook, Leave, Delete];
   });
 
   const dateLocaleString = (dateString: string) => {
@@ -61,6 +61,9 @@
               values: { user: album.albumUsers[0].user.name },
             })}
       />
+    {/if}
+    {#if album.isPinned}
+      <Icon icon={mdiPin} size="16" class="ms-1 inline opacity-70" title={$t('pinned_album')} />
     {/if}
     {#if albumFolders.hiddenFromTimeline(album.id)}
       <!-- Local Omarchy layer: said in words, not only an icon ("a better visual indicator") -->

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { marqueeSelect } from '#lib/actions/marquee-select.ts';
+  import AssetViewerEvents from '#lib/components/AssetViewerEvents.svelte';
   import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
   import Month from '#lib/components/timeline/Month.svelte';
   import Scrubber from '#lib/components/timeline/Scrubber.svelte';
@@ -9,7 +10,6 @@
   import TimelineRepresentativeBuckets from '#lib/components/timeline/TimelineRepresentativeBuckets.svelte';
   import TimelineKeyboardActions from '#lib/components/timeline/actions/TimelineKeyboardActions.svelte';
   import { focusAsset } from '#lib/components/timeline/actions/focus-actions.ts';
-  import { AssetAction } from '#lib/constants.ts';
   import HotModuleReload from '#lib/elements/HotModuleReload.svelte';
   import Portal from '#lib/elements/Portal.svelte';
   import Skeleton from '#lib/elements/Skeleton.svelte';
@@ -17,6 +17,7 @@
   import { retryOnAnimationFrames, scrollTimelineToTemporalAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
   import { stackExpandManager } from '#lib/managers/stack-expand-manager.svelte.ts';
   import { attachThumbnailZoom, thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
@@ -33,6 +34,8 @@
     ViewportTopMonth,
   } from '#lib/managers/timeline-manager/types.ts';
   import { assetsSnapshot } from '#lib/managers/timeline-manager/utils.svelte.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { queryClient } from '#lib/queries/client.ts';
   import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { lang } from '#lib/stores/preferences.store.ts';
@@ -41,9 +44,15 @@
   import { markTimelineColumn } from '#lib/theme/chrome.svelte.ts';
   import { isAssetViewerRoute, navigate } from '#lib/utils/navigation.ts';
   import { markRevealed, takeReveal, takeRevealClick, type Reveal } from '#lib/utils/reveal.ts';
-  import { getTimes, type ScrubberListener } from '#lib/utils/timeline-util.ts';
+  import { getTimes, toTimelineAsset, type ScrubberListener } from '#lib/utils/timeline-util.ts';
   import type { ActivatableTimelineBucket } from '#lib/utils/timeline-zoom-navigation.ts';
-  import { AssetVisibility, type AlbumResponseDto, type PersonResponseDto, type UserResponseDto } from '@immich/sdk';
+  import {
+    AssetVisibility,
+    type AlbumResponseDto,
+    type AssetResponseDto,
+    type PersonResponseDto,
+    type UserResponseDto,
+  } from '@immich/sdk';
   import { DateTime } from 'luxon';
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import type { UpdatePayload } from 'vite';
@@ -60,7 +69,6 @@
     timelineManager?: TimelineManager;
     options?: TimelineManagerOptions;
     assetInteraction: AssetMultiSelectManager;
-    removeAction?: AssetAction.UNARCHIVE | AssetAction.ARCHIVE | AssetAction.SET_VISIBILITY_TIMELINE | null;
     withStacked?: boolean;
     showArchiveIcon?: boolean;
     isShared?: boolean;
@@ -114,10 +122,9 @@
     isSelectionMode = false,
     singleSelect = false,
     enableRouting,
-    timelineManager = $bindable(),
+    timelineManager: boundTimelineManager = $bindable(),
     options,
     assetInteraction,
-    removeAction = null,
     withStacked = false,
     showArchiveIcon = false,
     isShared = false,
@@ -127,7 +134,7 @@
     spaceId,
     space,
     onSelect = () => {},
-    onEscape = () => {},
+    onEscape = () => assetInteraction.clear(),
     onScroll,
     onTimelineBucketActivate,
     bucketAction,
@@ -144,11 +151,18 @@
     onThumbnailClick,
   }: Props = $props();
 
-  const ownManager = new TimelineManager();
-  timelineManager = ownManager;
-  // Not the bound prop: on a remount the parent's binding already holds the next instance's manager.
-  onDestroy(() => ownManager.destroy());
+  const timelineManager = new TimelineManager();
+  boundTimelineManager = timelineManager;
+  onDestroy(() => timelineManager.destroy());
   $effect(() => options && void timelineManager.updateOptions(options));
+
+  const onAssetReturn = async (asset: AssetResponseDto) => {
+    timelineManager.upsertAssets([toTimelineAsset(asset)]);
+    assetViewerManager.setAsset(
+      await queryClient.query(getAssetInfoQuery({ ...authManager.params, id: asset.id, spaceId })),
+    );
+    await navigate({ targetRoute: 'current', assetId: asset.id });
+  };
 
   let scrollableElement: HTMLElement | undefined = $state();
   let invisible = $state(true);
@@ -406,25 +420,21 @@
     // Local Omarchy layer: Show in Photos (utils/reveal) came here to select a photo
     const reveal = takeReveal(scrollTarget);
     const scrolled = scrollTarget ? await scrollAndLoadAsset(scrollTarget) : false;
+    if (!scrolled && !temporalAnchor) {
+      // Gallery (#625): a pending temporal anchor owns the scroll position; running this fallback while it is pending
+      // lands the user at lastVisibleScrollTop (0 on a fresh mount) before the anchor resolves.
+      timelineManager.scrollTo(scrollTarget ? lastVisibleScrollTop : 0);
+    }
+
+    invisible = false;
+
     if (scrolled && scrollTarget) {
       await tick();
       focusAsset(scrollTarget);
       if (reveal) {
         await selectRevealed(reveal);
       }
-    } else if (scrollTarget) {
-      if (!temporalAnchor) {
-        // A pending temporal anchor owns the scroll position; running the routing fallback here
-        // lands the user at lastVisibleScrollTop (0 on a fresh mount) before the anchor resolves.
-        timelineManager.scrollTo(lastVisibleScrollTop);
-      }
-    } else if (!temporalAnchor) {
-      // Same guard as above (#625): a pending temporal anchor owns the scroll position, so the
-      // routing scroll-to-top fallback must not run here either while it is still pending.
-      timelineManager.scrollTo(0);
     }
-
-    invisible = false;
   };
 
   // Local Omarchy layer: the photo Show in Photos came for is selected, ready to act on; one folded under its stack's
@@ -456,6 +466,12 @@
   // The layout sets `display: none` on this subtree while the viewer is open.
   // Browsers drop the scroll offset of a hidden element.
   let lastVisibleScrollTop = 0;
+
+  const setTopSectionHeight = (height: number) => {
+    if (!assetViewerManager.isViewing) {
+      timelineManager.topSectionHeight = height;
+    }
+  };
 
   // beforeNavigate is only called AFTER a svelte route has already been loaded
   // and a new route is being navigated to. It will never be called on direct
@@ -824,6 +840,8 @@
   }}
 />
 
+<AssetViewerEvents {onAssetReturn} />
+
 <!-- Local Omarchy layer: the grouping and the page's way to change it, for O (the Years overview and back) -->
 <TimelineKeyboardActions
   scrollToAsset={(asset) => scrollToAsset(asset) ?? false}
@@ -892,7 +910,7 @@
          hang below it (the person page's name-suggestion dropdown, #878) were painted under the
          day-title row and lost its clicks; their own z-index can't help, being trapped in here. -->
     <section
-      bind:clientHeight={timelineManager.topSectionHeight}
+      bind:clientHeight={null, setTopSectionHeight}
       class:invisible
       data-testid="timeline-top-section"
       style:position="absolute"
@@ -1033,17 +1051,7 @@
 
 <Portal target="body">
   {#if assetViewerManager.isViewing}
-    <TimelineAssetViewer
-      bind:invisible
-      {timelineManager}
-      {removeAction}
-      {withStacked}
-      {isShared}
-      {album}
-      {person}
-      {spaceId}
-      {space}
-    />
+    <TimelineAssetViewer bind:invisible {timelineManager} {withStacked} {isShared} {album} {person} {spaceId} {space} />
   {/if}
 </Portal>
 

@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Readable } from 'node:stream';
-import sanitize from 'sanitize-filename';
 import { isDiskPath } from 'src/backends/disk-storage.backend.js';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { isEditedOnly, type AuthDto } from 'src/dtos/auth.dto.js';
@@ -16,7 +15,7 @@ import type { ImmichReadStream } from 'src/repositories/storage.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { getAlbumSpaceIds } from 'src/utils/album-space-ids.js';
 import { HumanReadableSize } from 'src/utils/bytes.js';
-import { getContentDispositionHeader, getFileNameWithoutExtension, getFilenameExtension } from 'src/utils/file.js';
+import { getContentDispositionHeader, getDownloadFile } from 'src/utils/file.js';
 import { getPreferences } from 'src/utils/preferences.js';
 
 class LazyS3Readable extends Readable {
@@ -111,7 +110,7 @@ export class DownloadService extends BaseService {
 
     const addToArchive = ({ id, size }: { id: string; size: number | null }) => {
       archive.assetIds.push(id);
-      archive.size += Number(size || 0);
+      archive.size += size || 0;
 
       if (archive.size <= targetSize) {
         return;
@@ -156,6 +155,8 @@ export class DownloadService extends BaseService {
   async downloadArchive(auth: AuthDto, dto: DownloadArchiveDto): Promise<ImmichReadStream & { abort: () => void }> {
     await this.requireAccess({ auth, permission: Permission.AssetDownload, ids: dto.assetIds });
 
+    const config = await this.getConfig({ withCache: true });
+
     const edited = isEditedOnly(auth, dto.edited);
     const zip = this.storageRepository.createZipStream();
     const assets = await this.assetRepository.getForOriginals(dto.assetIds, edited);
@@ -169,10 +170,7 @@ export class DownloadService extends BaseService {
         continue;
       }
 
-      const { originalPath, editedPath, originalFileName } = asset;
-
-      const name = getFileNameWithoutExtension(sanitize(originalFileName) || 'unnamed');
-      const extension = getFilenameExtension(editedPath || originalPath);
+      const { path, name, extension } = getDownloadFile(asset, config);
       let filename = name + extension;
 
       const count = paths[filename] || 0;
@@ -181,7 +179,7 @@ export class DownloadService extends BaseService {
         filename = `${name}+${count}${extension}`;
       }
 
-      let filePath = editedPath || originalPath;
+      let filePath = path;
 
       if (isDiskPath(filePath)) {
         // Disk asset — resolve symlinks and add by path

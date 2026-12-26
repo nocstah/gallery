@@ -1302,12 +1302,13 @@ void main() {
         ]);
         // A personal (classic) album that also contains the asset. remote_album_asset
         // has FKs to remote_album AND remote_asset, so both must exist first.
-        await sut.updateAlbumsV2([
-          SyncAlbumV2(
+        await sut.updateAlbumsV3([
+          SyncAlbumV3(
             id: 'classic-album-1',
             name: 'Classic',
             description: '',
             isActivityEnabled: true,
+            isPinned: false,
             order: AssetOrder.asc,
             thumbnailAssetId: null,
             createdAt: DateTime(2026, 6, 1),
@@ -1646,12 +1647,13 @@ void main() {
 
     test('keeps an asset reachable via remote_album_asset (classic album)', () async {
       await sut.updateAssetsV1([foreignAsset(id: 'classic', checksum: 'c1')]);
-      await sut.updateAlbumsV2([
-        SyncAlbumV2(
+      await sut.updateAlbumsV3([
+        SyncAlbumV3(
           id: 'classic-album',
           name: 'Classic',
           description: '',
           isActivityEnabled: true,
+          isPinned: false,
           order: AssetOrder.asc,
           thumbnailAssetId: null,
           createdAt: DateTime(2026, 6, 1),
@@ -2535,6 +2537,68 @@ void main() {
       expect((await row('known2')).groupDate, '2024-01-01');
       final freshV2 = await row('fresh2');
       expect(freshV2.groupDate, timelineGroupDate(freshV2.createdAt.toLocal()));
+    });
+  });
+
+  group('SyncStreamRepository - resetAssetOcrV1()', () {
+    test('removes all OCR rows and leaves remote assets', () async {
+      await sut.updateUsersV1([_createUser()]);
+      final known1 = _createAsset(
+        id: 'known1',
+        checksum: 'AAA',
+        fileName: 'a.jpg',
+        localDateTime: DateTime(2024, 1, 5),
+      );
+      final known2 = _createAsset(
+        id: 'known2',
+        checksum: 'BBB',
+        fileName: 'b.jpg',
+        localDateTime: DateTime(2024, 1, 6),
+      );
+      await sut.updateAssetsV1([known1, known2]);
+
+      await sut.updateAssetOcrV1([
+        SyncAssetOcrV1(
+          assetId: known1.id,
+          boxScore: 0.9,
+          id: 'ocr-1',
+          isVisible: true,
+          text: 'this text',
+          textScore: 0.9,
+          x1: 1,
+          x2: 2,
+          x3: 3,
+          x4: 4,
+          y1: 1,
+          y2: 2,
+          y3: 3,
+          y4: 4,
+        ),
+        SyncAssetOcrV1(
+          assetId: known2.id,
+          boxScore: 0.8,
+          id: 'ocr-2',
+          isVisible: false,
+          text: 'this text again',
+          textScore: 0.8,
+          x1: 1,
+          x2: 2,
+          x3: 3,
+          x4: 4,
+          y1: 1,
+          y2: 2,
+          y3: 3,
+          y4: 4,
+        ),
+      ]);
+      final filledTable = await db.assetOcrEntity.select().get();
+      expect(filledTable, hasLength(2));
+
+      await sut.resetAssetOcrV1();
+      final emptyTable = await db.assetOcrEntity.select().get();
+      expect(emptyTable, isEmpty);
+      final remoteAssetRows = await db.remoteAssetEntity.select().get();
+      expect(remoteAssetRows, hasLength(2));
     });
   });
 }

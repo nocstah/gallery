@@ -2,10 +2,11 @@
   import { vaultEdition } from '#lib/gallery/edition.ts';
   import { localizeCountry } from '#lib/gallery/utils/country-names.ts';
   import GeolocationPointPickerModal from '#lib/modals/GeolocationPointPickerModal.svelte';
+  import { updateAssetMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
   import { applyContextualFilter, buildContextualMapUrl } from '#lib/utils/filter-target.ts';
-  import { handleError } from '#lib/utils/handle-error.ts';
   import { beforeChange, placesDone } from '#lib/utils/undoable.ts';
-  import { updateAsset, type AssetResponseDto } from '@immich/sdk';
+  import type { AssetResponseDto } from '@immich/sdk';
   import { Icon, IconButton, modalManager } from '@immich/ui';
   import { mdiMapMarkerOutline, mdiMapOutline, mdiPencil } from '@mdi/js';
   import { locale, t } from 'svelte-i18n';
@@ -50,17 +51,18 @@
       return;
     }
 
-    try {
-      // Local Omarchy layer: the place as it was, so the change can be undone (utils/undoable)
-      const before = await beforeChange([asset.id]);
-      asset = await updateAsset({
-        id: asset.id,
-        updateAssetDto: { latitude: point.lat, longitude: point.lng },
-      });
-      placesDone([asset.id], before);
-    } catch (error) {
-      handleError(error, $t('errors.unable_to_change_location'));
-    }
+    // Local Omarchy layer: the place as it was, so the change can be undone (utils/undoable)
+    const before = await beforeChange([asset.id]);
+    await executeMutation(
+      () => updateAssetMutation({ error: { toast: 'errors.unable_to_change_location' } }),
+      [{ id: asset.id, updateAssetDto: { latitude: point.lat, longitude: point.lng } }],
+      {
+        onSuccess: (response) => {
+          asset = response;
+          placesDone([asset.id], before);
+        },
+      },
+    );
   };
 </script>
 

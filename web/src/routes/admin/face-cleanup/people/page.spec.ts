@@ -2,6 +2,7 @@ import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { Route } from '#lib/route.ts';
 import { manualReviewOwnerId } from '#lib/stores/face-cleanup-manual-review.store.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 import { UserAvatarColor, getFaceRepairOwnerPeople, type FaceRepairOwnerPeopleResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
@@ -169,7 +170,7 @@ describe('+page.svelte (manual face-cleanup people browser)', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    authManager.reset();
+    resetAuth();
   });
 
   // ---- 1. owner selector lists users from the load data ----

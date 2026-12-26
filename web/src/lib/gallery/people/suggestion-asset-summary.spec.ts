@@ -1,14 +1,9 @@
 import { faceSuggestionContextExpanded as expanded } from '#lib/gallery/people/face-suggestion-context.store.ts';
 import SuggestionAssetSummary from '#lib/gallery/people/suggestion-asset-summary.svelte';
 import { get } from 'svelte/store';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 import { page, userEvent } from 'vitest/browser';
-
-vi.mock('svelte-i18n', () => ({
-  t: { subscribe: (run: (f: (k: string) => string) => void) => (run((k) => k), () => {}) },
-  locale: { subscribe: (run: (v: string) => void) => (run('en-US'), () => {}) },
-}));
 
 const ASSET_ID = 'aaaaaaaa-0000-4000-8000-000000000001';
 const SPACE_ID = 'bbbbbbbb-0000-4000-8000-000000000002';

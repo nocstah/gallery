@@ -15,6 +15,7 @@ export const sharedSpaceLinkedAlbumFactory = Sync.makeFactory<SharedSpaceLinkedA
   shared: false,
   hasSharedLink: false,
   isActivityEnabled: true,
+  isPinned: false,
   order: AssetOrder.Desc,
   ownerId: Sync.each(() => faker.string.uuid()),
   showInTimeline: true,

@@ -5,7 +5,6 @@
   // goes where an inspector asks, and Shift+I opens the inspector or closes it (it opens one only where there is a
   // second screen to put it on, inspectorFits: not on a phone or a touch-first tablet). While no inspector listens,
   // the viewer and the selection are not even watched.
-  import { shortcut } from '#lib/actions/shortcut.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -15,6 +14,7 @@
     subjectOfAsset,
     subjectOfTimelineAsset,
   } from '#lib/managers/inspector-link.svelte.ts';
+  import { shortcut } from '@immich/ui';
   import { untrack } from 'svelte';
   import { goto } from '$app/navigation';
 
@@ -57,7 +57,7 @@
 </script>
 
 <svelte:document
-  use:shortcut={{
+  {@attach shortcut({
     shortcut: { key: 'i', shift: true },
     onShortcut: () => {
       // an open inspector always closes; a new one opens only where it has a screen of its own to go on
@@ -65,5 +65,5 @@
         inspectorFeed.toggle();
       }
     },
-  }}
+  })}
 />

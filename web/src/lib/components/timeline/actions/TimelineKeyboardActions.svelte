@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { shortcuts, type ShortcutOptions } from '#lib/actions/shortcut.ts';
   import {
     focusAsset,
     setFocusToAsset as setFocusAssetInit,
@@ -20,7 +19,7 @@
   import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
   import NavigateToDateModal from '#lib/modals/NavigateToDateModal.svelte';
   import ShortcutsModal from '#lib/modals/ShortcutsModal.svelte';
-  import { toggleFavoriteAssets } from '#lib/services/asset.service.ts';
+  import { handleFavoriteAssets } from '#lib/services/asset.service.ts';
   import { handleStack } from '#lib/services/stack.service.ts';
   import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
   import { showDeleteModal } from '#lib/stores/preferences.store.ts';
@@ -31,7 +30,7 @@
   import { revealDelta, rowNeighbour, rowOf } from '#lib/utils/grid-rows.ts';
   import { holdQuickTrash, quickTrash } from '#lib/utils/quick-trash.ts';
   import { AssetVisibility, type AlbumResponseDto } from '@immich/sdk';
-  import { isModalOpen, modalManager } from '@immich/ui';
+  import { modalManager, shortcuts, type ShortcutOptions } from '@immich/ui';
   import { tick } from 'svelte';
 
   type Props = {
@@ -84,7 +83,7 @@
 
   // Local Omarchy layer: Shift + middle-click trashes the tile under the pointer (lib/utils/quick-trash.ts)
   const onQuickTrash = (event: MouseEvent) => {
-    if (assetViewerManager.isViewing || isModalOpen()) {
+    if (assetViewerManager.isViewing || modalManager.isOpen()) {
       return;
     }
     quickTrash(
@@ -106,10 +105,11 @@
   };
 
   const toggleFavoriteSelected = async () => {
-    const allAssets = assetInteraction.assets;
-    const isFavorite = allAssets.some((a) => !a.isFavorite);
-    const assetsToUpdate = allAssets.filter((asset) => asset.isFavorite !== isFavorite);
-    await toggleFavoriteAssets(assetsToUpdate, isFavorite);
+    const assets = assetInteraction.assets;
+    await handleFavoriteAssets(
+      assets,
+      assets.some((asset) => !asset.isFavorite),
+    );
     assetInteraction.clear();
   };
 
@@ -289,7 +289,7 @@
   };
 
   const shortcutList = $derived.by(() => {
-    if (searchStore.isSearchEnabled || assetViewerManager.isViewing || isModalOpen()) {
+    if (searchStore.isSearchEnabled || assetViewerManager.isViewing || modalManager.isOpen()) {
       return [];
     }
 
@@ -342,9 +342,5 @@
   });
 </script>
 
-<svelte:document
-  onselectstart={onSelectStart}
-  use:shortcuts={shortcutList}
-  onmousedowncapture={holdQuickTrash}
-  onauxclickcapture={onQuickTrash}
-/>
+<svelte:window onselectstart={onSelectStart} {@attach shortcuts(shortcutList)} />
+<svelte:document onmousedowncapture={holdQuickTrash} onauxclickcapture={onQuickTrash} />

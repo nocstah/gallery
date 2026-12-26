@@ -1,18 +1,13 @@
 import { vaultFeatures } from '#lib/gallery/edition.ts';
-import { eventManager } from '#lib/managers/event-manager.svelte.ts';
-import { getServerFeatures, type ServerFeaturesDto } from '@immich/sdk';
+import { queryClient } from '#lib/queries/client.ts';
+import { getServerFeaturesQuery } from '#lib/queries/server-info.query.ts';
+import type { ServerFeaturesDto } from '@immich/sdk';
 
 class FeatureFlagsManager {
   #value?: ServerFeaturesDto = $state();
 
-  constructor() {
-    eventManager.on({
-      SystemConfigUpdate: () => void this.#loadFeatureFlags(),
-    });
-  }
-
   async init() {
-    await this.#loadFeatureFlags();
+    this.#value = vaultFeatures(await queryClient.query(getServerFeaturesQuery())); // Local Omarchy layer: gallery/edition
   }
 
   get value() {
@@ -30,10 +25,6 @@ class FeatureFlagsManager {
   */
   get valueOrUndefined(): ServerFeaturesDto | undefined {
     return this.#value;
-  }
-
-  async #loadFeatureFlags() {
-    this.#value = vaultFeatures(await getServerFeatures()); // Local Omarchy layer: gallery/edition
   }
 }
 

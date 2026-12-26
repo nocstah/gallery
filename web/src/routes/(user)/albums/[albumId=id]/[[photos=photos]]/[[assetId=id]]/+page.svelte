@@ -34,19 +34,16 @@
   import SelectionGroup from '#lib/components/timeline/SelectionGroup.svelte';
   import TileContextMenu from '#lib/components/timeline/TileContextMenu.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import RotateAction from '#lib/components/timeline/actions/RotateAction.svelte';
-  import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SpecialAlbumAction from '#lib/components/timeline/actions/SpecialAlbumAction.svelte';
   import { AlbumPageViewMode } from '#lib/constants.ts';
   import LinkAlbumToSpaceMenuOption from '#lib/gallery/LinkAlbumToSpaceMenuOption.svelte';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import { vaultEdition } from '#lib/gallery/edition.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import AlbumStackBulkActions from '#lib/gallery/stack/AlbumStackBulkActions.svelte';
@@ -54,7 +51,6 @@
   import AlbumStackMenuOptions from '#lib/gallery/stack/AlbumStackMenuOptions.svelte';
   import { albumStackPreferences } from '#lib/gallery/stack/album-stack-preferences.svelte.ts';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
-  import { activityManager } from '#lib/managers/activity-manager.svelte.ts';
   import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -62,6 +58,7 @@
   import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { registerAlbumContext, registerSelectionContext } from '#lib/managers/command-context-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
+  import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
   import { offeredSpecialAlbums, specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type {
@@ -71,12 +68,19 @@
   } from '#lib/managers/timeline-manager/types.ts';
   import SearchAddAllToCollectionModal from '#lib/modals/SearchAddAllToCollectionModal.svelte';
   import {
+    createActivityMutation,
+    deleteActivityMutation,
+    getActivityStatisticsQuery,
+    getMyLikeQuery,
+    invalidateActivities,
+  } from '#lib/queries/activity.query.ts';
+  import {
     deleteAlbumMutation,
     getAlbumInfoQuery,
     invalidateAlbum,
     updateAlbumInfoMutation,
   } from '#lib/queries/album.query.ts';
-  import { createPreloadedQuery, executeMutation } from '#lib/queries/client.ts';
+  import { createPreloadedQuery, createQuery, executeMutation } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAlbumActions, getAlbumAssetsActions, isAlbumEditor, isAlbumOwner } from '#lib/services/album.service.ts';
@@ -94,7 +98,6 @@
   import { filterStateToSearchTerms } from '#lib/utils/filter-search-terms.ts';
   import { buildFilterStateUrl, isFilterStateUrlUnchanged, withoutAtParam } from '#lib/utils/filter-target.ts';
   import { decodeFilterParams } from '#lib/utils/filter-url.ts';
-  import { handleError } from '#lib/utils/handle-error.ts';
   import { isAlbumsRoute, navigate, type AssetGridRouteSearchParams } from '#lib/utils/navigation.ts';
   import { handlePhotosRemoveFilter } from '#lib/utils/photos-filter-options.ts';
   import { quickTrashInAlbum, takeOutOfAlbum } from '#lib/utils/quick-trash.ts';
@@ -120,8 +123,8 @@
   import {
     AlbumUserRole,
     AssetOrder,
+    ReactionType,
     searchSmartFacets,
-    type AlbumResponseDto,
     type AssetResponseDto,
     type AssetVisibility,
     type SmartSearchFacetsResponseDto,
@@ -140,7 +143,8 @@
     mdiPresentationPlay,
     mdiTelevisionPlay,
   } from '@mdi/js';
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { type MutationMeta } from '@tanstack/svelte-query';
+  import { onMount, untrack } from 'svelte';
   import { t } from 'svelte-i18n';
   import { MediaQuery, SvelteMap } from 'svelte/reactivity';
   import { fly } from 'svelte/transition';
@@ -150,12 +154,26 @@
 
   let { params }: PageProps = $props();
 
+  const albumQuery = createPreloadedQuery(() => getAlbumInfoQuery(params.albumId));
+  const album = $derived(albumQuery.data);
+  onResourceDelete(
+    () => `/albums/${album.id}`,
+    () => void goto(Route.albums()),
+  );
+  let viewMode: AlbumPageViewMode = $state(AlbumPageViewMode.VIEW);
+  const isShared = $derived(viewMode !== AlbumPageViewMode.SELECT_ASSETS && album.albumUsers.length > 1);
+
   const queries = {
     config: createPreloadedQuery(getUserConfigQuery),
-    album: createPreloadedQuery(() => getAlbumInfoQuery(params.albumId)),
+    activityStatistics: createQuery(() => ({
+      ...getActivityStatisticsQuery({ albumId: album.id }),
+      enabled: isShared,
+    })),
+    myLike: createQuery(() => ({ ...getMyLikeQuery({ albumId: album.id }), enabled: isShared })),
   };
   const config = $derived(queries.config.data);
-  const album = $derived(queries.album.data);
+  const commentCount = $derived(queries.activityStatistics.data?.comments ?? 0);
+  const myLike = $derived(queries.myLike.data ?? null);
   let { slideshowState, slideshowNavigation } = slideshowStore;
   let oldAt: AssetGridRouteSearchParams | null | undefined = $state();
   /**
@@ -188,13 +206,10 @@
   let searchIsLoading = $state(false);
   // Bumped to force a re-run of the current search (undo-delete restores the removed assets).
   let searchReloadToken = $state(0);
-  // Token guard for the URL $effect below. Copied in spirit from photos/…/+page.svelte: without it,
-  // our own goto() re-runs the effect, which re-runs goto(), forever. It is at-stripped because
-  // closing the asset viewer writes `?at=<assetId>` (replaceScrollTarget), which is not a filter
-  // change: re-hydrating on it is pure churn — the FilterState it would rebuild is identical, since
-  // every filter is URL-backed. Rebuilding it anyway would needlessly re-create `filters` and, with
-  // it, the timeline options object.
-  let lastHandledFilterSearch = $state(withoutAtParam(page.url.search));
+  // Token guard for the URL $effect below (plain, not $state, so recording a URL as handled from a
+  // click handler never re-runs the effect: #1386). It is at-stripped because closing the asset viewer
+  // writes `?at=<assetId>` (replaceScrollTarget), which is not a filter change.
+  let lastHandledFilterSearch = withoutAtParam(page.url.search);
   let pickerFilters = $state(createFilterState());
   let timelineGrouping = $state<TimelineGrouping>('day');
   let temporalAnchor = $state<TimelineTemporalAnchor | undefined>();
@@ -211,22 +226,23 @@
   // to a by-id fetch for an owner who is not an album user (a space contributor, say).
   $effect(() => {
     for (const { user } of album.albumUsers) {
-      albumOwnerNames.set(user.id, user.name);
+      albumOwnerNames.set(user.id, user.name ?? '');
     }
     void resolveFilterNames(albumFilters, { albumNames: albumAlbumNames, ownerNames: albumOwnerNames });
   });
-  let viewMode: AlbumPageViewMode = $state(AlbumPageViewMode.VIEW);
   let timelineManager = $state<TimelineManager>() as TimelineManager;
   let showAlbumUsers = $derived(timelineManager?.showAssetOwners ?? false);
 
   const timelineMultiSelectManager = new AssetMultiSelectManager();
 
   const handleFavorite = async () => {
-    try {
-      await activityManager.toggleLike();
-    } catch (error) {
-      handleError(error, $t('errors.cant_change_asset_favorite'));
-    }
+    const meta: MutationMeta = { error: { toast: 'errors.cant_change_asset_favorite' } };
+    await (myLike
+      ? executeMutation(() => deleteActivityMutation(meta), [{ id: myLike.id }])
+      : executeMutation(
+          () => createActivityMutation(meta),
+          [{ activityCreateDto: { albumId: album.id, type: ReactionType.Like } }],
+        ));
   };
 
   const handleStartSlideshow = async () => {
@@ -346,6 +362,7 @@
 
   const onAlbumRemoveAssets = async ({ assetIds, albumIds }: { assetIds: string[]; albumIds: string[] }) => {
     if (albumIds.includes(album.id)) {
+      await invalidateActivities({ albumId: album.id });
       await handleRemoveAssets(assetIds);
     }
   };
@@ -512,7 +529,7 @@
   const albumUsers = $derived(showAlbumUsers && containsEditors ? album.albumUsers.map(({ user }) => user) : []);
 
   $effect(() => {
-    if (!album.isActivityEnabled && activityManager.commentCount === 0) {
+    if (!album.isActivityEnabled && commentCount === 0) {
       assetViewerManager.closeActivityPanel();
     }
   });
@@ -723,24 +740,10 @@
     return isBrowseTimeline ? { ...albumOptions, grouping: timelineGrouping } : albumOptions;
   });
 
-  const isShared = $derived(viewMode !== AlbumPageViewMode.SELECT_ASSETS && album.albumUsers.length > 1);
-
-  $effect(() => {
-    if (assetViewerManager.isViewing || !isShared) {
-      return;
-    }
-
-    handlePromiseError(activityManager.init(album.id));
-  });
-
-  onDestroy(() => activityManager.reset());
-
   const isOwned = $derived(isAlbumOwner(album));
 
   let showActivityStatus = $derived(
-    album.albumUsers.length > 1 &&
-      !assetViewerManager.isViewing &&
-      (album.isActivityEnabled || activityManager.commentCount > 0),
+    album.albumUsers.length > 1 && !assetViewerManager.isViewing && (album.isActivityEnabled || commentCount > 0),
   );
   const isEditor = $derived(isAlbumEditor(album));
   // Local Omarchy layer: To do, Villa (managers/special-albums), when this album is one of them
@@ -803,6 +806,7 @@
     if (isFilterStateUrlUnchanged(page.url, nextUrl)) {
       return;
     }
+    lastHandledFilterSearch = withoutAtParam(new URL(nextUrl, page.url.href).search);
     void goto(nextUrl, { replace: true, reset: false });
   }
 
@@ -823,7 +827,7 @@
     syncAlbumFilterUrl(albumFilters);
   }
 
-  const onAlbumDelete = async ({ id }: AlbumResponseDto) => {
+  const onAlbumDelete = async ({ id }: { id: string }) => {
     if (id !== album.id) {
       return;
     }
@@ -856,7 +860,12 @@
 
 <!-- Local Omarchy layer: a merge, or an album from a selection undone (utils/album-merge, utils/album-from-selection),
      still says so with an event -->
-<OnEvents {onAlbumDelete} {onAlbumAddAssets} {onAlbumRemoveAssets} onAssetsDelete={() => refreshAlbum()} />
+<OnEvents
+  {onAlbumDelete}
+  {onAlbumAddAssets}
+  {onAlbumRemoveAssets}
+  onAssetsDelete={() => Promise.all([refreshAlbum(), invalidateActivities({ albumId: album.id })])}
+/>
 <AlbumStackEvents albumId={album.id} {timelineManager} />
 
 <CommandPaletteDefaultProvider name={$t('album')} actions={[AddAssets, Upload, Close, ...Object.values(Actions)]} />
@@ -978,6 +987,7 @@
         <LinkAlbumToSpaceMenuOption {album} onLinked={refreshAlbum} />
       {/if}
       <ActionMenuItem action={Actions.Pin} />
+      <ActionMenuItem action={Actions.PinAlbum} />
       <ActionMenuItem action={Actions.MoveToFolder} />
       <ActionMenuItem action={Actions.Merge} />
       <ActionMenuItem action={Actions.ToggleTimeline} />
@@ -1207,13 +1217,13 @@
                            details' gap (components/omarchy/AlbumDescriptionField) -->
                       {#if isEditor || album.description}
                         <div class="ws-album-description">
-                          <AlbumDescriptionField id={album.id} {isEditor} description={album.description} />
+                          <AlbumDescriptionField id={album.id} {isEditor} description={album.description ?? ''} />
                         </div>
                       {/if}
                       <!-- Local Omarchy layer: the story of the event or trip the album holds, Curator's, so only for
                          Curator's owner (curatorIsMine) -->
                       {#if curatorIsMine()}
-                        <AlbumStory albumId={album.id} description={album.description} />
+                        <AlbumStory albumId={album.id} description={album.description ?? ''} />
                       {/if}
 
                       <!-- who it is shared with, people and a link, as one row that opens the Share sheet -->
@@ -1284,8 +1294,8 @@
           <div class="absolute inset-e-0 bottom-0 z-2 me-12 mb-6">
             <ActivityStatus
               disabled={!album.isActivityEnabled}
-              isLiked={activityManager.isLiked}
-              numberOfComments={activityManager.commentCount}
+              isLiked={myLike}
+              numberOfComments={commentCount}
               numberOfLikes={undefined}
               onFavorite={handleFavorite}
             />
@@ -1340,9 +1350,9 @@
             {#if assetMultiSelectManager.isAllUserOwned}
               <RotateAction />
               <ActionMenuItem action={Edits.Tag} hint />
-              <ChangeDate menuItem />
-              <ChangeLocation menuItem />
-              <ChangeDescription menuItem />
+              <ActionMenuItem action={Edits.ChangeDate} />
+              <ActionMenuItem action={Edits.ChangeLocation} />
+              <ActionMenuItem action={Edits.ChangeDescription} />
             {/if}
             <hr />
             <ActionMenuItem action={Edits.RemoveFromAlbum} hint />
@@ -1350,7 +1360,7 @@
               <MoveToActions menuItem />
               <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} onArchive={handleBulkArchive} />
               <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
-              <DeleteAssets menuItem onAssetDelete={handleRemoveAssets} onUndoDelete={handleUndoRemoveAssets} />
+              <DeleteAssetsAction menuItem onAssetDelete={handleRemoveAssets} onUndoDelete={handleUndoRemoveAssets} />
             {/if}
           {/snippet}
         </TileContextMenu>
@@ -1379,7 +1389,7 @@
          itself, what keeps or shares it (Add to album by its name, where it was a bare +), a special album's way out,
          and the rest under the ⋮ -->
     <SelectionGroup>
-      <SelectAllAssets
+      <SelectAllAction
         timelineManager={showSearchResults ? undefined : timelineManager}
         assetInteraction={assetMultiSelectManager}
         onSelectAll={showSearchResults
@@ -1407,9 +1417,9 @@
         <DownloadAction menuItem filename={album.albumName} />
         {#if assetMultiSelectManager.isAllUserOwned}
           <RotateAction />
-          <ChangeDate menuItem />
-          <ChangeDescription menuItem />
-          <ChangeLocation menuItem />
+          <ActionMenuItem action={Actions.ChangeDate} />
+          <ActionMenuItem action={Actions.ChangeDescription} />
+          <ActionMenuItem action={Actions.ChangeLocation} />
           <MoveToActions menuItem />
           <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} onArchive={handleBulkArchive} />
           {#each offeredSpecialAlbums() as other (other.key)}
@@ -1433,7 +1443,7 @@
 
         <ActionMenuItem action={Actions.RemoveFromAlbum} />
         {#if assetMultiSelectManager.isAllUserOwned}
-          <DeleteAssets menuItem onAssetDelete={handleRemoveAssets} onUndoDelete={handleUndoRemoveAssets} />
+          <DeleteAssetsAction menuItem onAssetDelete={handleRemoveAssets} onUndoDelete={handleUndoRemoveAssets} />
         {/if}
       </ButtonContextMenu>
     </SelectionGroup>

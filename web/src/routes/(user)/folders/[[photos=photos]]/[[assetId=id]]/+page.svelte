@@ -8,12 +8,8 @@
   import Sidebar from '#lib/components/sidebar/Sidebar.svelte';
   import ExplorerTree from '#lib/components/sidebar/explorer-tree.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
   import RotateAction from '#lib/components/timeline/actions/RotateAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
@@ -21,7 +17,8 @@
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
   import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
-  import { getAssetsByOriginalPathQuery, getFolderTreeQuery } from '#lib/queries/view.query.ts';
+  import { QueryKeys } from '#lib/queries/query-keys.ts';
+  import { getFolderTreeQuery } from '#lib/queries/view.query.ts';
   import { Route } from '#lib/route.ts';
   import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
@@ -90,7 +87,7 @@
   const triggerAssetUpdate = async () => {
     assetMultiSelectManager.clear();
     if (data.tree.path) {
-      await queryClient.invalidateQueries({ queryKey: getAssetsByOriginalPathQuery(data.tree.path).queryKey });
+      await queryClient.invalidateQueries({ queryKey: QueryKeys.folderAssets({ path: data.tree.path }) });
     }
     await refreshAll();
   };
@@ -138,7 +135,12 @@
     </Sidebar>
   {/snippet}
 
-  <OnEvents onAssetsDelete={refreshAll} onAssetsArchive={triggerAssetUpdate} onAssetsUnarchive={triggerAssetUpdate} />
+  <OnEvents
+    onAssetsDelete={triggerAssetUpdate}
+    onAssetsArchive={triggerAssetUpdate}
+    onAssetsUnarchive={triggerAssetUpdate}
+    onAssetsUpdate={triggerAssetUpdate}
+  />
 
   <!-- Local Omarchy layer: the level's folders as a calm list on the gutter (omarchy/ExplorerList.svelte), where upstream
        drew a breadcrumb slab and a grid of 64px icons; the bar carries the way up; the folder's own photos follow -->
@@ -202,34 +204,23 @@
         onclick={handleSelectAllAssets}
       />
       <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-      <span class="ws-primary-action ws-select-labelled contents"
-        ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-      >
-      <FavoriteAction
-        removeFavorite={assetMultiSelectManager.isAllFavorite}
-        onFavorite={function handleFavoriteUpdate(ids, isFavorite) {
-          if (data.pathAssets && data.pathAssets.length > 0) {
-            for (const id of ids) {
-              const asset = data.pathAssets.find((asset) => asset.id === id);
-              if (asset) {
-                asset.isFavorite = isFavorite;
-              }
-            }
-          }
-        }}
-      />
+      <span class="ws-primary-action ws-select-labelled contents">
+        <ActionButton action={Actions.AddToAlbum} type="button" />
+      </span>
+      <ActionButton action={Actions.Favorite} />
+      <ActionButton action={Actions.Unfavorite} />
 
       <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
         <DownloadAction menuItem />
         <RotateAction />
-        <ChangeDate menuItem />
-        <ChangeDescription menuItem />
-        <ChangeLocation menuItem />
+        <ActionMenuItem action={Actions.ChangeDate} />
+        <ActionMenuItem action={Actions.ChangeDescription} />
+        <ActionMenuItem action={Actions.ChangeLocation} />
         <ActionMenuItem action={Actions.Archive} />
         <ActionMenuItem action={Actions.Unarchive} />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <ActionMenuItem action={Actions.Tag} />
-        <DeleteAssets menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
+        <DeleteAssetsAction menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
         <hr />
 
         <ActionMenuItem action={Actions.RegenerateThumbnailJob} />

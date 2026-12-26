@@ -1,4 +1,4 @@
-import PeoplePickerModal from '#lib/modals/PeoplePickerModal.svelte';
+import PeoplePickerModal from '#lib/gallery/asset-viewer/PeoplePickerModal.svelte';
 import {
   albumSource,
   comingDays,

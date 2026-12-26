@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { shortcuts } from '#lib/actions/shortcut.ts';
   import InspectorFeed from '#lib/components/inspector/InspectorFeed.svelte';
   import MoveProgress from '#lib/gallery/moves/MoveProgress.svelte';
+  import { documentShortcuts } from '#lib/gallery/utils/document-shortcuts.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { resolveSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
   import { undoManager } from '#lib/managers/undo-manager.svelte.ts';
   import { onPageKey } from '#lib/utils/page-keys.ts';
   import { flyingTile, viewerStandsOver } from '#lib/utils/viewer-handover.ts';
-  import { isModalOpen } from '@immich/ui';
+  import { modalManager } from '@immich/ui';
   import { onMount, untrack, type Snippet } from 'svelte';
   import { page } from '$app/state';
-  import UploadCover from './DragAndDropUploadOverlay.svelte';
+  import DragAndDropUploadOverlay from './DragAndDropUploadOverlay.svelte';
 
   interface Props {
     children?: Snippet;
@@ -26,7 +26,7 @@
   // Local Omarchy layer: Ctrl+Z takes back the newest action (managers/undo-manager) on every user page, the album
   // pages without the one bar included, from anywhere but a text field, a dialog or the editor
   const undoNewest = () => {
-    if (undoManager.entries.length > 0 && !isModalOpen() && !assetViewerManager.isShowEditor) {
+    if (undoManager.entries.length > 0 && !modalManager.isOpen() && !assetViewerManager.isShowEditor) {
       void undoManager.undo();
     }
   };
@@ -78,16 +78,16 @@
 <!-- Local Omarchy layer: Page Up / Page Down page the main view wherever the focus is (lib/utils/page-keys.ts) -->
 <svelte:window onkeydown={onPageKey} />
 <svelte:document
-  use:shortcuts={[
+  {@attach documentShortcuts([
     { shortcut: { key: 'z', ctrl: true }, onShortcut: undoNewest, preventDefault: true },
     { shortcut: { key: 'z', meta: true }, onShortcut: undoNewest, preventDefault: true },
-  ]}
+  ])}
 />
 
 <div class:page-under-viewer={pageHidden}>
   {@render children?.()}
 </div>
-<UploadCover />
+<DragAndDropUploadOverlay />
 <!-- Local Omarchy layer: tells an open inspector window what is pointed at, selected or open; Shift+I opens it -->
 <InspectorFeed />
 <!-- Local Omarchy layer: a move between Kioku's libraries, on every page while it runs (gallery/moves) -->

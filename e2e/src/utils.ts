@@ -233,7 +233,14 @@ export const utils = {
     }
 
     if (tables.includes('system_metadata')) {
-      sql.push(`DELETE FROM "system_metadata" where "key" NOT IN ('reverse-geocoding-state', 'system-flags');`);
+      sql.push(
+        `DELETE FROM "system_metadata" where "key" NOT IN ('reverse-geocoding-state', 'system-flags');`,
+        // Gallery: machine learning is off after a reset, as the env default made it before immich-33636 turned that
+        // variable into a lock (docker-compose.yml). The CLIP model is the one the specs' 512-d embeddings belong to:
+        // switching smart search on with a model other than the stored one deletes every embedding (SmartInfoService),
+        // and the default is SigLIP2 since immich-33842 (src/gallery-ml-default.setup.ts).
+        `INSERT INTO "system_metadata" ("key", "value") VALUES ('system-config', '{"machineLearning":{"enabled":false,"clip":{"modelName":"ViT-B-32__openai"}}}');`,
+      );
     }
 
     const query = sql.join('\n');
@@ -356,7 +363,7 @@ export const utils = {
     return response;
   },
 
-  userSetup: async (accessToken: string, dto: UserAdminCreateDto) => {
+  userSetup: async (accessToken: string, dto: UserAdminCreateDto & { password: string }) => {
     await createUserAdmin({ userAdminCreateDto: dto }, { headers: asBearerAuth(accessToken) });
     return login({
       loginCredentialDto: { email: dto.email, password: dto.password },
@@ -1076,8 +1083,13 @@ export const utils = {
   },
 
   resetAdminConfig: async (accessToken: string) => {
-    const defaultConfig = await getConfigDefaults({ headers: asBearerAuth(accessToken) });
-    await updateConfig({ adminConfigDto: defaultConfig }, { headers: asBearerAuth(accessToken) });
+    const headers = asBearerAuth(accessToken);
+    const [defaults, { machineLearning }] = await Promise.all([getConfigDefaults({ headers }), getConfig({ headers })]);
+    const adminConfigDto = {
+      ...defaults,
+      machineLearning: { ...defaults.machineLearning, enabled: machineLearning.enabled },
+    };
+    await updateConfig({ adminConfigDto }, { headers });
   },
 
   isQueueEmpty: async (accessToken: string, queue: keyof QueuesResponseLegacyDto) => {
@@ -1104,7 +1116,6 @@ export const utils = {
     });
   },
 
-  // eslint-disable-next-line unicorn/prefer-default-parameters
   waitForQueuePaused: (accessToken: string, queue: keyof QueuesResponseLegacyDto, ms?: number) => {
     // eslint-disable-next-line no-async-promise-executor
     return new Promise<void>(async (resolve, reject) => {

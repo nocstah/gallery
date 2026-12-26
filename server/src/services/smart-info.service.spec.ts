@@ -1,4 +1,4 @@
-import { SystemConfig } from 'src/dtos/config.dto.js';
+import { SystemConfig, defaults } from 'src/dtos/config.dto.js';
 import { AssetFileType, AssetType, AssetVisibility, ImmichWorker, JobName, JobStatus } from 'src/enum.js';
 import { SmartInfoService } from 'src/services/smart-info.service.js';
 import type { VideoInfo } from 'src/types.js';
@@ -8,7 +8,7 @@ import { systemConfigStub } from 'test/fixtures/system-config.stub.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
 const probeStub = (duration: number): VideoInfo => ({
-  format: { formatName: 'mov,mp4', formatLongName: 'QuickTime / MOV', duration, bitrate: 0 },
+  format: { formatName: 'mov,mp4', formatLongName: 'QuickTime / MOV', duration, bitrate: 0, isFragmented: false },
   videoStreams: [],
   audioStreams: [],
 });
@@ -180,7 +180,7 @@ describe(SmartInfoService.name, () => {
 
       expect(mocks.job.queueAll).toHaveBeenCalledWith([{ name: JobName.SmartSearch, data: { id: asset.id } }]);
       expect(mocks.assetJob.streamForEncodeClip).toHaveBeenCalledWith(true);
-      expect(mocks.database.setDimensionSize).toHaveBeenCalledExactlyOnceWith(512);
+      expect(mocks.database.setDimensionSize).toHaveBeenCalledExactlyOnceWith(768);
     });
   });
 
@@ -213,7 +213,7 @@ describe(SmartInfoService.name, () => {
 
       expect(mocks.machineLearning.encodeImage).toHaveBeenCalledWith(
         asset.files[0].path,
-        expect.objectContaining({ modelName: 'ViT-B-32__openai' }),
+        expect.objectContaining({ modelName: 'ViT-B-16-SigLIP2__webli' }),
       );
       expect(mocks.search.upsert).toHaveBeenCalledWith(asset.id, '[0.01, 0.02, 0.03]');
     });
@@ -229,7 +229,7 @@ describe(SmartInfoService.name, () => {
       expect(await sut.handleEncodeClip({ id: asset.id })).toEqual(JobStatus.Success);
       expect(mocks.machineLearning.encodeImage).toHaveBeenCalledWith(
         'edited-preview',
-        expect.objectContaining({ modelName: 'ViT-B-32__openai' }),
+        expect.objectContaining({ modelName: 'ViT-B-16-SigLIP2__webli' }),
       );
     });
 
@@ -244,7 +244,7 @@ describe(SmartInfoService.name, () => {
       expect(await sut.handleEncodeClip({ id: asset.id })).toEqual(JobStatus.Success);
       expect(mocks.machineLearning.encodeImage).toHaveBeenCalledWith(
         'edited-preview',
-        expect.objectContaining({ modelName: 'ViT-B-32__openai' }),
+        expect.objectContaining({ modelName: 'ViT-B-16-SigLIP2__webli' }),
       );
     });
 
@@ -280,7 +280,7 @@ describe(SmartInfoService.name, () => {
       expect(mocks.database.wait).toHaveBeenCalledWith(512);
       expect(mocks.machineLearning.encodeImage).toHaveBeenCalledWith(
         asset.files[0].path,
-        expect.objectContaining({ modelName: 'ViT-B-32__openai' }),
+        expect.objectContaining({ modelName: 'ViT-B-16-SigLIP2__webli' }),
       );
       expect(mocks.search.upsert).toHaveBeenCalledWith(asset.id, '[0.01, 0.02, 0.03]');
     });
@@ -457,7 +457,7 @@ describe(SmartInfoService.name, () => {
         expect(mocks.videoTrim.extractVideoFrames).not.toHaveBeenCalled();
         expect(mocks.machineLearning.encodeImage).toHaveBeenCalledWith(
           asset.files[0].path,
-          expect.objectContaining({ modelName: 'ViT-B-32__openai' }),
+          expect.objectContaining({ modelName: defaults.machineLearning.clip.modelName }),
         );
       });
     });

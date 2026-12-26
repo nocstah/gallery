@@ -12,10 +12,10 @@ import java.time.Instant
 
 /** Declaration order is menu order. [storeIndex] is what a setting stores and never changes; [label] is a translation key. */
 enum class AlbumSortMode(val storeIndex: Int, val label: String, val defaultOrder: SortOrder) {
-  Title(1, "library_page_sort_title", SortOrder.Asc),
-  PhotoCount(4, "library_page_sort_asset_count", SortOrder.Desc),
-  LastModified(3, "library_page_sort_last_modified", SortOrder.Desc),
-  Created(0, "library_page_sort_created", SortOrder.Desc),
+  Title(1, "sort_title", SortOrder.Asc),
+  PhotoCount(4, "sort_items", SortOrder.Desc),
+  LastModified(3, "sort_modified", SortOrder.Desc),
+  Created(0, "sort_created", SortOrder.Desc),
   MostRecent(2, "sort_recent", SortOrder.Desc),
   Oldest(5, "sort_oldest", SortOrder.Asc);
 
@@ -36,7 +36,10 @@ fun filterAlbums(albums: List<Album>, query: String, filter: AlbumFilter, viewer
   }
 }
 
-/** Ties by name; an album without photos is last when ordered by those, whichever way. */
+/**
+ * Ties by name; an album without photos is last when ordered by those, whichever way. Then the pinned ones first, each part in that
+ * order (`RemoteAlbumService.sortAlbums`, fixtures/album_sort).
+ */
 fun sortAlbums(albums: List<Album>, mode: AlbumSortMode, reverse: Boolean = false): List<Album> {
   val sign = if (mode.effectiveOrder(reverse) == SortOrder.Asc) 1 else -1
   fun byDate(date: (Album) -> Long?) = Comparator<Album> { a, b ->
@@ -56,8 +59,11 @@ fun sortAlbums(albums: List<Album>, mode: AlbumSortMode, reverse: Boolean = fals
     AlbumSortMode.MostRecent -> byDate { it.lastAt }
     AlbumSortMode.Oldest -> byDate { it.firstAt }
   }
-  return albums.sortedWith(by.then(byName).thenBy { it.id.toString() })
+  return pinnedFirst(albums.sortedWith(by.then(byName).thenBy { it.id.toString() }))
 }
+
+/** The pinned albums first, each part in the order given: the list's last step, and the whole of the picker's (`album_selector.widget.dart`). */
+fun pinnedFirst(albums: List<Album>): List<Album> = albums.sortedBy { !it.isPinned }
 
 /** As `collection_sort.dart` does, which the fixtures hold it to. */
 fun sortSpaces(spaces: List<Space>, query: String, mode: SpaceSortMode, reverse: Boolean = false): List<Space> {

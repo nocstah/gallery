@@ -21,12 +21,13 @@ localStorage.removeItem('searchQueryType');
 beforeEach(async () => {
   // A spec on upstream's page fixtures (#test/unit/fixtures.ts) has already loaded the config from its mock data
   // (Mock.setup runs before this hook); clearing the cache here would replace that data with the defaults.
-  const { MockRouter } = await import('#test/unit/mocks/router.ts');
+  // Local Omarchy layer: kioku:unit runs in happy-dom (not Vitest browser mode), so guard browser-only imports.
   try {
+    const { MockRouter } = await import('#test/unit/mocks/router.ts');
     void MockRouter.instance;
     return;
   } catch {
-    // No page fixture: the spec renders components directly and gets the defaults.
+    // No page fixture (or running in happy-dom): the spec renders components directly and gets the defaults.
   }
   const imports = [
     import('#lib/queries/client.ts'),
@@ -68,7 +69,14 @@ beforeEach(async () => {
   if (typeof queryClient?.clear !== 'function') {
     return;
   }
-  // One query client serves the whole test file; start every test from an empty cache.
+  // One query client serves the whole test file; start every test from an empty cache. The previous test's page goes
+  // first (like upstream's mock): still mounted, it would read the signed-in user from the emptied cache and throw.
+  try {
+    const { cleanup } = await import('vitest-browser-svelte');
+    cleanup();
+  } catch {
+    // Local Omarchy layer: kioku:unit runs on happy-dom with @testing-library/svelte auto-cleanup.
+  }
   queryClient.clear();
   queryClient.setQueryData(getUserConfigQuery().queryKey, defaultUserConfig);
   queryClient.setQueryData(getPublicConfigQuery().queryKey, defaultPublicConfig);

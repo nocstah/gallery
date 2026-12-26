@@ -21,7 +21,7 @@ const first = photo('july-7', '2007-07-07T09:35:39.000Z', '2007-07-07T02:35:39.0
 const second = photo('july-6', '2007-07-06T00:14:03.000Z', '2007-07-05T17:14:03.000Z');
 const third = photo('july-5', '2007-07-05T23:44:57.000Z', '2007-07-05T16:44:57.000Z');
 const response = (items: AssetResponseDto[], nextPage: string | null = null): SearchResponseDto => ({
-  assets: { items, nextPage, total: items.length, count: items.length, facets: [] },
+  assets: { items, nextPage, nextCursor: null, total: items.length, count: items.length, facets: [] },
   albums: { items: [], total: 0, count: 0, facets: [] },
 });
 const options = {

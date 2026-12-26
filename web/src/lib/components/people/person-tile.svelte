@@ -37,7 +37,7 @@
   data-motion-lift-group
   onmouseenter={() => (showActions = true)}
   onmouseleave={hideActionsUnlessFocused}
-  use:focusOutside={{ onFocusOut: () => (showActions = false) }}
+  {@attach focusOutside({ onFocusOut: () => (showActions = false) })}
 >
   <a
     href={person.href}

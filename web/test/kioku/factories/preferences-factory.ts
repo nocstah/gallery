@@ -5,6 +5,14 @@ export const preferencesFactory = Sync.makeFactory<UserPreferencesResponseDto>({
   albums: {
     defaultAssetOrder: AssetOrder.Desc,
   },
+  appriseNotifications: {
+    albumInvite: false,
+    albumUpdate: false,
+    enabled: false,
+    tag: '',
+    urls: [],
+    useServerConfig: false,
+  },
   cast: {
     gCastEnabled: false,
   },

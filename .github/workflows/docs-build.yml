@@ -12,6 +12,9 @@ concurrency:
 
 permissions: {}
 
+env:
+  MISE_ENV: ci
+
 jobs:
   pre-job:
     runs-on: ubuntu-latest
@@ -55,7 +58,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@caac7f7e4298458a14238959504f411fc6cc7f06 # use-mise-action-v3.2.3
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
 
@@ -64,6 +67,12 @@ jobs:
 
       - name: Check formatting
         run: pnpm format
+
+      - name: Lint
+        # Gallery's own pages are written in title case and use words outside upstream's vocabulary: 357 findings when
+        # upstream added this lint (immich-33700, immich-33701).
+        if: false
+        run: mise //docs:lint
 
       - name: Run build
         run: pnpm build

@@ -244,7 +244,21 @@ export default defineConfig({
       },
       {
         extends: true,
-        plugins: [svelteTesting()],
+        plugins: [
+          svelteTesting(),
+          // Local Omarchy layer: kioku:unit runs on happy-dom with Vitest CSS disabled; short-circuit Svelte's
+          // virtual style modules before @tailwindcss/vite:generate:serve (enforce: 'pre') can fall back to parsing
+          // raw .svelte source when vite-plugin-svelte:load-compiled-css misses its cache under extends: true.
+          {
+            name: 'kioku:empty-svelte-virtual-css',
+            enforce: 'pre',
+            load(id: string) {
+              if (/[?&]svelte&type=style&lang\.css$/.test(id)) {
+                return '';
+              }
+            },
+          },
+        ],
         test: {
           name: 'kioku:unit',
           include: happyDomSpecs,

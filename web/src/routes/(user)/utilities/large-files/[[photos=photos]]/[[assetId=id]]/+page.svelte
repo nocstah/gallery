@@ -1,9 +1,11 @@
 <script lang="ts">
+  import AssetViewerEvents from '#lib/components/AssetViewerEvents.svelte';
   import OnEvents from '#lib/components/OnEvents.svelte';
-  import type { Action } from '#lib/components/asset-viewer/actions/action.ts';
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import Portal from '#lib/elements/Portal.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
+  import { searchLargeAssetsQuery } from '#lib/queries/search.query.ts';
   import { Route } from '#lib/route.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { getNextAsset, getPreviousAsset, navigateToAsset } from '#lib/utils/asset-utils.ts';
@@ -20,7 +22,8 @@
 
   let { data }: Props = $props();
 
-  let assets = $state(data.assets);
+  const query = createPreloadedQuery(searchLargeAssetsQuery);
+  const assets = $derived(query.data);
   let asset = $derived(data.asset);
 
   $effect(() => {
@@ -39,17 +42,19 @@
     return asset;
   };
 
-  const preAction = async (payload: Action) => {
-    if (payload.type === 'trash') {
-      // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-      (await navigateToAsset(assetCursor?.nextAsset)) ||
-        (await navigateToAsset(assetCursor?.previousAsset)) ||
-        assetViewerManager.showAssetViewer(false);
+  const onAssetLeave = async ({ reason }: { reason: string }) => {
+    if (reason !== 'trash') {
+      return;
+    }
+
+    if (!(await navigateToAsset(assetCursor?.nextAsset)) && !(await navigateToAsset(assetCursor?.previousAsset))) {
+      assetViewerManager.showAssetViewer(false);
     }
   };
 
   const onAssetsDelete = (assetIds: string[]) => {
-    assets = assets.filter(({ id }) => !assetIds.includes(id));
+    const ids = new Set(assetIds);
+    queryClient.setQueryData(searchLargeAssetsQuery().queryKey, (assets) => assets?.filter(({ id }) => !ids.has(id)));
   };
 
   const onViewAsset = async (asset: AssetResponseDto) => {
@@ -68,6 +73,7 @@
 </script>
 
 <OnEvents {onAssetsDelete} />
+<AssetViewerEvents {onAssetLeave} />
 
 <UserPageLayout title={data.meta.title} scrollbar={true}>
   <!-- Local Omarchy layer: square photo tiles on the desktop's gap from the page's gutter, biggest first; with none, an
@@ -99,7 +105,6 @@
         cursor={assetCursor}
         showNavigation={assets.length > 1}
         {onRandom}
-        {preAction}
         onClose={() => {
           assetViewerManager.showAssetViewer(false);
           handlePromiseError(navigate({ targetRoute: 'current', assetId: null }));

@@ -84,7 +84,6 @@ mobile/test/gallery/native_fixtures/sync/sync_fixture_test.dart,b9ad4d103681,pur
 mobile/test/gallery/native_fixtures/sync/sync_mutation_test.dart,2fa37b2a0d7e,pure,4,na,Fixture exporter: it records what the Dart code does so the native apps can replay it; it tests no behaviour of its own,
 mobile/test/gallery/networking/external_endpoints_test.dart,17c754d97b66,pure,29,changed,"A host without a scheme is taken as https, as at sign-in; an address without a host is refused",swift_test: AddressSwitcherTests
 mobile/test/gallery/networking/external_network_preference_test.dart,97f4d5e29f17,database,29,changed,"An address is edited in a sheet and its state is the switcher's, not the row's; headers belong to their address and are not resent","swift_test: AddressSwitcherTests, NetworkingTests"
-mobile/test/gallery/passkeys_test.dart,63b560cf005a,pure,5,na,Not carried: passkeys,
 mobile/test/gallery/remove_from_spaces_action_test.dart,37675504ff36,widget,18,todo,,
 mobile/test/gallery/search/filters_sheet_e2e_test.dart,812d0c3df9ff,widget,21,todo,,screen; its requests and answers are in SearchContractTests
 mobile/test/gallery/search/filters_sheet_test.dart,56d046e3c97b,widget,21,todo,,"screen; sections, prefs, cameras and dates are in SearchListsTests and SearchStateTests"
@@ -347,7 +346,7 @@ mobile/test/unit/repositories/settings_repository_test.dart,7edb0bb5d435,pure,29
 mobile/test/unit/services/asset_service_test.dart,16f137e00320,database,13,todo,,
 mobile/test/unit/services/gallery_permission_service_test.dart,3074e906ae5c,service,18,todo,,
 mobile/test/unit/services/hash_service_test.dart,ce446868be23,service,7,ported,,swift_test: HasherTests; per case
-mobile/test/unit/services/remote_album_service_test.dart,0278a51fff4d,service,17,ported,,swift_test: AlbumPhotosTests
+mobile/test/unit/services/remote_album_service_test.dart,0278a51fff4d,service,17,ported,,"swift_test: AlbumPhotosTests, AlbumListsTests, AlbumSortFixtureTests, AlbumChangesTests"
 mobile/test/unit/utils/asset_filter_test.dart,035768c28397,pure,13,todo,,
 mobile/test/unit/utils/editor_test.dart,003763f000de,pure,34,ported,,swift_test: EditorTransformTests
 mobile/test/unit/utils/isolate_worker_test.dart,0112606ffe8f,pure,6,na,"Dart isolate pool: tasks, ended with the session (SessionManagerTests)",

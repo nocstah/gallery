@@ -20,9 +20,11 @@ import type { ArgOf } from 'src/repositories/event.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { ProcessRepository } from 'src/repositories/process.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
 import { UserRepository } from 'src/repositories/user.repository.js';
+import { Resource } from 'src/resource-paths.js';
 import { getConfig } from 'src/utils/config.js';
 import {
   UnsupportedPostgresError,
@@ -70,6 +72,8 @@ export class DatabaseBackupService {
     // Gallery-fork: all backup file IO goes through storage backends, so the destination is
     // configuration rather than a hardcoded path. See src/gallery/utils/backup-store.ts.
     private readonly backupStore: BackupStoreResolver,
+    @Optional()
+    private readonly resourceRepository?: ResourceRepository,
   ) {
     this.logger.setContext(this.constructor.name);
   }
@@ -247,7 +251,7 @@ export class DatabaseBackupService {
       }
     }
 
-    if (!databaseMajorVersion || !databaseSemver || !satisfies(databaseSemver, '>=14.0.0 <19.0.0')) {
+    if (!databaseMajorVersion || !databaseSemver || !satisfies(databaseSemver, '>=14.0.0 <20.0.0')) {
       this.logger.error(`Database Restore Failure: Unsupported PostgreSQL version: ${databaseVersion}`);
       throw new UnsupportedPostgresError(databaseVersion);
     }
@@ -441,6 +445,10 @@ export class DatabaseBackupService {
       throw error;
     }
     await this.promoteToRemote(store, filename);
+    this.resourceRepository?.send({
+      userIds: await this.userRepository.getAdminIds(),
+      changed: [Resource.databaseBackups()],
+    });
   }
 
   /**
@@ -555,6 +563,10 @@ export class DatabaseBackupService {
         await Promise.all([deleteLocal(), ...(remote ? [remote.backend.delete(key)] : [])]);
       }),
     );
+    this.resourceRepository?.send({
+      userIds: await this.userRepository.getAdminIds(),
+      changed: [Resource.databaseBackups()],
+    });
   }
 
   async cleanupDatabaseBackups() {
@@ -868,7 +880,7 @@ function createSqlProgressStreams(cb: (progress: number) => void) {
   let linesSent = 0;
   let linesProcessed = 0;
 
-  const startedAt = +Date.now();
+  const startedAt = Date.now();
   const cbDebounced = debounce(
     () => {
       const progress = source.writableEnded
@@ -926,10 +938,10 @@ function createSqlProgressStreams(cb: (progress: number) => void) {
     },
   });
 
-  return [source, sink];
+  return [source, sink] as const;
 }
 
-function createSqlOwnerTransformStream(databaseUsername: string) {
+export function createSqlOwnerTransformStream(databaseUsername: string) {
   const OWNER_MARKER_START = new TextEncoder().encode('OWNER TO ');
   const DATA_MARKER_START = new TextEncoder().encode('FROM stdin');
   const LINE_END = new TextEncoder().encode(';');
@@ -953,15 +965,15 @@ function createSqlOwnerTransformStream(databaseUsername: string) {
           if (replacingOwner) {
             if (result[index] === LINE_END[0]) {
               result = Buffer.concat([result.slice(0, index), owner.slice(replacingOwnerIndex), result.slice(index)]);
-              replacingOwnerIndex = owner.length;
-            } else {
+              replacingOwner = false;
+            } else if (replacingOwnerIndex < owner.length) {
               result[index] = owner[replacingOwnerIndex];
               replacingOwnerIndex++;
+            } else {
+              result = Buffer.concat([result.slice(0, index), result.slice(index + 1)]);
+              index--;
+              continue;
             }
-          }
-
-          if (replacingOwnerIndex === owner.length) {
-            replacingOwner = false;
           }
 
           if (result[index] === OWNER_MARKER_START[ownerSequenceIndex]) {

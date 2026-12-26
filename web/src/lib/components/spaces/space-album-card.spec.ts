@@ -41,6 +41,7 @@ describe('SpaceAlbumCard', () => {
     shared: false,
     hasSharedLink: false,
     isActivityEnabled: false,
+    isPinned: false,
   };
 
   it('links to the in-space album route', () => {

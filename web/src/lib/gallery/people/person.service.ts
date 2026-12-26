@@ -1,3 +1,4 @@
+import '#lib/gallery/people/person-cache.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import RepresentativeFacePickerModal from '#lib/modals/RepresentativeFacePickerModal.svelte';
 import { getSpaceProfile } from '#lib/utils/global-person-route.ts';
@@ -138,7 +139,8 @@ export const handleUpdatePersonBirthDate = async (person: PersonResponseDto, bir
       });
       response = { ...person, birthDate: updated.birthDate ?? null };
     } else {
-      response = await updatePerson({ id: person.id, personUpdateDto: { birthDate } });
+      // Clearing submits '', which the server refuses as a date (immich-33250).
+      response = await updatePerson({ id: person.id, personUpdateDto: { birthDate: birthDate || null } });
     }
     toastManager.primary($t('date_of_birth_saved'));
     eventManager.emit('PersonUpdate', response);

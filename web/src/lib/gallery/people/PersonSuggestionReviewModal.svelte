@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { shouldIgnoreEvent } from '#lib/actions/shortcut.ts';
   import FaceCrop from '#lib/components/faces-page/face-crop.svelte';
   import SuggestionAssetDetails from '#lib/gallery/asset-context/asset-context-details.svelte';
   import ShortcutKeycap from '#lib/gallery/components/shortcut-keycap.svelte';
@@ -7,10 +6,10 @@
   import { getSuggestionAssetHref } from '#lib/gallery/people/suggestion-asset-href.ts';
   import SuggestionAssetSummary from '#lib/gallery/people/suggestion-asset-summary.svelte';
   import { getVideoFaceFrameUrl } from '#lib/gallery/people/video-face-crop.ts';
+  import { getContentMetrics } from '#lib/gallery/utils/content-metrics.ts';
   import { frameAroundFace } from '#lib/gallery/utils/face-frame.ts';
   import type { Faces } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
-  import { getContentMetrics } from '#lib/utils/container-utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { getBoundingBox } from '#lib/utils/people-utils.ts';
   import {
@@ -19,7 +18,7 @@
     type PersonFaceSuggestionResponseDto,
     type PersonResponseDto,
   } from '@immich/sdk';
-  import { Button, IconButton, Modal, ModalBody, ModalFooter, toastManager } from '@immich/ui';
+  import { Button, IconButton, Modal, ModalBody, ModalFooter, shouldIgnoreEvent, toastManager } from '@immich/ui';
   import {
     mdiAccountCheckOutline,
     mdiAccountRemoveOutline,

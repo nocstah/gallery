@@ -52,31 +52,23 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
   bool _hideIndicators = false;
 
   @override
-  void dispose() {
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final asset = widget.asset;
     final kioku = context.kioku;
     final heroIndex = widget.heroOffset ?? TabsRouterScope.of(context)?.controller.activeIndex ?? 0;
     final isCurrentAsset = ref.watch(assetViewerProvider.select((current) => current.currentAsset == asset));
-
-    final isSelected = ref.watch(
-      multiSelectProvider.select((multiselect) => multiselect.selectedAssets.contains(asset)),
-    );
-
-    final bool storageIndicator =
-        ref.watch(appConfigProvider.select((s) => s.timeline.storageIndicator)) && widget.showStorageIndicator;
+    final isSelected =
+        widget.lockSelection ||
+        ref.watch(multiSelectProvider.select((multiselect) => multiselect.selectedAssets.contains(asset)));
+    final storageIndicator =
+        widget.showStorageIndicator && ref.watch(appConfigProvider.select((s) => s.timeline.storageIndicator));
+    final uploadProgress = asset is LocalAsset
+        ? ref.watch(assetUploadProgressProvider.select((map) => map[asset.id]))
+        : null;
 
     if (!isCurrentAsset) {
       _hideIndicators = false;
     }
-
-    final uploadProgress = asset is LocalAsset
-        ? ref.watch(assetUploadProgressProvider.select((map) => map[asset.id]))
-        : null;
 
     final marked = isSelected || widget.lockSelection;
     final frameRadius = kioku.tileBorderRadius;
@@ -203,7 +195,6 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
                       ),
                     },
                   ),
-
                 if (asset != null && asset.isFavorite)
                   AnimatedOpacity(
                     duration: Durations.short4,
@@ -345,6 +336,11 @@ class _AssetTypeIcons extends StatelessWidget {
       children: [
         if (asset.isVideo)
           Padding(padding: const EdgeInsets.only(right: 4.0, top: 4.0), child: _VideoIndicator(asset.duration)),
+        if (asset.isMotionPhoto)
+          const Padding(
+            padding: EdgeInsets.only(right: 4.0, top: 4.0),
+            child: _GlassBadge(child: Icon(Icons.motion_photos_on_rounded, size: 12, color: Colors.white)),
+          ),
         if (asset.isAnimatedImage)
           Padding(
             padding: const EdgeInsets.only(right: 4.0, top: 4.0),
@@ -374,7 +370,6 @@ class _StackIndicator extends StatelessWidget {
     );
   }
 }
-
 class _UploadProgressOverlay extends StatelessWidget {
   final double progress;
 

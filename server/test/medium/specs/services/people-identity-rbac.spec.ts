@@ -21,6 +21,7 @@ import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
@@ -64,7 +65,14 @@ const setup = (db?: Kysely<DB>) => {
       SmartFacetRepository,
       SharedSpaceRepository,
     ],
-    mock: [JobRepository, LoggingRepository, QueueMaintenanceRepository, SystemMetadataRepository, UserRepository],
+    mock: [
+      ResourceRepository,
+      JobRepository,
+      LoggingRepository,
+      QueueMaintenanceRepository,
+      SystemMetadataRepository,
+      UserRepository,
+    ],
   });
   const metadata = ctx.getMock(SystemMetadataRepository);
   metadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } } as any);
@@ -93,7 +101,7 @@ const setupSharedSpace = (db?: Kysely<DB>) => {
       GalleryAssetRepository,
       ConfigRepository,
       // L7: removeMember wraps the membership delete + owned-album unlink in
-      // this.databaseRepository.transaction() — needs a real connection to the test DB.
+      // this.databaseRepository.runInTransaction() — needs a real connection to the test DB.
       DatabaseRepository,
       FaceIdentityRepository,
       // Space person dedup drains pending suggestions for faces it moves.
@@ -106,7 +114,7 @@ const setupSharedSpace = (db?: Kysely<DB>) => {
       SharedSpaceRepository,
       SystemMetadataRepository,
     ],
-    mock: [JobRepository, LoggingRepository, QueueMaintenanceRepository],
+    mock: [ResourceRepository, JobRepository, LoggingRepository, QueueMaintenanceRepository],
   });
   const jobs = ctx.getMock(JobRepository);
   jobs.queue.mockResolvedValue();
@@ -170,7 +178,7 @@ const setupSearch = (db?: Kysely<DB>) => {
       SharedSpaceRepository,
       PartnerRepository,
     ],
-    mock: [LoggingRepository, SystemMetadataRepository],
+    mock: [ResourceRepository, LoggingRepository, SystemMetadataRepository],
   });
   const metadata = ctx.getMock(SystemMetadataRepository);
   metadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } } as any);
@@ -3979,7 +3987,7 @@ describe('People identity RBAC projection', () => {
 
         // Nothing destroyed: the fan-out space still has both profiles, the source still on its own identity.
         const { count } = await spaceProfileCount(fx.ctx, fx.fanOutSourceProfile.spaceId);
-        expect(Number(count)).toBe(2);
+        expect(count).toBe(2);
         const sourceAfter = await fx.ctx.database
           .selectFrom('shared_space_person')
           .select('identityId')
@@ -3996,7 +4004,7 @@ describe('People identity RBAC projection', () => {
 
       // Unconfirmed: still nothing destroyed.
       const { count } = await spaceProfileCount(fx.ctx, fx.fanOutSourceProfile.spaceId);
-      expect(Number(count)).toBe(2);
+      expect(count).toBe(2);
     });
 
     it('commits a fan-out collapse in an un-editable space once the toggle is on and the merge is confirmed', async () => {
@@ -4006,7 +4014,7 @@ describe('People identity RBAC projection', () => {
 
       // The collapse committed: the fan-out space is down to one profile, on the surviving identity.
       const { count } = await spaceProfileCount(fx.ctx, fx.fanOutSourceProfile.spaceId);
-      expect(Number(count)).toBe(1);
+      expect(count).toBe(1);
     });
 
     it.each([SharedSpaceRole.Owner, SharedSpaceRole.Editor])(
@@ -4018,7 +4026,7 @@ describe('People identity RBAC projection', () => {
 
         // The collapse committed: the fan-out space is down to one profile, on the surviving identity.
         const { count } = await spaceProfileCount(fx.ctx, fx.fanOutSourceProfile.spaceId);
-        expect(Number(count)).toBe(1);
+        expect(count).toBe(1);
       },
     );
 
@@ -4100,7 +4108,7 @@ describe('People identity RBAC projection', () => {
         .select((eb) => eb.fn.countAll<number>().as('count'))
         .where('spaceId', '=', viewerSpace.id)
         .executeTakeFirstOrThrow();
-      expect(Number(count)).toBe(2);
+      expect(count).toBe(2);
     });
   });
 });

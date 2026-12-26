@@ -2,6 +2,7 @@ import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { CuratorError, curator, curatorIsMine, forgetLinkFilm, waitForJob, type JobRow } from '#lib/utils/curator.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
 
 // Local Omarchy layer: the one gate in front of Curator's tools. Curator acts for its owner only, the owner of its API
 // key, who is this server's admin; any other account (a family member's) is offered none of them.
@@ -13,7 +14,7 @@ const signIn = (isAdmin: boolean) => {
 
 describe('curatorIsMine', () => {
   afterEach(() => {
-    authManager.reset();
+    resetAuth();
   });
 
   it('is false while nobody is signed in (a shared link), without reading a user that is not there', () => {
@@ -33,7 +34,7 @@ describe('curatorIsMine', () => {
   it('follows a sign-out and the next sign-in in the same tab', () => {
     signIn(true);
     expect(curatorIsMine()).toBe(true);
-    authManager.reset();
+    resetAuth();
     expect(curatorIsMine()).toBe(false);
     signIn(false);
     expect(curatorIsMine()).toBe(false);
@@ -49,7 +50,7 @@ describe("in a vault's Gallery", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    authManager.reset();
+    resetAuth();
   });
 
   it("is nobody's, not even the admin's", () => {
@@ -85,7 +86,7 @@ describe('waitForJob', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    authManager.reset();
+    resetAuth();
   });
 
   it("asks nothing about the owner's job while another account is signed in, and follows it once the owner is back", async () => {

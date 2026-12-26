@@ -19,6 +19,8 @@ import { WebsocketSupport } from '#lib/managers/timeline-manager/internal/websoc
 import { PersonPhotos } from '#lib/managers/timeline-manager/person-photos.ts';
 import { PersonStackIndex } from '#lib/managers/timeline-manager/person-stacks.ts';
 import { userPreferencesManager } from '#lib/managers/user-preferences-manager.svelte.ts';
+import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+import { queryClient } from '#lib/queries/client.ts';
 import { updateStackedAssetInTimeline } from '#lib/utils/actions.ts';
 import { CancellableTask } from '#lib/utils/cancellable-task.ts';
 import { curator } from '#lib/utils/curator.ts';
@@ -165,6 +167,20 @@ export class TimelineManager extends VirtualScrollManager {
             this.upsertAssets([timelineAsset]);
           }
         },
+        AssetsUpdate: ({ ids, isFavorite }) => {
+          if (isFavorite === undefined) {
+            return;
+          }
+
+          if (isMismatched(this.#options.isFavorite, isFavorite)) {
+            this.removeAssets(ids);
+            return;
+          }
+
+          this.update(ids, (asset) => {
+            asset.isFavorite = isFavorite;
+          });
+        },
         AssetsArchive: (assetIds) => {
           if (!this.refreshPersonStacks()) {
             this.update(assetIds, (asset) => (asset.visibility = AssetVisibility.Archive));
@@ -185,7 +201,10 @@ export class TimelineManager extends VirtualScrollManager {
             this.#reconcile(assets);
           }
         },
-        AssetsDelete: () => this.refreshPersonStacks(),
+        AssetsDelete: (assetIds) => {
+          this.removeAssets(assetIds);
+          this.refreshPersonStacks();
+        },
         PersonAssetDelete: () => this.refreshPersonStacks(),
         AlbumRemoveAssets: ({ assetIds, albumIds }) => {
           if (this.#options.albumId && albumIds.includes(this.#options.albumId)) {
@@ -666,7 +685,7 @@ export class TimelineManager extends VirtualScrollManager {
 
     const response = isAssetResponseDto(asset)
       ? asset
-      : await getAssetInfo({ ...authManager.params, id }).catch(() => null);
+      : await queryClient.query(getAssetInfoQuery({ ...authManager.params, id })).catch(() => null);
     if (!response) {
       return;
     }

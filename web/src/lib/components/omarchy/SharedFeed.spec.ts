@@ -183,7 +183,7 @@ describe('SharedFeed', () => {
               password: 'set',
             }),
           ],
-          person('me', 'Me'),
+          { ...person('me', 'Me'), name: 'Me', profileImagePath: '' },
         ),
       ),
       meId: 'me',

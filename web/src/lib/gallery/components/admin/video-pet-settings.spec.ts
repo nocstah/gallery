@@ -28,16 +28,11 @@ const makeConfig = (video?: Partial<AdminConfigDto['machineLearning']['petDetect
   }) as unknown as AdminConfigDto;
 
 /** The number field whose `<label for>` reads `label` (see video-face-settings.spec.ts for why not by role). */
-const numberField = (label: string) => {
-  const input = document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(label)}"]`)?.control;
-  expect(input).toBeInstanceOf(HTMLInputElement);
-  expect((input as HTMLInputElement).type).toBe('number');
-  return page.elementLocator(input!);
-};
+const numberField = (label: string) => page.getByRole('spinbutton', { name: label });
 
 describe('VideoPetSettings', () => {
   it('shows the switch and keeps the tuning fields disabled until the feature is on', async () => {
-    await render(VideoPetSettings, { configToEdit: makeConfig({}), config: makeConfig({}), disabled: false });
+    await render(VideoPetSettings, { configToEdit: makeConfig({}), config: makeConfig({}) });
 
     await expect.element(page.getByRole('switch', { name: 'admin.machine_learning_video_pets_setting' })).toBeEnabled();
     await expect.element(numberField('admin.machine_learning_video_faces_interval')).toBeDisabled();
@@ -48,7 +43,6 @@ describe('VideoPetSettings', () => {
     await render(VideoPetSettings, {
       configToEdit: makeConfig({ enabled: true }),
       config: makeConfig({}),
-      disabled: false,
     });
 
     await expect.element(numberField('admin.machine_learning_video_faces_interval')).toBeEnabled();
@@ -58,7 +52,7 @@ describe('VideoPetSettings', () => {
   });
 
   it('cannot be turned on while pet detection is off', async () => {
-    await render(VideoPetSettings, { configToEdit: makeConfig({}, false), config: makeConfig({}), disabled: false });
+    await render(VideoPetSettings, { configToEdit: makeConfig({}, false), config: makeConfig({}) });
 
     await expect
       .element(page.getByRole('switch', { name: 'admin.machine_learning_video_pets_setting' }))
@@ -66,7 +60,7 @@ describe('VideoPetSettings', () => {
   });
 
   it('renders nothing against an older server that sends no video block', async () => {
-    await render(VideoPetSettings, { configToEdit: makeConfig(), config: makeConfig(), disabled: false });
+    await render(VideoPetSettings, { configToEdit: makeConfig(), config: makeConfig() });
 
     expect(page.getByRole('switch', { name: 'admin.machine_learning_video_pets_setting' }).query()).toBeNull();
   });

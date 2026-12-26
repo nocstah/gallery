@@ -9,10 +9,12 @@
 </p>
 
 <p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="design/gallery-logo-stacked-dark.svg">
-  <img src="design/gallery-logo-stacked-light.svg" width="390" alt="Noodle Gallery logo" title="Noodle Gallery Logo">
-</picture>
+  <a href="#">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="design/gallery-logo-stacked-dark.svg">
+      <img src="design/gallery-logo-stacked-light.svg" width="390" alt="Noodle Gallery logo" title="Noodle Gallery Logo">
+    </picture>
+  </a>
 </p>
 <h3 align="center">High performance self-hosted photo and video management solution</h3>
 <h4 align="center">
@@ -29,7 +31,7 @@
 </p>
 
 > [!NOTE]
-> This is a community fork of [Immich](https://github.com/immich-app/immich) with extra features on top. It is currently based on Immich v3.4.2, and we rebase onto new upstream releases as they land. See [What's Different](#whats-different-from-upstream-immich) below.
+> This is a community fork of [Immich](https://github.com/immich-app/immich) with extra features on top. It is currently based on Immich v4.0.1, and we rebase onto new upstream releases as they land. See [What's Different](#whats-different-from-upstream-immich) below.
 
 > [!TIP]
 > **Already running Immich?** Switching to Gallery is a three-line config change: two image names in your `docker-compose.yml` and `IMMICH_VERSION=v5` in your `.env`. Your library and database are fully compatible. See the [install guide](https://opennoodle.de/install/#migrate-from-immich).

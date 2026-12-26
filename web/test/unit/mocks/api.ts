@@ -16,7 +16,15 @@ const parseBody = async (request: Request) => {
   }
 };
 
-const mockFetch = (input: RequestInfo | URL, init?: RequestInit) => MockFetch.instance.handle(new Request(input, init));
+const browserFetch = fetch;
+
+const mockFetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  const request = new Request(input, init);
+  if (request.url.startsWith('data:')) {
+    return browserFetch(request);
+  }
+  return MockFetch.instance.handle(request);
+};
 
 export class MockFetch extends Dispatcher {
   private static active?: MockFetch;
@@ -52,6 +60,10 @@ export class MockFetch extends Dispatcher {
 
   private async respond(request: Request) {
     const url = new URL(request.url);
+    // Local Omarchy layer: root layout probes /kioku-library.json for multi-vault context; absent in unit tests
+    if (request.method === 'GET' && url.pathname === '/kioku-library.json') {
+      return new Response(null, { status: 404 });
+    }
     if (!url.pathname.startsWith('/api/')) {
       this.unhandled.push(`${request.method} ${url.href} (not an api request)`);
       return new Response(null, { status: 501 });
@@ -63,7 +75,11 @@ export class MockFetch extends Dispatcher {
       body,
       contentType = 'application/octet-stream',
       headers,
+      networkError,
     } = await this.dispatch(request.method, url, await parseBody(request));
+    if (networkError) {
+      throw new TypeError('Failed to fetch');
+    }
     if (body !== undefined) {
       return new Response(body, {
         status,

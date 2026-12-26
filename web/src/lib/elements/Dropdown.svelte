@@ -94,7 +94,7 @@
   };
 </script>
 
-<div use:clickOutside={{ onOutclick: handleClickOutside, onEscape: handleClickOutside }} class="relative">
+<div {@attach clickOutside({ onOutclick: handleClickOutside, onEscape: handleClickOutside })} class="relative">
   <!-- BUTTON TITLE -->
   <!-- Local Omarchy layer: the button says it opens a list, so the bar's fold keeps its sheet open under that list
        (utils/page-bar-fit) and a screen reader announces it -->

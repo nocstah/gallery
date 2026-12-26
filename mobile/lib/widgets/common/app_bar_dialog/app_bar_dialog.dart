@@ -161,6 +161,7 @@ class ImmichAppBarDialog extends HookConsumerWidget {
     }
 
     Widget buildStorageInformation() {
+      final hasUnlimitedQuota = user != null && !user.hasQuota && !user.isAdmin;
       var percentage = backupState.diskUsagePercentage / 100;
       var usedDiskSpace = backupState.diskUse;
       var totalDiskSpace = backupState.diskSize;
@@ -171,29 +172,51 @@ class ImmichAppBarDialog extends HookConsumerWidget {
         percentage = user.quotaUsageInBytes / user.quotaSizeInBytes;
       }
 
+      if (hasUnlimitedQuota) {
+        usedDiskSpace = formatBytes(user.quotaUsageInBytes);
+      }
+
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 8,
           children: [
-            Row(
-              children: [
-                Text(context.t.backup_controller_page_server_storage, style: context.textTheme.labelMedium),
-                const Spacer(),
-                Text(
-                  context.t.backup_controller_page_storage_format(used: usedDiskSpace, total: totalDiskSpace),
-                  style: kioku.dataStyle(size: 11.5),
-                ),
-              ],
-            ),
-            LinearProgressIndicator(
-              minHeight: 4.0,
-              value: percentage.isFinite ? percentage.clamp(0.0, 1.0) : 0.0,
-              color: kioku.ink,
-              backgroundColor: kioku.hairline,
-              borderRadius: kioku.borderRadius,
-            ),
+            if (hasUnlimitedQuota)
+              Row(
+                children: [
+                  Text(context.t.backup_controller_page_server_storage, style: context.textTheme.labelMedium),
+                  const Spacer(),
+                  Text(
+                    context.t.storage_usage_unlimited(used: usedDiskSpace),
+                    style: kioku.dataStyle(size: 11.5),
+                  ),
+                  const SizedBox(width: 6),
+                  Semantics(
+                    label: context.t.unlimited,
+                    child: Text('∞', style: kioku.dataStyle(size: 14, weight: FontWeight.w600)),
+                  ),
+                ],
+              )
+            else ...[
+              Row(
+                children: [
+                  Text(context.t.backup_controller_page_server_storage, style: context.textTheme.labelMedium),
+                  const Spacer(),
+                  Text(
+                    context.t.backup_controller_page_storage_format(used: usedDiskSpace, total: totalDiskSpace),
+                    style: kioku.dataStyle(size: 11.5),
+                  ),
+                ],
+              ),
+              LinearProgressIndicator(
+                minHeight: 4.0,
+                value: percentage.isFinite ? percentage.clamp(0.0, 1.0) : 0.0,
+                color: kioku.ink,
+                backgroundColor: kioku.hairline,
+                borderRadius: kioku.borderRadius,
+              ),
+            ],
           ],
         ),
       );

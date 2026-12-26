@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -56,7 +58,8 @@ void main() {
     // #997 moved the memory lane onto the server, falling back to the local table only on
     // failure — so the API repository, not `getAll`, is what a successful refresh calls.
     when(() => memoryApiRepository.getMemoryLane()).thenAnswer((_) async => []);
-    when(() => memoryRepository.getAll('user-1')).thenAnswer((_) async => []);
+    when(() => memoryRepository.getAll('user-1', birthdaysFirst: true)).thenAnswer((_) async => []);
+    when(() => memoryRepository.watchChanges()).thenAnswer((_) => const Stream.empty());
     when(() => userService.tryGetMyUser()).thenReturn(user());
     when(() => userService.watchMyUser()).thenAnswer((_) => const Stream.empty());
   });
@@ -77,6 +80,22 @@ void main() {
         async.elapse(const Duration(hours: 25));
         async.flushMicrotasks();
         verify(() => memoryApiRepository.getMemoryLane()).called(greaterThanOrEqualTo(1));
+      });
+    });
+
+    test('re-queries when the memory tables change', () {
+      fakeAsync((async) {
+        final changes = StreamController<void>.broadcast();
+        when(() => memoryRepository.watchChanges()).thenAnswer((_) => changes.stream);
+        final container = makeContainer();
+        container.listen(memoryLaneProvider, (_, _) {});
+        async.flushMicrotasks();
+        verify(() => memoryApiRepository.getMemoryLane()).called(1);
+
+        changes.add(null);
+        async.elapse(Duration.zero);
+        verify(() => memoryApiRepository.getMemoryLane()).called(1);
+        unawaited(changes.close());
       });
     });
 
@@ -106,7 +125,7 @@ void main() {
         async.elapse(const Duration(hours: 25));
         async.flushMicrotasks();
 
-        verifyNever(() => memoryRepository.getAll(any()));
+        verifyNever(() => memoryRepository.getAll(any(), birthdaysFirst: true));
       });
     });
   });

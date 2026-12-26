@@ -312,7 +312,7 @@ export class QueueMaintenanceRepository {
         'waiting',
       )) as unknown as Partial<Record<QueueTelemetryStatus, number>>;
       for (const status of countStatuses) {
-        counts.push({ queue, status, count: Number(queueCounts[status] ?? 0) });
+        counts.push({ queue, status, count: queueCounts[status] ?? 0 });
       }
 
       for (const status of stalenessStatuses) {
@@ -495,8 +495,15 @@ export class QueueMaintenanceRepository {
 
       return action.options;
     }
-    if (this.isSharedSpaceFacePipelineJob(item.name) && options.jobId) {
-      await this.removePausedStableJob(queue, options.jobId);
+    if (options.jobId) {
+      // A handler that throws fails its job (immich-32860), and a kept failed job holds its id: BullMQ would ignore this
+      // add. The failure stays visible until the same work is queued again. Upstream's own jobs are left to upstream.
+      if (!options.removeOnFail && this.getJobOptions(item)) {
+        await this.removeFailedStableJob(queue, options.jobId);
+      }
+      if (this.isSharedSpaceFacePipelineJob(item.name)) {
+        await this.removePausedStableJob(queue, options.jobId);
+      }
     }
 
     return options;

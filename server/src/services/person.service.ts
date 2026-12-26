@@ -45,8 +45,8 @@ import { requireAssetEditAccess } from 'src/gallery/utils/access-grants.js';
 import { withOwnedPersonAssetCounts } from 'src/gallery/utils/owned-person-asset-counts.js';
 import { crossOwnerMergeAuthorizer, resolveMinimumFaceCount } from 'src/gallery/utils/people-config.js';
 import { updatePersonWithType } from 'src/gallery/utils/person-type.js';
-import { BoundingBox } from 'src/repositories/machine-learning.repository.js';
 import { PersonId } from 'src/repositories/person.repository.js';
+import { Resource } from 'src/resource-paths.js';
 import { DB } from 'src/schema/index.js';
 import { AssetFaceTable } from 'src/schema/tables/asset-face.table.js';
 import { FaceSearchTable } from 'src/schema/tables/face-search.table.js';
@@ -60,9 +60,9 @@ import { isHttpException } from 'src/utils/logger.js';
 import { mimeTypes } from 'src/utils/mime-types.js';
 import { batched, findOrFail, isFaceSuggestionEnabled, isFacialRecognitionEnabled } from 'src/utils/misc.js';
 import { applyResolvedIdentityMetadata } from 'src/utils/person-identity.js';
+import { FaceBoundingBox, getOutputDimensions, inverseTransformFaceBoundingBox } from 'src/utils/transform.js';
 
 const personKey = ({ ownerId, personGroupId }: PersonId) => `${ownerId}/${personGroupId}`;
-
 /**
 S9 (F19): upper bound on how long a forced `handleQueueRecognizeFaces` run waits for the
 concurrency-1 PeopleBackfill queue before giving up and proceeding anyway. PeopleBackfill also
@@ -178,6 +178,7 @@ export class PersonService extends BaseService {
     await this.requireAccess({ auth, permission: Permission.PersonUpdate, ids: [personGroupId] });
     const person = await this.findOrFail(auth, personGroupId);
     const result: PersonResponseDto[] = [];
+    const changedGroupIds = new Set<string>();
     const changeFeaturePhoto = new Map<string, PersonId>();
     const faceIds: string[] = [];
     for (const data of dto.data) {
@@ -201,6 +202,7 @@ export class PersonService extends BaseService {
         }
 
         faceIds.push(face.id);
+        changedGroupIds.add(person.personGroupId).add(data.personId);
       }
 
       result.push(mapPerson(person));
@@ -209,6 +211,15 @@ export class PersonService extends BaseService {
     if (changeFeaturePhoto.size > 0) {
       await this.createNewFeaturePhoto(changeFeaturePhoto.values().toArray());
     }
+
+    if (changedGroupIds.size > 0) {
+      this.resourceRepository.send({
+        userIds: [auth.user.id],
+        changed: [Resource.people()],
+      });
+      this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.faces()] });
+    }
+
     return result;
   }
 
@@ -229,6 +240,13 @@ export class PersonService extends BaseService {
     if (face.person && face.person.faceAssetId === face.id) {
       await this.createNewFeaturePhoto([face.person]);
     }
+
+    const groupIds = [...new Set([personGroupId, face.personGroupId])].filter((id) => id !== null);
+    this.resourceRepository.send({
+      userIds: [auth.user.id],
+      changed: groupIds.map((id) => Resource.person({ id })),
+    });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.faces()] });
 
     return mapPerson(await this.findOrFail(auth, personGroupId));
   }
@@ -378,6 +396,7 @@ export class PersonService extends BaseService {
       isFavorite: dto.isFavorite,
       color: dto.color,
     });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.people(), Resource.searchPerson()] });
 
     return mapPerson(person);
   }
@@ -434,6 +453,11 @@ export class PersonService extends BaseService {
       await this.jobRepository.queue({ name: JobName.PersonSuggestionScan, data: { id: personGroupId } });
     }
 
+    this.resourceRepository.send({
+      userIds: [auth.user.id],
+      changed: [Resource.person({ id: personGroupId }), Resource.searchPerson()],
+    });
+
     return mapPerson(person);
   }
 
@@ -462,6 +486,7 @@ export class PersonService extends BaseService {
         results.push({ id: person.id, success: false, error: BulkIdErrorReason.UNKNOWN });
       }
     }
+
     return results;
   }
 
@@ -472,6 +497,11 @@ export class PersonService extends BaseService {
     if (ids.length > 0) {
       await this.faceIdentity.queueSpacePersonMetadataBackfill();
     }
+    this.resourceRepository.send({
+      userIds: [auth.user.id],
+      changed: [Resource.searchPerson()],
+      deleted: ids.map((id) => Resource.person({ id })),
+    });
   }
 
   @Chunked()
@@ -566,6 +596,10 @@ export class PersonService extends BaseService {
     );
     this.logger.debug(`${faces.length} faces detected in ${previewFile.path}`);
 
+    const edits = previewFile.isEdited ? asset.edits : [];
+    const originalDimensions = getDimensions(asset.exifInfo);
+    const editedDimensions = getOutputDimensions(edits, originalDimensions);
+
     const facesToAdd: (Insertable<AssetFaceTable> & { id: string })[] = [];
     const embeddings: FaceSearchTable[] = [];
     const mlFaceIds = new Set<string>();
@@ -579,11 +613,21 @@ export class PersonService extends BaseService {
     }
 
     for (const { boundingBox, embedding } of faces) {
+      const box = inverseTransformFaceBoundingBox(
+        {
+          boundingBoxX1: boundingBox.x1,
+          boundingBoxY1: boundingBox.y1,
+          boundingBoxX2: boundingBox.x2,
+          boundingBoxY2: boundingBox.y2,
+          imageWidth,
+          imageHeight,
+        },
+        edits,
+        { editedDimensions, originalDimensions },
+      );
       // A detected human box must never resolve to a pet face: the match either consumes it or,
       // once consumed, receives a human face_search embedding written over the pet (F4).
-      const matches = asset.faces.filter(
-        (face) => !face.isPet && this.iou(face, boundingBox, imageWidth, imageHeight) > 0.5,
-      );
+      const matches = asset.faces.filter((face) => !face.isPet && this.iou(face, box) > 0.5);
       // prefer metadata faces over machine learning duplicates
       const match = matches.find((face) => face.sourceType !== SourceType.MachineLearning) ?? matches[0];
 
@@ -591,16 +635,7 @@ export class PersonService extends BaseService {
         embeddings.push({ faceId: match.id, embedding });
       } else if (!match) {
         const faceId = this.cryptoRepository.randomUUID();
-        facesToAdd.push({
-          id: faceId,
-          assetId: asset.id,
-          imageHeight,
-          imageWidth,
-          boundingBoxX1: boundingBox.x1,
-          boundingBoxY1: boundingBox.y1,
-          boundingBoxX2: boundingBox.x2,
-          boundingBoxY2: boundingBox.y2,
-        });
+        facesToAdd.push({ ...box, id: faceId, assetId: asset.id });
         embeddings.push({ faceId, embedding });
       }
     }
@@ -635,19 +670,7 @@ export class PersonService extends BaseService {
     return JobStatus.Success;
   }
 
-  private iou(
-    face: {
-      boundingBoxX1: number;
-      boundingBoxY1: number;
-      boundingBoxX2: number;
-      boundingBoxY2: number;
-      imageWidth: number;
-      imageHeight: number;
-    },
-    newBox: BoundingBox,
-    imageWidth: number,
-    imageHeight: number,
-  ): number {
+  private iou(face: FaceBoundingBox, newFace: FaceBoundingBox): number {
     const box1 = {
       x1: face.boundingBoxX1 / face.imageWidth,
       y1: face.boundingBoxY1 / face.imageHeight,
@@ -655,10 +678,10 @@ export class PersonService extends BaseService {
       y2: face.boundingBoxY2 / face.imageHeight,
     };
     const box2 = {
-      x1: newBox.x1 / imageWidth,
-      y1: newBox.y1 / imageHeight,
-      x2: newBox.x2 / imageWidth,
-      y2: newBox.y2 / imageHeight,
+      x1: newFace.boundingBoxX1 / newFace.imageWidth,
+      y1: newFace.boundingBoxY1 / newFace.imageHeight,
+      x2: newFace.boundingBoxX2 / newFace.imageWidth,
+      y2: newFace.boundingBoxY2 / newFace.imageHeight,
     };
 
     const x1 = Math.max(box1.x1, box2.x1);
@@ -1015,12 +1038,20 @@ export class PersonService extends BaseService {
     // Same cross-owner policy as every other merge path (#733): a merge of your own two people can still
     // reach into someone else's library through a shared identity, and if it would combine two of THEIR
     // people it needs the instance toggle and an explicit acknowledgement. Re-pointing is free.
-    return this.identityMergePropagationService.mergePersonalPeople(
+    const results = await this.identityMergePropagationService.mergePersonalPeople(
       auth,
       id,
       dto.ids,
       await this.crossOwnerMergeAuthorizer(dto),
     );
+    if (results.some(({ success }) => success)) {
+      // Only the acting user: the merge can reach other owners' people, who are not told here (A0, resource updates design).
+      this.resourceRepository.send({
+        userIds: [auth.user.id],
+        changed: [Resource.people(), Resource.searchPerson(), Resource.faces()],
+      });
+    }
+    return results;
   }
 
   // Upstream looks the person up owner-scoped (`getByGroupId({ ownerId, personGroupId })`) because it has
@@ -1077,6 +1108,12 @@ export class PersonService extends BaseService {
     if (!person.faceAssetId) {
       await this.createNewFeaturePhoto([person]);
     }
+
+    this.resourceRepository.send({
+      userIds: [auth.user.id],
+      changed: [Resource.person({ id: person.personGroupId })],
+    });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.faces()] });
   }
 
   async deleteFace(auth: AuthDto, id: string, dto: AssetFaceDeleteDto): Promise<void> {
@@ -1084,6 +1121,7 @@ export class PersonService extends BaseService {
 
     await (dto.force ? this.personRepository.deleteAssetFace(id) : this.personRepository.softDeleteAssetFaces(id));
     await this.faceIdentityRepository.unlinkFaces([id]);
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.people(), Resource.faces()] });
   }
 
   getUsersForPeople(_auth: AuthDto, _dto: PersonUsersSearchDto): Promise<PersonUsersResponseDto> {

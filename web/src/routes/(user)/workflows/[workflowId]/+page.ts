@@ -11,9 +11,7 @@ export const load = (async ({ url, params }) => {
   // Local Omarchy layer: one of the owner's tools ("Owner tools only for me"): a family account lands on Photos
   await authenticate(url, { admin: true });
   await Promise.all([
-    queryClient
-      .query({ ...getWorkflowQuery(params.workflowId), staleTime: 0 })
-      .catch(() => redirect(307, Route.workflows())),
+    queryClient.query(getWorkflowQuery(params.workflowId)).catch(() => redirect(307, Route.workflows())),
     pluginManager.ready(),
   ]);
   const $t = await getFormatter();

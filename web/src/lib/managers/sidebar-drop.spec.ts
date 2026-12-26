@@ -240,9 +240,9 @@ describe('sidebar drop: over the sidebar', () => {
     vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 256, 800));
     let scrollTop = 200;
     Object.defineProperty(panel, 'scrollTop', { get: () => scrollTop, configurable: true });
-    panel.scrollBy = (options?: number | ScrollToOptions, y = 0) => {
-      scrollTop += typeof options === 'number' ? y : (options?.top ?? 0);
-    };
+    panel.scrollBy = ((options?: number | ScrollToOptions, y: number = 0) => {
+      scrollTop += typeof options === 'number' ? y : ((options?.top as number | undefined) ?? 0);
+    }) as typeof panel.scrollBy;
 
     expect(sidebarDrop.over({ x: 100, y: 500 })).toBe(true);
     expect(sidebarDrop.over({ x: 400, y: 500 })).toBe(false);

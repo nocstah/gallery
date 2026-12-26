@@ -1,8 +1,9 @@
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { queryClient } from '#lib/queries/client.ts';
+import { QueryKeys } from '#lib/queries/query-keys.ts';
 import { handleError } from '#lib/utils/handle-error.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
-import { getAllSpaces, getSharedSpaceAlbumFolders, getSharedSpaceAlbums } from '@immich/sdk';
+import { getAllSpaces, getSharedSpaceAlbumFolders, getSharedSpaceAlbums, getSpaceMapMarkers } from '@immich/sdk';
 import { queryOptions } from '@tanstack/svelte-query';
 
 /**
@@ -10,7 +11,7 @@ The viewer's spaces list, shared by the sidebar's recent spaces and the People p
 viewer's role from `members`). Replaces the fork's `userInteraction.recentSpaces` store, the same move
 upstream made for its recent albums (album.query.ts). While a refetch runs, the last list stays up.
 */
-export const spacesQueryKey = ['spaces'];
+export const spacesQueryKey = ['shared-spaces'];
 
 export const getAllSpacesQuery = () =>
   queryOptions({
@@ -45,6 +46,14 @@ export const getSpaceAlbumFoldersQuery = (spaceId: string) =>
     queryFn: ({ signal }) => getSharedSpaceAlbumFolders({ id: spaceId }, { signal }),
   });
 
+/** A space's map, under upstream's marker key: its cancellation covers it, and its marker events refetch it. */
+export const getSpaceMapMarkersQuery = (spaceId: string) =>
+  queryOptions({
+    queryKey: [...QueryKeys.mapMarkers(), 'space', spaceId],
+    queryFn: ({ signal }) => getSpaceMapMarkers({ id: spaceId }, { signal }),
+    staleTime: 0,
+  });
+
 export const invalidateSpaces = () => queryClient.invalidateQueries({ queryKey: spacesQueryKey, exact: true });
 
 const onSpaceAlbumsChange = (spaceId: string) =>
@@ -52,7 +61,6 @@ const onSpaceAlbumsChange = (spaceId: string) =>
 
 // Asset and album-link changes move a space's activity and album counts. The query client already
 // drops every cached query on logout.
-// eslint-disable-next-line unicorn/no-top-level-side-effects
 eventManager.on({
   SpaceAddAssets: () => void invalidateSpaces(),
   SpaceRemoveAssets: () => void invalidateSpaces(),

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { initInput } from '#lib/actions/focus.ts';
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
+  import { createQuery } from '#lib/queries/client.ts';
+  import { searchUsersQuery } from '#lib/queries/user.query.ts';
   import { normalizeSearchString } from '#lib/utils/string-utils.ts';
-  import { getAllGroups, searchUsers, type UserGroupResponseDto, type UserResponseDto } from '@immich/sdk';
+  import { getAllGroups, type UserGroupResponseDto, type UserResponseDto } from '@immich/sdk';
   import { FormModal, ListButton, LoadingSpinner, Stack, Text } from '@immich/ui';
   import { sortBy } from 'lodash-es';
   import { onMount } from 'svelte';
@@ -13,7 +15,7 @@
     excludedUserIds: string[];
     emptyMessage?: string;
     onAddUsers: (users: UserResponseDto[]) => Promise<boolean | undefined>;
-    loadUsers?: () => Promise<UserResponseDto[]>;
+    usersQuery?: typeof searchUsersQuery;
     onClose: () => void;
   };
 
@@ -23,15 +25,15 @@
     excludedUserIds,
     emptyMessage = $t('album_share_no_users'),
     onAddUsers,
-    loadUsers = searchUsers,
+    usersQuery = searchUsersQuery,
     onClose,
   }: Props = $props();
 
-  let users: UserResponseDto[] = $state([]);
+  const query = createQuery(usersQuery);
   let groups: UserGroupResponseDto[] = $state([]);
   const filteredUsers = $derived(
     sortBy(
-      users.filter(
+      (query.data ?? []).filter(
         (user) =>
           !excludedUserIds.includes(user.id) &&
           normalizeSearchString(user.name).includes(normalizeSearchString(search)),
@@ -41,7 +43,6 @@
   );
   const selectedUsers = new SvelteMap<string, UserResponseDto>();
   const activeGroupIds = new SvelteSet<string>();
-  let loading = $state(true);
 
   const colorClasses: Record<string, string> = {
     primary: 'bg-immich-primary text-white',
@@ -82,7 +83,7 @@
           continue;
         }
 
-        const user = users.find((u) => u.id === member.userId);
+        const user = (query.data ?? []).find((u) => u.id === member.userId);
         if (user) {
           selectedUsers.set(user.id, user);
         }
@@ -106,10 +107,7 @@
   };
 
   onMount(async () => {
-    const [userList, groupList] = await Promise.all([loadUsers(), getAllGroups()]);
-    users = userList;
-    groups = groupList;
-    loading = false;
+    groups = await getAllGroups();
   });
 </script>
 
@@ -121,7 +119,7 @@
   disabled={selectedUsers.size === 0}
   {onClose}
 >
-  {#if loading}
+  {#if query.isPending}
     <div class="flex w-full place-content-center place-items-center">
       <LoadingSpinner />
     </div>
@@ -150,7 +148,7 @@
         class="border-b-4 border-immich-bg px-6 py-2 text-2xl focus:border-immich-primary dark:border-immich-dark-gray dark:focus:border-immich-dark-primary"
         placeholder={$t('search')}
         bind:value={search}
-        use:initInput
+        {@attach initInput}
       />
       {#each filteredUsers as user (user.id)}
         <ListButton selected={selectedUsers.has(user.id)} onclick={() => handleToggle(user)}>

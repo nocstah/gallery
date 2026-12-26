@@ -22,7 +22,7 @@ vi.mock('#lib/managers/auth-manager.svelte.ts', () => auth);
 
 vi.mock('$app/state', async () => {
   const { reactivePageMock } = await import('#lib/gallery/__mocks__/reactive-page.mock.svelte.ts');
-  return { page: reactivePageMock };
+  return { page: reactivePageMock, navigating: { complete: Promise.resolve() } };
 });
 
 // a navigation moves the page, as the router would, so the manager can tell where it is

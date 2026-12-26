@@ -14,7 +14,7 @@
   // after or before, the picture and the music fading to black first, where a lone film offers what to do next.
   import type { MemoryTrack } from '#lib/utils/curator.ts';
   import { AssetTypeEnum, type AssetResponseDto, type MemoryResponseDto } from '@immich/sdk';
-  import { Icon, LoadingSpinner, isModalOpen } from '@immich/ui';
+  import { Icon, LoadingSpinner, modalManager } from '@immich/ui';
   import {
     mdiChevronLeft,
     mdiChevronRight,
@@ -309,7 +309,7 @@
 
   const shot = $derived(plan?.shots[shotIndex]);
   /** where the film is, for "3/20": a cover opening on its own is the film's start */
-  const position = $derived(shot ? (shot.opening && shot.index !== 0 ? 0 : Math.max(0, shot.index)) : 0);
+  const position = $derived(!shot || (shot.opening && shot.index !== 0) ? 0 : Math.max(0, shot.index));
   const shownAsset = $derived<AssetResponseDto | undefined>(shot ? assetsById.get(shot.assetId) : undefined);
   const shownDate = $derived(
     shownAsset
@@ -991,7 +991,7 @@
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!active || isModalOpen()) {
+    if (!active || modalManager.isOpen()) {
       return;
     }
     const action = filmKeyAction(event, dress);

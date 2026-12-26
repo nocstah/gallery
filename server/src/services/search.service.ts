@@ -5,6 +5,7 @@ import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SystemConfig } from 'src/dtos/config.dto.js';
 import { PersonResponseDto, mapPerson } from 'src/dtos/person.dto.js';
 import {
+  DEFAULT_SEARCH_ORDER,
   LargeAssetSearchDto,
   MetadataSearchDto,
   PlacesResponseDto,
@@ -35,10 +36,16 @@ import { assertGallerySearchScope } from 'src/gallery/utils/search-scope.js';
 import { AssetSearchScope } from 'src/repositories/search.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { requireElevatedPermission } from 'src/utils/access.js';
+import { getAlbumSpaceIds } from 'src/utils/album-space-ids.js';
 import { getMyPartnerIds } from 'src/utils/asset.util.js';
 import { favoriteViewerId, rejectSharedLinkFavoriteFilter } from 'src/utils/favorite.js';
 import { isSmartSearchEnabled } from 'src/utils/misc.js';
-import { decodeSearchCursor, encodeSearchCursor } from 'src/utils/search-cursor.js';
+import {
+  decodeMetadataCursor,
+  decodeSmartCursor,
+  encodeMetadataCursor,
+  encodeSmartCursor,
+} from 'src/utils/search-cursor.js';
 import { applyLockedVisibilityPolicy, collectFilterIds } from 'src/utils/search-filter.js';
 import {
   StructuredSearchRequest,
@@ -349,7 +356,11 @@ export class SearchService extends BaseService {
 
     // The search surface's not-locked default covers suggestions too, so they list the same asset set
     // search would return (LOW #7).
-    const resolvedDto = { ...dto, ...(await this.resolveViewerScope(auth, 'search', dto)) };
+    const resolvedDto = {
+      ...dto,
+      ...(await this.resolveViewerScope(auth, 'search', dto)),
+      albumSpaceIds: await this.getAlbumSpaceIds(auth, dto.albumId),
+    };
     const suggestions = await this.getSuggestions(userIds, resolvedDto);
     if (dto.includeNull) {
       suggestions.push(null);
@@ -397,8 +408,14 @@ export class SearchService extends BaseService {
     const resolvedDto = {
       ...dto,
       ...(await this.resolveViewerScope(auth, 'search', { ...dto, withFavoriteSpaces: true })),
+      albumSpaceIds: await this.getAlbumSpaceIds(auth, dto.albumId),
     };
     return await this.filterSuggestionRepository.getFilterSuggestions(userIds, resolvedDto);
+  }
+
+  /** The album page shows photos contributed through these spaces, so its filters cover them too. */
+  private async getAlbumSpaceIds(auth: AuthDto, albumId?: string) {
+    return albumId ? await getAlbumSpaceIds({ auth, albumId, repository: this.sharedSpaceRepository }) : undefined;
   }
 
   private getSuggestions(
@@ -431,23 +448,24 @@ export class SearchService extends BaseService {
   }
 
   private async searchMetadataV3(auth: AuthDto, dto: MetadataSearchDto): Promise<SearchResponseDto> {
+    const order = dto.orderBy ?? DEFAULT_SEARCH_ORDER;
+    const cursor = decodeMetadataCursor(order, dto.cursor);
     const { filter, scope } = await this.resolveSearchScopeV3(auth, dto);
 
-    const { offset } = decodeSearchCursor(dto.cursor);
-    const size = dto.size;
     const { hasNextPage, items } = await this.searchRepository.searchMetadataV3(
-      { take: size, skip: offset },
+      { take: dto.size, cursor },
       {
         filter,
         withExif: dto.withExif,
         withPeople: dto.withPeople,
         withStacked: dto.withStacked,
-        order: dto.orderBy,
+        order,
       },
       scope,
     );
 
-    return this.mapResponse(items, { auth }, { nextCursor: hasNextPage ? encodeSearchCursor(offset + size) : null });
+    const nextCursor = hasNextPage ? encodeMetadataCursor(order, items.at(-1)!) : null;
+    return this.mapResponse(items, { auth }, { nextCursor });
   }
 
   private async searchStatisticsV3(auth: AuthDto, dto: StatisticsSearchDto): Promise<SearchStatisticsResponseDto> {
@@ -476,19 +494,20 @@ export class SearchService extends BaseService {
       throw new BadRequestException('Smart search is not enabled');
     }
 
+    const cursor = decodeSmartCursor(dto.cursor);
     const [{ filter, scope }, embedding] = await Promise.all([
       this.resolveSearchScopeV3(auth, dto),
       this.resolveEmbedding(auth, dto, machineLearning),
     ]);
 
-    // no cursor until a rank-aware pagination strategy for smart search is decided
-    const { items } = await this.searchRepository.searchSmartV3(
-      { take: dto.size },
+    const { hasNextPage, items } = await this.searchRepository.searchSmartV3(
+      { take: dto.size, cursor },
       { filter, withExif: dto.withExif, embedding },
       scope,
     );
 
-    return this.mapResponse(items, { auth });
+    const nextCursor = hasNextPage ? encodeSmartCursor(items.at(-1)!) : null;
+    return this.mapResponse(items, { auth }, { nextCursor });
   }
 
   private async resolveSearchScopeV3(
@@ -675,8 +694,10 @@ export class SearchService extends BaseService {
     page: { nextPage?: string | null; nextCursor?: string | null } = {},
   ): SearchResponseDto {
     return {
+      // Gallery: `albums` and `facets` are kept for installed apps, see GallerySearchResponseExtension.
       albums: { total: 0, count: 0, items: [], facets: [] },
       assets: {
+        // Gallery: kept for installed apps, see GallerySearchAssetResponseExtension.
         total: assets.length,
         count: assets.length,
         items: assets.map((asset) => mapAsset(asset, options)),

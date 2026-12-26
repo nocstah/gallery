@@ -1,46 +1,62 @@
 import { ProjectionType } from '#lib/constants.ts';
+import type { OnFavorite } from '#lib/gallery/actions/on-archive.ts';
 import {
   getGalleryAssetActions,
   getGalleryAssetBulkActions,
   type GalleryAssetActionOptions,
   type GalleryAssetBulkActionOptions,
 } from '#lib/gallery/asset-actions.ts';
+import { vaultEdition } from '#lib/gallery/edition.ts';
+import { updateAssetFavoritesMutation } from '#lib/gallery/favorites/favorite.query.ts';
+import { libraryNamed } from '#lib/gallery/libraries/library-words.ts';
 import { resetLibraryView } from '#lib/gallery/library-view/library-view.svelte.ts';
 import { animateRemoval, celebrate } from '#lib/gallery/motion/index.ts';
-import { notifyTagAssets } from '#lib/gallery/utils/tag-assets-result.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
 import { specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+import { pageKey, undoManager } from '#lib/managers/undo-manager.svelte.ts';
 import AssetAddToAlbumModal from '#lib/modals/AssetAddToAlbumModal.svelte';
+import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
+import AssetSelectionChangeDateModal from '#lib/modals/AssetSelectionChangeDateModal.svelte';
 import AssetTagModal from '#lib/modals/AssetTagModal.svelte';
+import AssetUpdateDescriptionConfirmModal from '#lib/modals/AssetUpdateDescriptionConfirmModal.svelte';
+import GeolocationPointPickerModal from '#lib/modals/GeolocationPointPickerModal.svelte';
 import ProfileImageCropperModal from '#lib/modals/ProfileImageCropperModal.svelte';
 import SharedLinkCreateModal from '#lib/modals/SharedLinkCreateModal.svelte';
 import { removeAssetFromAlbumMutation } from '#lib/queries/album.query.ts';
-import { executeMutation, readPreloadedQuery } from '#lib/queries/client.ts';
+import {
+  deleteAssetsMutation,
+  getAssetInfoQuery,
+  runAssetJobsMutation,
+  updateAssetMutation,
+  updateAssetsMutation,
+} from '#lib/queries/asset.query.ts';
+import { executeMutation, queryClient, readPreloadedQuery, type ConfirmOptions } from '#lib/queries/client.ts';
 import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
+import { restoreAssetsMutation } from '#lib/queries/trash.query.ts';
 import { Route } from '#lib/route.ts';
+import { showDeleteModal } from '#lib/stores/preferences.store.ts';
 import { SlideshowState, slideshowStore } from '#lib/stores/slideshow.store.ts';
-import { downloadUrl, getAssetMediaUrl, getSharedLink, sleep } from '#lib/utils.ts';
-import type { OnFavorite } from '#lib/utils/actions.ts';
+import type { LatLng } from '#lib/types.ts';
+import { downloadUrl, getAssetMediaUrl, getSharedLink } from '#lib/utils.ts';
 import { newAlbumFromAssets } from '#lib/utils/album-from-selection.ts';
-import { showUndoArchiveToast } from '#lib/utils/asset-utils.ts';
+import { refreshAssets } from '#lib/utils/asset-refresh.ts';
+import { delay, getOwnedAssetsWithWarning, showUndoArchiveToast } from '#lib/utils/asset-utils.ts';
 import { handleError } from '#lib/utils/handle-error.ts';
 import { getFormatter } from '#lib/utils/i18n.ts';
-import { beforeChange, favoritesDone, ratingDone, removedFromAlbumDone, taggedDone } from '#lib/utils/undoable.ts';
+import { setLockedWithCompanions } from '#lib/utils/locked-companions.ts';
+import { announceCovers, handOverCovers, restoreCovers } from '#lib/utils/stack-covers.ts';
+import { fromTimelinePlainDateTime, toTimelineAsset } from '#lib/utils/timeline-util.ts';
+import { favoritesDone, ratingDone, removedFromAlbumDone } from '#lib/utils/undoable.ts';
 import {
   AssetJobName,
-  AssetMediaSize,
   AssetTypeEnum,
   AssetVisibility,
-  bulkTagAssets,
-  getAssetInfo,
-  runAssetJobs,
-  updateAsset,
-  updateAssetFavorites,
-  updateAssets,
+  restoreAssets,
   type AlbumResponseDto,
   type AssetJobsDto,
   type AssetResponseDto,
@@ -51,23 +67,31 @@ import {
   mdiAlertOutline,
   mdiArchiveArrowDownOutline,
   mdiArchiveArrowUpOutline,
+  mdiCalendarEditOutline,
   mdiCogRefreshOutline,
   mdiCompare,
   mdiContentCopy,
   mdiCropRotate,
   mdiDatabaseRefreshOutline,
+  mdiDeleteForeverOutline,
+  mdiDeleteOutline,
   mdiDownload,
   mdiDownloadBox,
   mdiFaceRecognition,
   mdiHeadSyncOutline,
   mdiHeart,
+  mdiHeartMinusOutline,
   mdiHeartOutline,
+  mdiHistory,
   mdiImageRefreshOutline,
   mdiImageRemoveOutline,
   mdiImageSearch,
   mdiInformationOutline,
+  mdiLockOpenVariantOutline,
+  mdiLockOutline,
   mdiMagnifyMinusOutline,
   mdiMagnifyPlusOutline,
+  mdiMapMarkerMultipleOutline,
   mdiMotionPauseOutline,
   mdiMotionPlayOutline,
   mdiMovieEditOutline,
@@ -77,8 +101,10 @@ import {
   mdiShareVariantOutline,
   mdiTagMultipleOutline,
   mdiTagPlusOutline,
+  mdiText,
 } from '@mdi/js';
-import { t, type MessageFormatter } from 'svelte-i18n';
+import { DateTime } from 'luxon';
+import { type MessageFormatter } from 'svelte-i18n';
 import { get } from 'svelte/store';
 import { goto } from '$app/navigation';
 
@@ -108,9 +134,20 @@ export const getAssetBulkActions = (
     icon: mdiArchiveArrowDownOutline,
     shortcuts: [{ key: 'a', shift: true }],
     $if: () => assetMultiSelectManager.isAllUserOwned && !assetMultiSelectManager.isAllArchived,
+    onAction: () =>
+      handleSetVisibility(
+        ownedAssets.filter((asset) => asset.visibility !== AssetVisibility.Archive),
+        AssetVisibility.Archive,
+      ),
+  };
+
+  const ChangeDate: ActionItem = {
+    title: $t('change_date'),
+    icon: mdiCalendarEditOutline,
     onAction: async () => {
-      const assets = ownedAssets.filter((asset) => asset.visibility !== AssetVisibility.Archive);
-      if (await handleSetVisibility(assets, AssetVisibility.Archive)) {
+      const initialDate =
+        ownedAssets.length === 1 ? fromTimelinePlainDateTime(ownedAssets[0].localDateTime) : DateTime.now();
+      if (await modalManager.show(AssetSelectionChangeDateModal, { initialDate, assets: ownedAssets })) {
         assetMultiSelectManager.clear();
       }
     },
@@ -118,8 +155,7 @@ export const getAssetBulkActions = (
 
   // Local Omarchy layer: N makes an album of the selection, named by where and when (utils/album-from-selection), and
   // the selection's work is done. Not where the picker is narrowed to a Space's albums (a new album of mine could not
-  // take the other members' photos), not over an open photo, and not while typing (a search field is no text field to
-  // the shortcut's own check)
+  // take the other members' photos), not over an open photo, and not while typing
   const NewAlbum: ActionItem = {
     title: $t('new_album_from_selection'),
     icon: mdiPlusBoxMultipleOutline,
@@ -136,10 +172,54 @@ export const getAssetBulkActions = (
     },
   };
 
+  const ChangeDescription: ActionItem = {
+    title: $t('change_description'),
+    icon: mdiText,
+    onAction: async () => {
+      const description = (await modalManager.show(AssetUpdateDescriptionConfirmModal, {})) as string | undefined;
+      if (!description) {
+        return;
+      }
+
+      const ids = getOwnedAssetsWithWarning(assetMultiSelectManager.assets, authManager.user);
+      await executeMutation(
+        () => updateAssetsMutation({ error: { toast: 'errors.unable_to_change_description' } }),
+        [{ assetBulkUpdateDto: { ids, description } }],
+        { onSuccess: () => assetMultiSelectManager.clear() },
+      );
+    },
+  };
+
+  const ChangeLocation: ActionItem = {
+    title: $t('change_location'),
+    icon: mdiMapMarkerMultipleOutline,
+    onAction: async () => {
+      const point = (await modalManager.show(GeolocationPointPickerModal, {})) as LatLng | undefined;
+      if (!point) {
+        return;
+      }
+
+      const ids = getOwnedAssetsWithWarning(assetMultiSelectManager.assets, authManager.user);
+      await executeMutation(
+        () => updateAssetsMutation({ success: { toast: true }, error: { toast: 'errors.unable_to_update_location' } }),
+        [{ assetBulkUpdateDto: { ids, latitude: point.lat, longitude: point.lng } }],
+        { onSuccess: () => assetMultiSelectManager.clear() },
+      );
+    },
+  };
+
   const CreateSharedLink: ActionItem = {
     title: $t('share'),
     icon: mdiShareVariantOutline,
     onAction: () => modalManager.show(SharedLinkCreateModal, { assetIds }),
+  };
+
+  // Gallery #763: favorites are per user, so these are not limited to the caller's own assets.
+  const Favorite: ActionItem = {
+    title: $t('to_favorite'),
+    icon: mdiHeartOutline,
+    $if: () => !assetMultiSelectManager.isAllFavorite,
+    onAction: () => handleFavoriteAssets(assetMultiSelectManager.assets, true),
   };
 
   const RemoveFromAlbum: ActionItem = {
@@ -153,7 +233,7 @@ export const getAssetBulkActions = (
   };
 
   const Tag: ActionItem = {
-    title: $t('tag'),
+    title: $t('tag_add_edit'),
     icon: mdiTagMultipleOutline,
     $if: () => authManager.preferences.tags.enabled && assetMultiSelectManager.isAllUserOwned,
     onAction: async () => {
@@ -169,11 +249,14 @@ export const getAssetBulkActions = (
     icon: mdiArchiveArrowUpOutline,
     shortcuts: [{ key: 'a', shift: true }],
     $if: () => assetMultiSelectManager.isAllUserOwned && assetMultiSelectManager.isAllArchived,
-    onAction: async () => {
-      if (await handleSetVisibility(ownedAssets, AssetVisibility.Timeline)) {
-        assetMultiSelectManager.clear();
-      }
-    },
+    onAction: () => handleSetVisibility(ownedAssets, AssetVisibility.Timeline),
+  };
+
+  const Unfavorite: ActionItem = {
+    title: $t('remove_from_favorites'),
+    icon: mdiHeartMinusOutline,
+    $if: () => assetMultiSelectManager.isAllFavorite,
+    onAction: () => handleFavoriteAssets(assetMultiSelectManager.assets, false),
   };
 
   const RefreshFacesJob: ActionItem = {
@@ -205,10 +288,15 @@ export const getAssetBulkActions = (
     AddToAlbum,
     NewAlbum,
     Archive,
+    ChangeDate,
+    ChangeDescription,
+    ChangeLocation,
     CreateSharedLink,
+    Favorite,
     RemoveFromAlbum,
     Tag,
     Unarchive,
+    Unfavorite,
     RefreshFacesJob,
     RefreshMetadataJob,
     RegenerateThumbnailJob,
@@ -227,6 +315,8 @@ export const getAssetActions = (
   const isOwner = !!(authUser && authUser.id === asset.ownerId);
   const isAlbumOwner = !!(authUser && authUser.id === album?.albumUsers.at(0)?.user.id);
   const smartSearchEnabled = !!authUser && readPreloadedQuery(getUserConfigQuery()).machineLearning.clip.enabled;
+  const isLocked = asset.visibility === AssetVisibility.Locked;
+  const isDeletePermanent = asset.isTrashed || !featureFlagsManager.value.trash;
 
   const Share: ActionItem = {
     title: $t('share'),
@@ -325,7 +415,7 @@ export const getAssetActions = (
     title: $t('asset_offline'),
     icon: mdiAlertOutline,
     color: 'danger',
-    $if: () => !!asset.isOffline,
+    $if: () => asset.isOffline,
     onAction: () => assetViewerManager.toggleDetailPanel(),
   };
 
@@ -391,6 +481,60 @@ export const getAssetActions = (
     shortcuts: [{ key: 'e' }],
   };
 
+  const Trash: ActionItem = {
+    title: $t('delete'),
+    icon: mdiDeleteOutline,
+    $if: () => isOwner && !isDeletePermanent,
+    onAction: ({ event }) => (isShiftDelete(event) ? handlePermanentlyDelete(asset) : handleTrash(asset)),
+    shortcuts: [{ key: 'Delete' }, { key: 'Delete', shift: true }],
+  };
+
+  const PermanentlyDelete: ActionItem = {
+    title: $t('permanently_delete'),
+    icon: mdiDeleteForeverOutline,
+    $if: () => isOwner && isDeletePermanent,
+    onAction: () => handlePermanentlyDelete(asset),
+    shortcuts: [{ key: 'Delete' }, { key: 'Delete', shift: true }],
+  };
+
+  const Restore: ActionItem = {
+    title: $t('restore'),
+    icon: mdiHistory,
+    $if: () => !sharedLink && !isLocked && asset.isTrashed,
+    onAction: () => handleRestore(asset),
+  };
+
+  const Archive: ActionItem = {
+    title: $t('to_archive'),
+    icon: mdiArchiveArrowDownOutline,
+    $if: () => !sharedLink && isOwner && !isLocked && !asset.isArchived,
+    onAction: () => handleArchive(asset),
+    shortcuts: [{ key: 'a', shift: true }],
+  };
+
+  const Unarchive: ActionItem = {
+    title: $t('unarchive'),
+    icon: mdiArchiveArrowUpOutline,
+    $if: () => !sharedLink && isOwner && !isLocked && asset.isArchived,
+    onAction: () => handleUnarchive(asset),
+    shortcuts: [{ key: 'a', shift: true }],
+  };
+
+  // Local Omarchy layer: a vault's Gallery has no Locked Folder; the vault is the lock (gallery/edition)
+  const Lock: ActionItem = {
+    title: $t('move_to_locked_folder'),
+    icon: mdiLockOutline,
+    $if: () => !vaultEdition() && !sharedLink && isOwner && !asset.isTrashed && !isLocked,
+    onAction: () => handleToggleLocked(asset),
+  };
+
+  const Unlock: ActionItem = {
+    title: $t('move_off_locked_folder'),
+    icon: mdiLockOpenVariantOutline,
+    $if: () => !vaultEdition() && !sharedLink && isOwner && !asset.isTrashed && isLocked,
+    onAction: () => handleToggleLocked(asset),
+  };
+
   const SetProfilePicture: ActionItem = {
     title: $t('set_as_profile_picture'),
     icon: mdiAccountCircleOutline,
@@ -413,7 +557,7 @@ export const getAssetActions = (
     icon: mdiCompare,
     $if: () =>
       asset.visibility !== AssetVisibility.Locked && !asset.isArchived && !asset.isTrashed && smartSearchEnabled,
-    onAction: () => goto(Route.search({ queryAssetId: asset.stackPrimaryAssetId ?? asset.id })),
+    href: Route.search({ queryAssetId: asset.stackPrimaryAssetId ?? asset.id }),
   };
 
   const RefreshFacesJob: ActionItem = {
@@ -462,6 +606,13 @@ export const getAssetActions = (
     Tag,
     TagPeople,
     Edit,
+    Trash,
+    PermanentlyDelete,
+    Restore,
+    Archive,
+    Unarchive,
+    Lock,
+    Unlock,
     SetProfilePicture,
     ViewInTimeline,
     ViewSimilar,
@@ -488,7 +639,9 @@ export const handleDownloadAsset = async (asset: AssetResponseDto, { edited }: {
   };
 
   if (asset.livePhotoVideoId) {
-    const motionAsset = await getAssetInfo({ ...authManager.params, id: asset.livePhotoVideoId });
+    const motionAsset = await queryClient.query(
+      getAssetInfoQuery({ ...authManager.params, id: asset.livePhotoVideoId }),
+    );
     if (
       !isAndroidMotionVideo(motionAsset) ||
       (authManager.authenticated && authManager.preferences.download.includeEmbeddedVideos)
@@ -510,12 +663,12 @@ export const handleDownloadAsset = async (asset: AssetResponseDto, { edited }: {
   for (const [i, { filename, id, cacheKey }] of assets.entries()) {
     if (i !== 0) {
       // play nice with Safari
-      await sleep(500);
+      await delay(500);
     }
 
     try {
       toastManager.primary($t('downloading_asset_filename', { values: { filename } }));
-      downloadUrl(getAssetMediaUrl({ id, size: AssetMediaSize.Original, edited, cacheKey, download: true }), filename);
+      downloadUrl(getAssetMediaUrl({ id, size: 'original', edited, cacheKey, download: true }), filename);
     } catch (error) {
       handleError(error, $t('errors.error_downloading', { values: { filename } }));
     }
@@ -524,55 +677,196 @@ export const handleDownloadAsset = async (asset: AssetResponseDto, { edited }: {
 
 const handleFavorite = async (asset: AssetResponseDto) => {
   const $t = await getFormatter();
-
   celebrate('favorite');
-  try {
-    const response = await updateAsset({ id: asset.id, updateAssetDto: { isFavorite: true } });
-    // Local Omarchy layer: with an Undo, kept in the bar's undo history too (utils/undoable)
-    favoritesDone([asset.id], true, $t('added_to_favorites'));
-    eventManager.emit('AssetUpdate', response);
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: asset.isFavorite } }));
-  }
+  await executeMutation(
+    () =>
+      updateAssetMutation({
+        error: { toast: 'errors.unable_to_add_remove_favorites', values: { favorite: asset.isFavorite } },
+      }),
+    [{ id: asset.id, updateAssetDto: { isFavorite: true } }],
+    {
+      // Local Omarchy layer: with an Undo, kept in the bar's undo history too (utils/undoable)
+      onSuccess: () => favoritesDone([asset.id], true, $t('added_to_favorites')),
+    },
+  );
 };
 
 const handleUnfavorite = async (asset: AssetResponseDto) => {
   const $t = await getFormatter();
+  await executeMutation(
+    () =>
+      updateAssetMutation({
+        error: { toast: 'errors.unable_to_add_remove_favorites', values: { favorite: asset.isFavorite } },
+      }),
+    [{ id: asset.id, updateAssetDto: { isFavorite: false } }],
+    {
+      onSuccess: () => favoritesDone([asset.id], false, $t('removed_from_favorites')),
+    },
+  );
+};
 
+const isShiftDelete = (event: Event) => event instanceof KeyboardEvent && event.key === 'Delete' && event.shiftKey;
+
+const handleTrash = async (asset: AssetResponseDto) => {
+  assetViewerManager.emit('AssetLeave', { asset, reason: 'trash' });
+  const $t = await getFormatter();
+  // Local Omarchy layer: a stack losing its cover gets a new one first, so it stays in view (utils/stack-covers)
+  const here = pageKey();
+  const covers = await handOverCovers([asset]);
+
+  await executeMutation(deleteAssetsMutation, [{ assetBulkDeleteDto: { ids: [asset.id], force: false } }], {
+    onSuccess: () => {
+      announceCovers(covers, [asset.id]);
+      const description = libraryNamed($t('assets_trashed_count', { values: { count: 1 } }));
+      const entry = undoManager.record(
+        description,
+        async () => {
+          await restoreAssets({ bulkIdsDto: { ids: [asset.id] } });
+          await restoreCovers(covers);
+          if (pageKey() === here && assetViewerManager.hasListeners('AssetReturn')) {
+            assetViewerManager.emit('AssetReturn', asset);
+          }
+          await refreshAssets([asset.id]);
+          return $t('assets_restored_count', { values: { count: 1 } });
+        },
+        $t('errors.unable_to_restore_assets'),
+      );
+      toastManager.primary(
+        {
+          description,
+          button: { label: $t('undo'), color: 'secondary', onclick: () => void undoManager.undo(entry) },
+        },
+        { timeout: 5000 },
+      );
+    },
+  });
+};
+
+const handlePermanentlyDelete = async (asset: AssetResponseDto) => {
+  if (get(showDeleteModal) && !(await modalManager.show(AssetDeleteConfirmModal, { size: 1 }))) {
+    return;
+  }
+
+  assetViewerManager.emit('AssetLeave', { asset, reason: 'delete' });
+  // Local Omarchy layer: a stack losing its cover gets a new one first, so it stays in view (utils/stack-covers)
+  const covers = await handOverCovers([asset]);
+  await executeMutation(
+    () =>
+      deleteAssetsMutation({
+        success: { toast: 'permanently_deleted_asset' },
+        error: { toast: 'errors.unable_to_delete_asset' },
+      }),
+    [{ assetBulkDeleteDto: { ids: [asset.id], force: true } }],
+    {
+      onSuccess: () => announceCovers(covers, [asset.id]),
+    },
+  );
+};
+
+const handleRestore = async (asset: AssetResponseDto) => {
+  const $t = await getFormatter();
+
+  await executeMutation(restoreAssetsMutation, [{ bulkIdsDto: { ids: [asset.id] } }], {
+    onSuccess: () => {
+      eventManager.emit('AssetsRestore', [asset.id]);
+      toastManager.primary($t('restored_asset'));
+    },
+  });
+};
+
+const handleArchive = async (asset: AssetResponseDto) => {
+  const prior = [{ id: asset.id, visibility: asset.visibility }];
+  assetViewerManager.emit('AssetLeave', { asset, reason: 'archive' });
+  const $t = await getFormatter();
+
+  await executeMutation(
+    () => updateAssetMutation({ error: { toast: 'errors.unable_to_add_remove_archive', values: { archived: false } } }),
+    [{ id: asset.id, updateAssetDto: { visibility: AssetVisibility.Archive } }],
+    {
+      onSuccess: (response) => {
+        showUndoArchiveToast($t('added_to_archive'), prior, [toTimelineAsset(response)], true);
+        eventManager.emit('AssetsArchive', [asset.id]);
+      },
+    },
+  );
+};
+
+const handleUnarchive = async (asset: AssetResponseDto) => {
+  const prior = [{ id: asset.id, visibility: asset.visibility }];
+  const $t = await getFormatter();
+
+  await executeMutation(
+    () =>
+      updateAssetMutation({
+        error: { toast: 'errors.unable_to_add_remove_archive', values: { archived: true } },
+      }),
+    [{ id: asset.id, updateAssetDto: { visibility: AssetVisibility.Timeline } }],
+    {
+      onSuccess: (response) => {
+        showUndoArchiveToast($t('removed_from_archive'), prior, [toTimelineAsset(response)], false);
+        eventManager.emit('AssetsUnarchive', [toTimelineAsset(response)]);
+      },
+    },
+  );
+};
+
+const handleToggleLocked = async (asset: AssetResponseDto) => {
+  const $t = await getFormatter();
+  const isLocked = asset.visibility === AssetVisibility.Locked;
+
+  const isConfirmed = await modalManager.showDialog({
+    // Local Omarchy layer: the dialog is titled by the menu item that opens it ("Move out of the Locked Folder")
+    title: isLocked ? $t('move_off_locked_folder') : $t('move_to_locked_folder'),
+    prompt: isLocked ? $t('remove_from_locked_folder_confirmation') : $t('move_to_locked_folder_confirmation'),
+    confirmText: $t('move'),
+    confirmColor: isLocked ? 'danger' : 'primary',
+    icon: isLocked ? mdiLockOpenVariantOutline : mdiLockOutline,
+  });
+  if (!isConfirmed) {
+    return;
+  }
+
+  const visibility = isLocked ? AssetVisibility.Timeline : AssetVisibility.Locked;
+  assetViewerManager.emit('AssetLeave', { asset, reason: isLocked ? 'unlock' : 'lock' });
   try {
-    const response = await updateAsset({ id: asset.id, updateAssetDto: { isFavorite: false } });
-    favoritesDone([asset.id], false, $t('removed_from_favorites'));
-    eventManager.emit('AssetUpdate', response);
+    // Local Omarchy layer: the stack mates and Live Photo video move with it
+    const moved = await setLockedWithCompanions([asset.id], isLocked);
+    eventManager.emit('AssetsUpdate', { ids: moved, visibility });
   } catch (error) {
-    handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: asset.isFavorite } }));
+    handleError(error, $t('errors.unable_to_save_settings'));
   }
 };
 
-export const toggleFavoriteAssets = async (
-  assets: Pick<AssetResponseDto, 'id' | 'isFavorite'>[],
+export const handleFavoriteAssets = async (
+  selectedAssets: TimelineAsset[],
   isFavorite: boolean,
   onFavorite?: OnFavorite,
 ) => {
-  const ids = assets.map((a) => a.id);
-  const $t = get(t);
-
-  try {
-    if (ids.length > 0) {
-      // Gallery #763: favorites are per user; this route also accepts assets the caller can only view.
-      await updateAssetFavorites({ assetFavoriteUpdateDto: { ids, isFavorite } });
-    }
-
-    for (const asset of assets) {
-      asset.isFavorite = isFavorite;
-    }
-
-    onFavorite?.(ids, isFavorite);
-
-    // Local Omarchy layer: the toast's Undo is kept in the bar's undo history too (utils/undoable)
-    favoritesDone(ids, isFavorite);
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: isFavorite } }));
+  const assets = selectedAssets.filter((asset) => asset.isFavorite !== isFavorite);
+  const ids = assets.map((asset) => asset.id);
+  if (ids.length === 0) {
+    return;
   }
+
+  await executeMutation(
+    () =>
+      // Gallery #763: favorites are per user; this route also accepts assets the caller can only view.
+      updateAssetFavoritesMutation({
+        error: { toast: 'errors.unable_to_add_remove_favorites', values: { favorite: isFavorite } },
+      }),
+    [{ assetFavoriteUpdateDto: { ids, isFavorite } }],
+    {
+      onSuccess: () => {
+        for (const asset of assets) {
+          asset.isFavorite = isFavorite;
+        }
+        onFavorite?.(ids, isFavorite);
+        assetMultiSelectManager.clear();
+        // Local Omarchy layer: the toast's Undo is kept in the bar's undo history too (utils/undoable)
+        favoritesDone(ids, isFavorite);
+      },
+    },
+  );
 };
 
 const handleRate = async (asset: AssetResponseDto, rating: number) => {
@@ -588,42 +882,14 @@ const handleRate = async (asset: AssetResponseDto, rating: number) => {
     return;
   }
 
-  try {
-    const response = await updateAsset({ id: asset.id, updateAssetDto: { rating: newRating } });
-    eventManager.emit('AssetUpdate', response);
-    // Local Omarchy layer: a rating can be taken back from the bar's undo (utils/undoable)
-    ratingDone(asset.id, asset.exifInfo?.rating, newRating);
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_set_rating'));
-  }
-};
-
-export const handleTagAssets = async (assetIds: string[], tagIds: string[]) => {
-  const $t = await getFormatter();
-
-  try {
-    // Local Omarchy layer: the tags the photos already have, so the toast's Undo (kept in the bar's undo history too,
-    // utils/undoable) takes off only the ones this added
-    const before = await beforeChange(assetIds);
-    const response = await bulkTagAssets({ tagBulkAssetsDto: { assetIds, tagIds } });
-    const skippedAssets = response.taggedAssetIds ? new Set(assetIds).size - response.taggedAssetIds.length : 0;
-    const skippedTags = response.skippedTagIds?.length ?? 0;
-    if (skippedAssets > 0 || skippedTags > 0) {
-      notifyTagAssets($t, assetIds, response);
-    } else {
-      taggedDone(
-        assetIds,
-        tagIds,
-        before,
-        $t('tagged_assets', { values: { count: response.taggedAssetIds?.length ?? response.count } }),
-      );
-    }
-    eventManager.emit('AssetsTag', assetIds);
-    return true;
-  } catch (error) {
-    handleError(error, $t('errors.failed_to_tag_assets'));
-    return false;
-  }
+  await executeMutation(
+    () => updateAssetMutation({ error: { toast: 'errors.unable_to_set_rating' } }),
+    [{ id: asset.id, updateAssetDto: { rating: newRating } }],
+    {
+      // Local Omarchy layer: a rating can be taken back from the bar's undo (utils/undoable)
+      onSuccess: () => ratingDone(asset.id, asset.exifInfo?.rating, newRating),
+    },
+  );
 };
 
 const handleSetVisibility = async (assets: TimelineAsset[], visibility: AssetVisibility) => {
@@ -634,45 +900,61 @@ const handleSetVisibility = async (assets: TimelineAsset[], visibility: AssetVis
   const prior = assets.map(({ id, visibility }) => ({ id, visibility }));
   const archived = visibility === AssetVisibility.Archive;
 
-  try {
-    await updateAssets({ assetBulkUpdateDto: { ids, visibility } });
-
-    if (archived) {
-      animateRemoval(ids, 'archive');
-      showUndoArchiveToast($t('archived_count', { values: { count: assets.length } }), prior, assets, true);
-      eventManager.emit('AssetsArchive', ids);
-    } else {
-      // Timeline
-      showUndoArchiveToast($t('unarchived_count', { values: { count: assets.length } }), prior, assets, false);
-      eventManager.emit('AssetsUnarchive', assets);
-    }
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_archive_unarchive', { values: { archived } }));
-    return false;
-  }
-
-  return true;
+  await executeMutation(
+    () => updateAssetsMutation({ error: { toast: 'errors.unable_to_archive_unarchive', values: { archived } } }),
+    [{ assetBulkUpdateDto: { ids, visibility } }],
+    {
+      onSuccess: () => {
+        assetMultiSelectManager.clear();
+        if (archived) {
+          animateRemoval(ids, 'archive');
+          showUndoArchiveToast($t('archived_count', { values: { count: assets.length } }), prior, assets, true);
+          eventManager.emit('AssetsArchive', ids);
+        } else {
+          showUndoArchiveToast($t('unarchived_count', { values: { count: assets.length } }), prior, assets, false);
+          eventManager.emit('AssetsUnarchive', assets);
+        }
+      },
+    },
+  );
 };
 
+export const undoArchiveAssets = async (assets: TimelineAsset[]) => {
+  const $t = await getFormatter();
+
+  await executeMutation(
+    () => updateAssetsMutation({ error: { toast: 'errors.unable_to_archive_unarchive', values: { archived: false } } }),
+    [{ assetBulkUpdateDto: { ids: assets.map((a) => a.id), visibility: AssetVisibility.Timeline } }],
+    {
+      onSuccess: () => {
+        for (const asset of assets) {
+          asset.visibility = AssetVisibility.Timeline;
+        }
+        toastManager.success($t('unarchived_count', { values: { count: assets.length } }));
+        eventManager.emit('AssetsUnarchive', assets);
+        eventManager.emit('AssetsUndoArchive', assets);
+      },
+    },
+  );
+};
 const handleBulkRemoveAssetsFromAlbum = async (assetIds: string[], album: AlbumResponseDto) => {
   const $t = await getFormatter();
 
-  const isConfirmed = await modalManager.showDialog({
-    prompt: $t('remove_assets_album_confirmation', { values: { count: assetIds.length } }),
+  await handleRemoveAssetsFromAlbum(assetIds, album, {
+    confirm: { prompt: $t('remove_assets_album_confirmation', { values: { count: assetIds.length } }) },
+    onSettled: () => assetMultiSelectManager.clear(),
   });
-
-  if (!isConfirmed) {
-    return;
-  }
-
-  await handleRemoveAssetsFromAlbum(assetIds, album);
-  assetMultiSelectManager.clear();
 };
 
-const handleRemoveAssetsFromAlbum = async (assetIds: string[], album: AlbumResponseDto) => {
+const handleRemoveAssetsFromAlbum = async (
+  assetIds: string[],
+  album: AlbumResponseDto,
+  options: { confirm?: ConfirmOptions | false; onSettled?: () => void } = {},
+) => {
   const $t = await getFormatter();
 
   await executeMutation(removeAssetFromAlbumMutation, [{ id: album.id, bulkIdsDto: { ids: assetIds } }], {
+    ...options,
     onSuccess: (results) => {
       const removedIds = results.filter(({ success }) => success).map(({ id }) => id);
       // Local Omarchy layer: with an Undo, kept in the bar's undo history too (utils/undoable)
@@ -696,10 +978,7 @@ const getAssetJobMessage = ($t: MessageFormatter, job: AssetJobName) => {
 const handleRunAssetJob = async (dto: AssetJobsDto) => {
   const $t = await getFormatter();
 
-  try {
-    await runAssetJobs({ assetJobsDto: dto });
-    toastManager.primary(getAssetJobMessage($t, dto.name));
-  } catch (error) {
-    handleError(error, $t('errors.unable_to_submit_job'));
-  }
+  await executeMutation(runAssetJobsMutation, [{ assetJobsDto: dto }], {
+    onSuccess: () => toastManager.primary(getAssetJobMessage($t, dto.name)),
+  });
 };

@@ -454,7 +454,7 @@
   {#if face}
     <img class="ins-face" src={face} alt="" draggable="false" />
   {:else}
-    <span class="ins-face ins-face-ring" aria-hidden="true">{person.name.trim().charAt(0)}</span>
+    <span class="ins-face ins-face-ring" aria-hidden="true">{(person.name ?? '').trim().charAt(0)}</span>
   {/if}
   <span class="ins-person-name">{person.name}</span>
 {/snippet}
@@ -517,9 +517,9 @@
         <div class="ins-when-text">
           {#if taken}
             <h1 class="ins-date">
-              {#each taken.day as part, index (index)}<span class={{ 'ins-year': part.type === 'year' }}
-                  >{part.value}</span
-                >{/each}
+              {#each taken.day as part, index (index)}<span class={{ 'ins-year': part.type === 'year' }}>
+                  {part.value}
+                </span>{/each}
             </h1>
             <p class="ins-time">{taken.time}</p>
           {/if}
@@ -585,9 +585,9 @@
       {#if dayShown}
         <section class="ins-day" aria-labelledby="ins-day-label" data-testid="inspector-day">
           <h2 class="ins-label" id="ins-day-label">
-            {$t('inspector_that_day')}<span class="ins-day-count"
-              >{$t('space_album_photo_count', { values: { count: dayShown.photos.length } })}</span
-            >
+            {$t('inspector_that_day')}<span class="ins-day-count">
+              {$t('space_album_photo_count', { values: { count: dayShown.photos.length } })}
+            </span>
           </h2>
           <ul class="ins-day-photos">
             {#each dayShown.photos as photo (photo.id)}
@@ -627,9 +627,9 @@
       {#if yearsShown}
         <section class="ins-years" aria-labelledby="ins-years-label" data-testid="inspector-years">
           <h2 class="ins-label" id="ins-years-label">
-            {$t('inspector_across_years')}<span class="ins-day-count"
-              >{$t('inspector_years_count', { values: { count: yearTiles.length } })}</span
-            >
+            {$t('inspector_across_years')}<span class="ins-day-count">
+              {$t('inspector_years_count', { values: { count: yearTiles.length } })}
+            </span>
           </h2>
           <ul
             class="ins-years-grid"

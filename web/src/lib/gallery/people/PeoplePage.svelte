@@ -16,6 +16,7 @@
   import { searchPeopleWithSharedSpaces } from '#lib/gallery/people/space-person-name-merge.ts';
   import { getAllSpacesQuery } from '#lib/gallery/spaces/space.query.ts';
   import { PeopleFilterBy, PeopleSortBy, peopleViewSettings } from '#lib/gallery/stores/preferences.store.ts';
+  import { clearQueryParam } from '#lib/gallery/utils/clear-query-param.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { personSpans } from '#lib/managers/person-spans.svelte.ts';
@@ -28,7 +29,6 @@
   import { handlePromiseError } from '#lib/utils.ts';
   import { getGlobalPersonHref, getGlobalPersonThumbnailUrl } from '#lib/utils/global-person-route.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
-  import { clearQueryParam } from '#lib/utils/navigation.ts';
   import {
     peopleFilterToTypeParam as filterToTypeParam,
     peopleSortToParam,
@@ -111,11 +111,10 @@
     }
 
     return websocketEvents.on('on_person_thumbnail', (personId: string) => {
-      for (const person of people) {
-        if (person.id === personId) {
-          person.updatedAt = new Date().toISOString();
-        }
-      }
+      // `people` is a $derived, so its rows are not deeply reactive: replace the row instead of mutating it.
+      people = people.map((person) =>
+        person.id === personId ? { ...person, updatedAt: new Date().toISOString() } : person,
+      );
     });
   });
 
@@ -465,8 +464,8 @@
 
   const toManagedPerson = (person: PersonResponseDto): ManagedPerson => ({
     id: person.id,
-    displayName: person.name,
-    canonicalName: person.name,
+    displayName: person.name ?? '',
+    canonicalName: person.name ?? '',
     thumbnailUrl: getPersonThumbnail(person),
     href: getPersonHref(person),
     isHidden: person.isHidden,
@@ -518,14 +517,14 @@
     people = people.map((person: PersonResponseDto) => (person.id === targetPerson.id ? updatedPerson : person));
     newName = '';
     // Local Omarchy layer: a toast with an Undo, kept in the bar's undo history too (services/person)
-    nameChangedDone($t, updatedPerson, targetPerson.name);
+    nameChangedDone($t, updatedPerson, targetPerson.name ?? '');
   };
 
   // Picking a suggestion is an explicit "same person" choice, so declining the merge leaves the name alone
   // rather than renaming to the suggestion's name the way a typed exact match does.
   const onSuggestionSelect = async (suggestion: PersonResponseDto, targetPerson: PersonResponseDto) => {
     editingPerson = targetPerson;
-    newName = suggestion.name;
+    newName = suggestion.name ?? '';
     personMerge1 = targetPerson;
     personMerge2 = suggestion;
     potentialMergePeople = [];
@@ -618,8 +617,10 @@
           onclick={() => goto('/people/manage')}
           size="small"
           variant="ghost"
-          color="secondary">{$t('show_and_hide_people')}</Button
+          color="secondary"
         >
+          {$t('show_and_hide_people')}
+        </Button>
       </div>
     {/if}
   {/snippet}

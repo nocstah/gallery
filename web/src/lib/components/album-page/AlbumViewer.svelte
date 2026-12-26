@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { shortcut } from '#lib/actions/shortcut.ts';
   import AlbumMap from '#lib/components/album-page/AlbumMap.svelte';
   import Logo from '#lib/components/shared-components/Logo.svelte';
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
@@ -66,17 +65,6 @@
   const { Cast } = $derived(getGlobalActions($t));
 </script>
 
-<svelte:document
-  use:shortcut={{
-    shortcut: { key: 'Escape' },
-    onShortcut: () => {
-      if (!assetViewerManager.isViewing && assetMultiSelectManager.selectionActive) {
-        assetMultiSelectManager.clear();
-      }
-    },
-  }}
-/>
-
 <main class="relative h-dvh overflow-hidden px-2 pt-(--control-bar-height) max-md:pt-(--control-bar-height-md) md:px-6">
   <Timeline enableRouting={true} {album} bind:timelineManager {options} assetInteraction={assetMultiSelectManager}>
     <section class="px-2 pt-8 md:px-0 md:pt-24">
@@ -105,7 +93,7 @@
   {#if assetMultiSelectManager.selectionActive}
     <!-- Local Omarchy layer: no Share or Add to album here, so Show selected offers only Done -->
     <AssetSelectControlBar reviewActions={() => []}>
-      <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
+      <SelectAllAction {timelineManager} assetInteraction={assetMultiSelectManager} />
       {#if sharedLink.allowDownload}
         <DownloadAction filename={album.albumName} />
       {/if}

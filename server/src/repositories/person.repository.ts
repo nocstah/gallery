@@ -26,6 +26,7 @@ import {
   inSharedAlbum,
   petFacePredicate,
   removeUndefinedKeys,
+  withEdits,
   withFilePath,
 } from 'src/utils/database.js';
 import { isLeapDayObserved } from 'src/utils/date.js';
@@ -562,6 +563,7 @@ export class PersonRepository {
       .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
       .select([
         'person.ownerId',
+        'person.thumbnailPath',
         'asset_face.boundingBoxX1 as x1',
         'asset_face.boundingBoxY1 as y1',
         'asset_face.boundingBoxX2 as x2',
@@ -573,6 +575,7 @@ export class PersonRepository {
         'asset_exif.orientation as exifOrientation',
       ])
       .select((eb) => withFilePath(eb, AssetFileType.Preview).as('previewPath'))
+      .select(withEdits)
       .where('person.ownerId', '=', ownerId)
       .where('person.personGroupId', '=', personGroupId)
       .where('asset_face.deletedAt', 'is', null)
@@ -758,8 +761,8 @@ export class PersonRepository {
 
     const row = result.rows[0];
     return {
-      total: Number(row?.total ?? 0),
-      hidden: Number(row?.hidden ?? 0),
+      total: row?.total ?? 0,
+      hidden: row?.hidden ?? 0,
     };
   }
 
@@ -906,7 +909,7 @@ export class PersonRepository {
     });
   }
 
-  @GenerateSql({ params: [DummyValue.UUID, 2] })
+  @GenerateSql({ params: [[{ clusterGroupId: DummyValue.UUID }]] })
   async createGroups(personGroups: Insertable<PersonGroupTable>[]) {
     if (personGroups.length === 0) {
       return [];
@@ -933,7 +936,16 @@ export class PersonRepository {
     }
 
     if (embeddingsToAdd?.length) {
-      (query as any) = query.with('added_embeddings', (db) => db.insertInto('face_search').values(embeddingsToAdd));
+      (query as any) = query.with('added_embeddings', (db) =>
+        db
+          .insertInto('face_search')
+          .values(embeddingsToAdd)
+          .onConflict((oc) =>
+            oc.column('faceId').doUpdateSet((eb) => ({
+              embedding: eb.ref('excluded.embedding'),
+            })),
+          ),
+      );
     }
 
     await query.selectFrom(dummy).execute();

@@ -11,6 +11,7 @@
   import LibraryChip from '#lib/gallery/libraries/LibraryChip.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
+  import { createQuery } from '#lib/queries/client.ts';
   import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
   import { Route } from '#lib/route.ts';
   import { getGlobalActions } from '#lib/services/app.service.ts';
@@ -20,7 +21,6 @@
   import { markNavbar } from '#lib/theme/chrome.svelte.ts';
   import { ActionButton, Button, IconButton } from '@immich/ui';
   import { mdiBellBadge, mdiBellOutline, mdiMagnify, mdiMenu, mdiTrayArrowUp } from '@mdi/js';
-  import { createQuery } from '@tanstack/svelte-query';
   import { t } from 'svelte-i18n';
   import { page } from '$app/state';
   import ThemeButton from '../ThemeButton.svelte';
@@ -201,7 +201,8 @@
             variant="ghost"
             size="medium"
             color="secondary"
-            >{$t('upload')}
+          >
+            {$t('upload')}
           </Button>
           <IconButton
             color="secondary"
@@ -219,10 +220,10 @@
         <ThemeButton />
 
         <div
-          use:clickOutside={{
+          {@attach clickOutside({
             onOutclick: () => (shouldShowNotificationPanel = false),
             onEscape: () => (shouldShowNotificationPanel = false),
-          }}
+          })}
         >
           <div class="relative">
             <IconButton
@@ -255,10 +256,10 @@
              bar (AccountInfoPanel, .ws-bar-account) -->
         <div
           class="relative"
-          use:clickOutside={{
+          {@attach clickOutside({
             onOutclick: () => (shouldShowAccountInfoPanel = false),
             onEscape: () => (shouldShowAccountInfoPanel = false),
-          }}
+          })}
         >
           <button
             type="button"

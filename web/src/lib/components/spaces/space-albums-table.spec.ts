@@ -33,6 +33,7 @@ function makeAlbum(overrides: Partial<SharedSpaceLinkedAlbumDto> = {}): SharedSp
     shared: false,
     hasSharedLink: false,
     isActivityEnabled: false,
+    isPinned: false,
     ...overrides,
   };
 }

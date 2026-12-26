@@ -4,7 +4,7 @@
 // failed. This waits for the event or, failing that, for the photo's thumbhash to change, for up to a minute, and
 // returns the photo as the server now has it.
 import { waitForWebsocketEvent } from '#lib/stores/websocket.ts';
-import { sleep } from '#lib/utils.ts';
+import { delay } from '#lib/utils/asset-utils.ts';
 import { getAssetInfo, type AssetResponseDto } from '@immich/sdk';
 
 const POLL_MS = 1500;
@@ -22,7 +22,7 @@ export const waitForEditRendered = async (
   const changed = (async () => {
     const deadline = Date.now() + timeout;
     while (!settled && Date.now() < deadline) {
-      await sleep(POLL_MS);
+      await delay(POLL_MS);
       const asset = settled ? undefined : await getAssetInfo({ id }).catch(() => undefined);
       if (asset && asset.thumbhash !== previousThumbhash) {
         return asset;

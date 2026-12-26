@@ -104,6 +104,6 @@ const NAME_LENGTH = 200;
 
 /** The person as a move names them: the id, and the name the page shows (none for a person without one). */
 export const movePerson = (person: PersonResponseDto): MovePerson => {
-  const name = [...person.name.trim()].slice(0, NAME_LENGTH).join('');
+  const name = [...(person.name ?? '').trim()].slice(0, NAME_LENGTH).join('');
   return { id: person.id, name: name || null };
 };

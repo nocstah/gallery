@@ -5,9 +5,9 @@
   import { getEditableAssetsWithWarning } from '#lib/gallery/utils/editable-assets.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
   import { getPreferredTimeZone, getTimezones, toIsoDate, type ZoneOption } from '#lib/modals/timezone-utils.ts';
-  import { handleError } from '#lib/utils/handle-error.ts';
+  import { updateAssetsMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
   import { beforeChange, datesDone } from '#lib/utils/undoable.ts';
-  import { updateAssets } from '@immich/sdk';
   import { Field, FormModal, Label, Switch } from '@immich/ui';
   import { mdiCalendarEdit } from '@mdi/js';
   import { DateTime } from 'luxon';
@@ -17,11 +17,17 @@
     initialDate?: DateTime;
     initialTimeZone?: string;
     assets: TimelineAsset[];
-    /** #734: which of `assets` the caller may edit — send only these. */
-    editableAssetIds: string[];
+    /** #734: which of `assets` the caller may edit — send only these. Defaults to all of them. */
+    editableAssetIds?: string[];
     onClose: (success: boolean) => void;
   }
-  let { initialDate = DateTime.now(), initialTimeZone, assets, editableAssetIds, onClose }: Props = $props();
+  let {
+    initialDate = DateTime.now(),
+    initialTimeZone,
+    assets,
+    editableAssetIds = assets.map(({ id }) => id),
+    onClose,
+  }: Props = $props();
 
   let showRelative = $state(false);
   let selectedDuration = $state(0);
@@ -34,29 +40,23 @@
 
   const onSubmit = async () => {
     const ids = getEditableAssetsWithWarning(assets, editableAssetIds);
-    try {
-      // Local Omarchy layer: each photo's date as it was, so the change can be undone (utils/undoable)
-      const before = await beforeChange(ids);
-      if (showRelative && (selectedDuration || selectedOption)) {
-        await updateAssets({
-          assetBulkUpdateDto: {
-            ids,
-            dateTimeRelative: selectedDuration,
-            timeZone: selectedOption?.value,
-          },
-        });
-        datesDone(ids, before);
-        onClose(true);
-        return;
-      }
-      const isoDate = toIsoDate(selectedDate, selectedOption);
-      await updateAssets({ assetBulkUpdateDto: { ids, dateTimeOriginal: isoDate } });
-      datesDone(ids, before);
-      onClose(true);
-    } catch (error) {
-      handleError(error, $t('errors.unable_to_change_date'));
-      onClose(false);
-    }
+    // Local Omarchy layer: each photo's date as it was, so the change can be undone (utils/undoable)
+    const before = await beforeChange(ids);
+    const assetBulkUpdateDto =
+      showRelative && (selectedDuration || selectedOption)
+        ? { ids, dateTimeRelative: selectedDuration, timeZone: selectedOption?.value }
+        : { ids, dateTimeOriginal: toIsoDate(selectedDate, selectedOption) };
+    await executeMutation(
+      () => updateAssetsMutation({ error: { toast: 'errors.unable_to_change_date' } }),
+      [{ assetBulkUpdateDto }],
+      {
+        onSuccess: () => {
+          datesDone(ids, before);
+          onClose(true);
+        },
+        onError: () => onClose(false),
+      },
+    );
   };
 
   // let before = $derived(DateTime.fromObject(assets[0].localDateTime).toFormat("yyyy-MM-dd'T'HH:mm:ss.SSS"));

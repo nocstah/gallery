@@ -9,8 +9,8 @@
   },
   "response": {
     "body": {
-      "featureLevel": 2,
-      "major": 3,
+      "featureLevel": 5,
+      "major": 4,
       "minor": 0,
       "patch": 0,
       "prerelease": null

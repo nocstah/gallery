@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+  import { createAdminConfigField } from '#lib/queries/config-admin.query.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import {
     Action,
@@ -18,7 +18,9 @@
   type Category = AdminConfigDto['classification']['categories'][number];
   type FaceExclusion = NonNullable<Category['faceExclusion']>;
 
-  const disabled = $derived(featureFlagsManager.value.configFile);
+  // Locked when a config file or an environment variable sets the categories (per-setting config locks).
+  const categoriesField = createAdminConfigField(() => 'classification.categories');
+  const disabled = $derived(categoriesField.isLocked);
 
   let config: AdminConfigDto | null = $state(null);
   let categories: Category[] = $state([]);
@@ -203,15 +205,15 @@
 <section class="my-4">
   {#if isCreating || editingIndex !== null}
     <div class="rounded-2xl border border-gray-200 bg-slate-50 p-5 dark:border-gray-800 dark:bg-gray-900">
-      <Text fontWeight="semi-bold" class="mb-4"
-        >{isCreating ? $t('admin.classification_new_category') : $t('admin.classification_edit_category')}</Text
-      >
+      <Text fontWeight="semi-bold" class="mb-4">
+        {isCreating ? $t('admin.classification_new_category') : $t('admin.classification_edit_category')}
+      </Text>
 
       <div class="flex flex-col gap-4">
         <div>
-          <label for="category-name" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300"
-            >{$t('name')}</label
-          >
+          <label for="category-name" class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+            {$t('name')}
+          </label>
           <input
             id="category-name"
             type="text"
@@ -399,9 +401,9 @@
       {isScanning ? $t('admin.classification_scanning') : $t('admin.classification_scan_button')}
     </Button>
     {#if !isCreating && editingIndex === null}
-      <Button shape="round" size="small" onclick={startCreate} leadingIcon={mdiPlus} {disabled}
-        >{$t('admin.classification_add_category')}</Button
-      >
+      <Button shape="round" size="small" onclick={startCreate} leadingIcon={mdiPlus} {disabled}>
+        {$t('admin.classification_add_category')}
+      </Button>
     {/if}
   </div>
 </section>

@@ -33,15 +33,11 @@ vi.mock('#lib/managers/cast-manager.svelte.js', () => ({
   castManager: { isCasting: false, loadMedia: vi.fn() },
 }));
 
-vi.mock('#lib/stores/face.svelte.js', () => ({
-  faceManager: { data: [] as unknown[], facesByPersonId: new Map(), people: [] as unknown[] },
-}));
-
 vi.mock('#lib/stores/ocr.svelte.js', () => ({
   ocrManager: { showOverlay: false, data: [] as unknown[] },
 }));
 
-vi.mock('#lib/actions/zoom-image.js', () => ({ zoomImageAction: () => ({}) }));
+vi.mock('#lib/actions/zoom-image.js', () => ({ zoomImageAction: () => () => {} }));
 
 vi.mock('#lib/components/AssetViewerEvents.svelte', async () => {
   const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');

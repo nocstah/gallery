@@ -9,15 +9,12 @@
   import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import ChangeDate from '#lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '#lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '#lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '#lib/components/timeline/actions/FavoriteAction.svelte';
-  import SelectAllAssets from '#lib/components/timeline/actions/SelectAllAction.svelte';
+  import SelectAllAction from '#lib/components/timeline/actions/SelectAllAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { PersonPageViewMode, QueryParameter, SessionStorageKey } from '#lib/constants.ts';
+  import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import { getMovePersonActions } from '#lib/gallery/moves/move-person-actions.ts';
@@ -36,6 +33,7 @@
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+  import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
   import { thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
@@ -60,6 +58,7 @@
     ContextMenuButton,
     IconButton,
     modalManager,
+    toastManager,
     type ActionItem,
   } from '@immich/ui';
   import { mdiAccountMultipleCheckOutline, mdiArrowLeft, mdiDotsVertical, mdiHeart, mdiHeartOutline } from '@mdi/js';
@@ -81,6 +80,11 @@
 
   let person = $derived(data.person);
   let thumbnailData = $derived(getScopedThumbnailUrl(person));
+
+  onResourceDelete(
+    () => person && `/people/${person.id}`,
+    () => void goto(Route.people()),
+  );
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
   const timelineGrouping = timelineGroupingProps(() => timelineManager);
@@ -122,7 +126,7 @@
   let potentialMergePeople: PersonResponseDto[] = $state([]);
   let isSuggestionSelectedByUser = $state(false);
 
-  let personName = $derived(person.name);
+  let personName = $derived(person.name ?? '');
   let isRenaming = $state(false);
 
   function getScopedThumbnailUrl(person: PersonResponseDto, updatedAt?: string): string {
@@ -213,6 +217,7 @@
     const [, personToBeMergedInto] = result;
 
     if (personToBeMergedInto.name !== personName && person.id === personToBeMergedInto.id) {
+      await updateName();
       await updateAssetCount();
       return { merged: true };
     }
@@ -234,6 +239,15 @@
     }
   };
 
+  const updateName = async () => {
+    try {
+      person = await updatePersonName(person, personName);
+      toastManager.primary($t('change_name_successfully'));
+    } catch (error) {
+      handleError(error, $t('errors.unable_to_save_name'));
+    }
+  };
+
   const changeName = async () => {
     const before = person.name;
     viewMode = PersonPageViewMode.VIEW_ASSETS;
@@ -248,7 +262,7 @@
     try {
       person = await updatePersonName(person, personName);
       // Local Omarchy layer: the toast gains an Undo, kept in the bar's undo history too (services/person)
-      nameChangedDone($t, person, before);
+      nameChangedDone($t, person, before ?? '');
     } catch (error) {
       handleError(error, $t('errors.unable_to_save_name'));
     }
@@ -320,8 +334,9 @@
 
   // Space-person writes need the owner/editor role, read from the spaces list; offered until it says
   // otherwise (the server enforces the role on every write regardless).
+  // Leaving the page empties `data` before the component goes, and the query below still reads this then.
   const personSpaceId = $derived(
-    person.primaryProfile?.type === 'space-person' ? person.primaryProfile.spaceId : undefined,
+    person?.primaryProfile?.type === 'space-person' ? person.primaryProfile.spaceId : undefined,
   );
   const spacesQuery = createQuery(
     () => ({ ...getAllSpacesQuery(), enabled: !!personSpaceId }),
@@ -446,7 +461,7 @@
       variant="ghost"
       size="small"
       color="secondary"
-      onclick={(event: MouseEvent) => Merge.onAction({ event, action: Merge })}
+      onclick={(event: MouseEvent) => Merge.onAction?.({ event, action: Merge })}
       aria-label={Merge.title}
     >
       <span class="ws-action-label">{Merge.title}</span>
@@ -548,11 +563,11 @@
     {const Actions = $derived(getAssetBulkActions($t))}
     <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
     <ActionButton action={Actions.CreateSharedLink} />
-    <SelectAllAssets {timelineManager} assetInteraction={assetMultiSelectManager} />
+    <SelectAllAction {timelineManager} assetInteraction={assetMultiSelectManager} />
     <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-    <span class="ws-primary-action ws-select-labelled contents"
-      ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-    >
+    <span class="ws-primary-action ws-select-labelled contents">
+      <ActionButton action={Actions.AddToAlbum} type="button" />
+    </span>
     <FavoriteAction
       removeFavorite={assetMultiSelectManager.isAllFavorite}
       onFavorite={(ids, isFavorite) => timelineManager.update(ids, (asset) => (asset.isFavorite = isFavorite))}
@@ -564,15 +579,15 @@
         text={$t('fix_incorrect_match')}
         onClick={handleReassignAssets}
       />
-      <ChangeDate menuItem />
-      <ChangeDescription menuItem />
-      <ChangeLocation menuItem />
+      <ActionMenuItem action={Actions.ChangeDate} />
+      <ActionMenuItem action={Actions.ChangeDescription} />
+      <ActionMenuItem action={Actions.ChangeLocation} />
       <MoveToActions menuItem {person} />
       <ActionMenuItem action={Actions.Archive} />
       <ActionMenuItem action={Actions.Unarchive} />
       <ActionMenuItem action={Actions.Tag} />
       <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
-      <DeleteAssets
+      <DeleteAssetsAction
         menuItem
         onAssetDelete={(assetIds) => handleDeleteAssets(assetIds)}
         onUndoDelete={(assets) => handleUndoDeleteAssets(assets)}

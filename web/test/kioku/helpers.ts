@@ -1,4 +1,4 @@
-import TestWrapper from '#lib/components/TestWrapper.svelte';
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
 import { render } from '@testing-library/svelte';
 import { type Component } from 'svelte';
 

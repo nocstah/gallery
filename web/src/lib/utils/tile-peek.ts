@@ -10,7 +10,7 @@
 import { duration, ease, prefersReducedMotion, spring } from '#lib/gallery/motion/tokens.ts';
 import { flyFrom, transformBetween } from '#lib/gallery/motion/viewer-zoom.ts';
 import { viewerStandsOver } from '#lib/utils/viewer-handover.ts';
-import { isModalOpen } from '@immich/ui';
+import { modalManager } from '@immich/ui';
 
 /** On the tile whose photo is peeked: its own photo steps out of sight. */
 export const PEEKING_ATTR = 'data-ws-peeking';
@@ -341,7 +341,7 @@ const open = (tile: HTMLElement): boolean => {
 const blocked = (target: EventTarget | null, tile: HTMLElement) =>
   (target instanceof Element && !!target.closest(`${EDITABLE}, ${AWAY}`)) ||
   !!tile.closest(AWAY) ||
-  isModalOpen() ||
+  modalManager.isOpen() ||
   !!document.querySelector('#immich-asset-viewer') ||
   OVER_THE_GRID.some((mark) => document.documentElement.hasAttribute(mark));
 

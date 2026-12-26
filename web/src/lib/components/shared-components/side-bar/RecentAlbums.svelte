@@ -1,12 +1,11 @@
 <script lang="ts">
   import { getRecentAlbumsQuery } from '#lib/queries/album.query.ts';
-  import { queryClient } from '#lib/queries/client.ts';
+  import { createQuery } from '#lib/queries/client.ts';
   import { Route } from '#lib/route.ts';
   import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
-  import { createQuery } from '@tanstack/svelte-query';
 
-  const query = createQuery(getRecentAlbumsQuery, () => queryClient);
+  const query = createQuery(getRecentAlbumsQuery);
   const albums = $derived(query.data ?? []);
 
   // These rows stay rendered in the rail so it keeps the sidebar's vertical rhythm; collapsed

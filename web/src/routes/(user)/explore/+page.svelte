@@ -1,5 +1,4 @@
 <script lang="ts">
-  import OnEvents from '#lib/components/OnEvents.svelte';
   import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
   import PersonIndicator from '#lib/components/faces-page/PersonIndicator.svelte';
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
@@ -13,15 +12,18 @@
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { memoryFacts } from '#lib/managers/memory-facts.svelte.ts';
-  import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
   import { placeStats } from '#lib/managers/place-stats.svelte.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
+  import { getAllPeopleQuery } from '#lib/queries/person.query.ts';
+  import { getExploreDataQuery } from '#lib/queries/search.query.ts';
   import { Route } from '#lib/route.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { locale } from '#lib/stores/preferences.store.ts';
   import { getAssetMediaUrl, memoryLaneTitle } from '#lib/utils.ts';
   import { getGlobalPersonHref, getGlobalPersonThumbnailUrl } from '#lib/utils/global-person-route.ts';
   import { lazyComponent } from '#lib/utils/lazy-component.svelte.ts';
-  import { memoryCardLine, type MemoryCard as MemoryCardModel } from '#lib/utils/memory-cards.ts';
+  import { cardsByFacts, memoryCardLine, type MemoryCard as MemoryCardModel } from '#lib/utils/memory-cards.ts';
   import { memoryCover } from '#lib/utils/memory-title.ts';
   import { rankPlaces, type PlaceKey } from '#lib/utils/place-stats.ts';
   import { pxOf } from '#lib/utils/review-grid.ts';
@@ -29,13 +31,7 @@
   import { tileRowColumns } from '#lib/utils/tile-row.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { weekGaps, weekSpread, weekYearDays } from '#lib/utils/week-across-years.ts';
-  import {
-    AssetMediaSize,
-    getAssetInfo,
-    type AssetResponseDto,
-    type PersonResponseDto,
-    type SearchExploreResponseDto,
-  } from '@immich/sdk';
+  import { AssetMediaSize, type AssetResponseDto, type PersonResponseDto } from '@immich/sdk';
   import { onMount, tick } from 'svelte';
   import { t } from 'svelte-i18n';
   import type { PageData } from './$types';
@@ -46,13 +42,19 @@
 
   let { data }: Props = $props();
 
-  const getFieldItems = (items: SearchExploreResponseDto[], field: string) => {
-    const targetField = items.find((item) => item.fieldName === field);
+  const queries = {
+    explore: createPreloadedQuery(getExploreDataQuery),
+    people: createPreloadedQuery(() => getAllPeopleQuery({ withHidden: false, withSharedSpaces: true })),
+  };
+  const explore = $derived(queries.explore.data);
+
+  const getFieldItems = (field: string) => {
+    const targetField = explore.find((item) => item.fieldName === field);
     return targetField?.items || [];
   };
 
   let recents = $derived(
-    getFieldItems(data.explore, 'createdAt').sort((a, b) => new Date(b.value).getTime() - new Date(a.value).getTime()),
+    getFieldItems('createdAt').sort((a, b) => new Date(b.value).getTime() - new Date(a.value).getTime()),
   );
   // Local Omarchy layer: Explore's rows in the Places, People and Memories pages' own order (DESIGN.md, Explore), each
   // on the page's one gutter under a heading of the section-label style with View all at its end. Upstream listed the
@@ -60,8 +62,8 @@
   // made them, one card per rule and day.
 
   // the people as the People page orders them (its saved sort: favourites first, then the most photos by default)
-  let people = $state(data.people.people);
-  let sortedPeople = $derived(peopleSortManager.sort(people));
+  const people = $derived(queries.people.data.people);
+  const sortedPeople = $derived(peopleSortManager.sort(people));
 
   // the places that hold the most photos, as the Places page orders them (managers/place-stats, which the two share):
   // the row waits for the counts (a moment at most) and keeps the order it first took
@@ -84,14 +86,15 @@
       });
   });
 
-  // the memories as the Memories page shows them (memoryManager.cards): those that read the same as one card, today's
+  // the memories as the Memories page shows them (cardsByFacts): those that read the same as one card, today's
   // first, each with its kind; the upcoming ones wait for their day. The cards wait for Curator's facts (a moment at
   // most), which title them, pick their covers and tell which read the same.
+  const memories = $derived(data.memories ?? []);
   $effect(() => {
-    memoryFacts.request(memoryManager.memories.map(({ id }) => id));
+    memoryFacts.request(memories.map(({ id }) => id));
   });
-  const memoriesReady = $derived(memoryFacts.settledAll(memoryManager.memories.map(({ id }) => id)));
-  const cards = $derived(memoriesReady ? memoryManager.cards.filter(({ section }) => section !== 'upcoming') : []);
+  const memoriesReady = $derived(memoryFacts.settledAll(memories.map(({ id }) => id)));
+  const cards = $derived(memoriesReady ? cardsByFacts(memories).filter(({ section }) => section !== 'upcoming') : []);
 
   // this week across the years: a row too short for every year shows a spread of them (the newest, five, ten and twenty
   // years ago, the oldest, and between), and All N years at the heading's end opens them all (utils/week-across-years)
@@ -112,7 +115,7 @@
     return tileRowColumns(recentWidth, recents.length, { min: 9 * rem, gap: workspaceGap() });
   });
 
-  let hasPeople = $derived(data.people.total > 0);
+  const hasPeople = $derived(queries.people.data.total > 0);
 
   // Local Omarchy layer: a screen with room to spare under the rows (the portrait Dell, where the page ended at 60% of
   // its height) gives People, Places, Memories and Recently added a second line each, in that order, while each still
@@ -183,16 +186,8 @@
     return () => observer.disconnect();
   });
 
-  const onPersonThumbnailReady = ({ id }: { id: string }) => {
-    for (const person of people) {
-      if (person.id === id) {
-        person.updatedAt = new Date().toISOString();
-      }
-    }
-  };
-
   const onViewAsset = async (id: string) => {
-    const asset = await getAssetInfo({ ...authManager.params, id });
+    const asset = await queryClient.query(getAssetInfoQuery({ ...authManager.params, id }));
     assetViewerManager.setAsset(asset);
   };
 
@@ -208,8 +203,6 @@
   // See lazyComponent().
   const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
 </script>
-
-<OnEvents {onPersonThumbnailReady} />
 
 <UserPageLayout title={data.meta.title}>
   <div class="ws-sharing ws-explore" bind:this={exploreElement}>
