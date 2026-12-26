@@ -675,6 +675,8 @@ export { call as curatorCall, post as curatorPost };
 export const curator = {
   personStacks: (personId: string, signal?: AbortSignal) =>
     call<PersonStackGroup[]>(`/people/${encodeURIComponent(personId)}/stacks`, { signal }),
+  albumPins: (albumId: string, signal?: AbortSignal) =>
+    call<{ pins: Record<string, number> }>(`/albums/${encodeURIComponent(albumId)}/pins`, { signal }),
   health: () => call<Health>('/health'),
   inbox: () => call<InboxGroup[]>('/inbox'),
   group: (key: string, status = 'pending', limit = 100, offset = 0) =>

@@ -7,7 +7,7 @@ import de.opennoodle.gallery.core.model.RemoteId
 // there is fine.
 
 private val ABOUT_AN_ASSET = listOf(
-  "remote_exif", "asset_edit", "asset_ocr", "asset_face", "remote_asset_cloud_id", "remote_album_asset", "memory_asset",
+  "remote_exif", "asset_edit", "asset_ocr", "asset_face", "remote_asset_cloud_id", "remote_album_asset", "remote_album_asset_pin", "memory_asset",
 ).map { "DELETE FROM $it WHERE asset_id = ?1" }
 
 /**
@@ -83,6 +83,7 @@ fun Transaction.deleteSpacePerson(id: RemoteId) {
 
 fun Transaction.deleteAlbum(id: RemoteId) {
   execute("DELETE FROM remote_album_asset WHERE album_id = ?1", id)
+  execute("DELETE FROM remote_album_asset_pin WHERE album_id = ?1", id)
   execute("DELETE FROM remote_album_user WHERE album_id = ?1", id)
   delete(RemoteTable.RemoteAlbum, id)
 }
@@ -90,6 +91,7 @@ fun Transaction.deleteAlbum(id: RemoteId) {
 /** Its links to spaces have their own deletes. */
 fun Transaction.deleteSpaceAlbum(id: RemoteId) {
   execute("DELETE FROM shared_space_album_asset WHERE album_id = ?1", id)
+  execute("DELETE FROM remote_album_asset_pin WHERE album_id = ?1", id)
   delete(RemoteTable.SharedSpaceAlbum, id)
 }
 

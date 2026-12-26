@@ -292,14 +292,19 @@ internal class IndexBuilder(private val version: Long, expected: Int) {
   /** Stays null until a shape is known: lists that do not read them keep none. */
   private var shapes: ShortArray? = null
 
+  /** Stays null unless extra flags outside the 7-bit DB tile column (e.g. [TileFlags.PINNED]) are attached. */
+  private var extraFlags: IntArray? = null
+
   /** [shape] as the generated `shape` column has it (see [IndexSnapshot.Shape]), 0 where it is not known. */
-  fun add(key: Long, tile: Long, shape: Int = 0) {
+  fun add(key: Long, tile: Long, shape: Int = 0, extra: Int = 0) {
     if (size == keys.size) {
       keys = keys.copyOf(size * 2)
       tiles = tiles.copyOf(size * 2)
       shapes = shapes?.copyOf(size * 2)
+      extraFlags = extraFlags?.copyOf(size * 2)
     }
     if (shape != 0) (shapes ?: ShortArray(keys.size).also { shapes = it })[size] = shape.toShort()
+    if (extra != 0) (extraFlags ?: IntArray(keys.size).also { extraFlags = it })[size] = extra
     if (size == 0 || tiles[size - 1].day() != tile.day()) {
       if (sectionCount == sections.size) sections = sections.copyOf(sectionCount * 2)
       sections[sectionCount++] = size
@@ -310,7 +315,7 @@ internal class IndexBuilder(private val version: Long, expected: Int) {
 
   fun build(order: TimelineOrder = TimelineOrder.NewestFirst, successors: RowSuccessors = RowSuccessors.None) = IndexSnapshot(
     version, size, null, keys.copyOf(size), IntArray(size) { tiles[it].day() }, IntArray(size) { tiles[it].color() },
-    IntArray(size) { tiles[it].flags() }, sections.copyOf(sectionCount), order, successors, shapes?.copyOf(size),
+    IntArray(size) { tiles[it].flags() or (extraFlags?.get(it) ?: 0) }, sections.copyOf(sectionCount), order, successors, shapes?.copyOf(size),
   )
 }
 

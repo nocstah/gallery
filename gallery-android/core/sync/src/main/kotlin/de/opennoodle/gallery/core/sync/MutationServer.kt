@@ -66,6 +66,29 @@ internal class MutationServer(private val transport: HttpTransport, private val 
   suspend fun setAlbumCover(album: RemoteId, asset: RemoteId) =
     call("PATCH", listOf("albums", "$album"), "albumThumbnailAssetId" to JsonPrimitive("$asset"))
 
+  /** Kioku: reads one asset_metadata key, returning null when the key is absent (404). */
+  suspend fun getAssetMetadata(asset: RemoteId, key: String): JsonObject? = try {
+    (json("GET", listOf("assets", "$asset", "metadata", key)) as? JsonObject)?.get("value") as? JsonObject
+  } catch (e: AppException) {
+    if (e.error == AppError.Gone) null else throw e
+  }
+
+  /** Kioku: upserts arbitrary asset_metadata keys for one or more assets (`PUT /assets/metadata`). */
+  suspend fun upsertAssetMetadata(items: List<Triple<RemoteId, String, JsonObject>>) = call(
+    "PUT", listOf("assets", "metadata"),
+    "items" to JsonArray(items.map { (asset, key, value) ->
+      JsonObject(mapOf("assetId" to JsonPrimitive("$asset"), "key" to JsonPrimitive(key), "value" to value))
+    }),
+  )
+
+  /** Kioku: deletes asset_metadata keys for one or more assets (`DELETE /assets/metadata`). */
+  suspend fun deleteAssetMetadata(items: List<Pair<RemoteId, String>>) = call(
+    "DELETE", listOf("assets", "metadata"),
+    "items" to JsonArray(items.map { (asset, key) ->
+      JsonObject(mapOf("assetId" to JsonPrimitive("$asset"), "key" to JsonPrimitive(key)))
+    }),
+  )
+
   class Stacked(val id: RemoteId, val cover: RemoteId, val members: List<RemoteId>)
 
   /** Null when it is done and the answer cannot be read: the next sync says what it is. */

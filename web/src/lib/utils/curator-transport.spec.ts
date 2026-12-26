@@ -184,6 +184,7 @@ describe("Curator's features, from the library's file", () => {
   /** every call the client makes, with what it is for (null: what every Curator answers) */
   const CALLS: Record<keyof typeof curator, [CuratorFeature | null, Ask]> = {
     personStacks: [null, () => curator.personStacks('person')],
+    albumPins: [null, () => curator.albumPins('album')],
     health: [null, () => curator.health()],
     inbox: ['inbox', () => curator.inbox()],
     group: ['inbox', () => curator.group('junk.scan:2026-10-29')],

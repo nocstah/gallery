@@ -13,6 +13,7 @@
   import HotModuleReload from '#lib/elements/HotModuleReload.svelte';
   import Portal from '#lib/elements/Portal.svelte';
   import Skeleton from '#lib/elements/Skeleton.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { onScrubberKey } from '#lib/gallery/timeline/scrubber-keys.ts';
   import { retryOnAnimationFrames, scrollTimelineToTemporalAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
@@ -985,6 +986,7 @@
               <Thumbnail
                 showStackedIcon={withStacked}
                 showFavoriteIcon={options?.isFavorite !== true}
+                pinned={!!album && albumPins.has(album.id, asset.id)}
                 {showArchiveIcon}
                 {asset}
                 {albumUsers}

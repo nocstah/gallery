@@ -52,6 +52,8 @@ class AlbumState(
   val links: ServerListState<List<AlbumLink>> = ServerListState(),
   /** Those it can still be linked to. */
   val spaces: List<Space> = emptyList(),
+  /** Kioku: photos pinned to the top of this album. */
+  val pinnedAssets: Set<RemoteId> = emptySet(),
 ) {
   fun access(operation: AlbumOperation): CollectionAccess = albumAccess(operation, details?.album?.role, context)
 
@@ -88,9 +90,9 @@ class AlbumModel(
   private val spaces: Flow<List<Space>> = links.map { it.value != null }.distinctUntilChanged()
     .flatMapLatest { if (it) collections.spaces else flowOf(emptyList()) }.onStart { emit(emptyList()) }
 
-  val state: StateFlow<AlbumState> = combine(details, context, links, spaces) { (details, isRead), context, links, spaces ->
+  val state: StateFlow<AlbumState> = combine(details, context, links, spaces, collections.pinnedInAlbum(album)) { (details, isRead), context, links, spaces, pinned ->
     val linked = links.value.orEmpty().mapTo(HashSet()) { it.space }
-    AlbumState(details, isRead, context, links, spacesToLinkTo(spaces, context).filter { it.id !in linked })
+    AlbumState(details, isRead, context, links, spacesToLinkTo(spaces, context).filter { it.id !in linked }, pinned)
   }.stateIn(scope, SharingStarted.WhileSubscribed(KEPT_MS), AlbumState())
 
   val users: ServerList<List<ServerUser>> get() = collections.lists.users
@@ -120,6 +122,9 @@ class AlbumModel(
   fun remove(assets: List<RemoteId>): Deferred<MutationResult> = mutations.start(Mutation.RemoveFromAlbum(album, assets))
 
   fun cover(asset: RemoteId): Deferred<MutationResult> = mutations.start(Mutation.SetAlbumCover(album, asset))
+
+  /** Kioku: pin or unpin photos at the top of this album. */
+  fun pinAssets(assets: List<RemoteId>, pinned: Boolean): Deferred<MutationResult> = mutations.start(Mutation.PinAlbumAssets(album, assets, pinned))
 
   private companion object {
     const val KEPT_MS = 5_000L

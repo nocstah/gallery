@@ -372,6 +372,8 @@ internal fun iconOf(action: ViewerAction): ImageVector = when (action) {
   ViewerAction.Share -> ViewerIcons.Share
   ViewerAction.ShareLink -> ViewerIcons.Link
   ViewerAction.Cast -> ViewerIcons.Cast
+  ViewerAction.PinInAlbum -> ViewerIcons.Pin
+  ViewerAction.UnpinInAlbum -> ViewerIcons.Pinned
   ViewerAction.SetAlbumCover, ViewerAction.SetSpaceCover -> ViewerIcons.Image
   ViewerAction.SimilarPhotos -> ViewerIcons.ImageSearch
   ViewerAction.SetProfilePicture -> ViewerIcons.Account
@@ -513,6 +515,8 @@ internal fun labelOf(action: ViewerAction): StringKey = when (action) {
   ViewerAction.Share -> S.share
   ViewerAction.ShareLink -> S.share_link
   ViewerAction.Cast -> S.cast
+  ViewerAction.PinInAlbum -> S.album_photo_pin
+  ViewerAction.UnpinInAlbum -> S.album_photo_unpin
   ViewerAction.SetAlbumCover -> S.set_as_album_cover
   ViewerAction.SetSpaceCover -> S.set_as_space_cover
   ViewerAction.SimilarPhotos -> S.search_mode_similar_to

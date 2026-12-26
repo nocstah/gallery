@@ -1093,13 +1093,15 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     val upload = uploads.state(high, low)
     val storage = Marks.storage(flags, upload, rules)
     val favorite = Marks.favorite(flags, rules)
+    val pinned = Marks.pinned(flags) && selection.size == 0
     val hasSpaces = rules.spaces && facts != null && facts.spaces > 0
-    if (kind == KindMark.None && storage == StorageMark.None && !favorite && !hasSpaces) return
+    if (kind == KindMark.None && storage == StorageMark.None && !favorite && !pinned && !hasSpaces) return
     val glyphs = glyphs()
     val side = glyphs.size
     val margin = 6 * dp
     val upper = y + margin
     val lower = y + tall - margin - side
+    if (pinned) drawGlyph(c, glyphs, glyphs.pin, if (model.metrics.rtl) x + size - margin - side else x + margin, upper, alpha)
     if (kind != KindMark.None) {
       val bitmap = when (kind) {
         KindMark.Video -> glyphs.play
@@ -1549,6 +1551,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     var end = Double.NEGATIVE_INFINITY
     for (k in layout.marks.indices) {
       val position = layout.marks[k]
+      if (Marks.pinned(snapshot.flags[position])) continue
       val row = if (layout.isJustified) layout.rowOf(position) else layout.slot(position) / layout.cols
       if (k > 0) {
         val prevRow = if (layout.isJustified) layout.rowOf(layout.marks[k - 1]) else layout.slot(layout.marks[k - 1]) / layout.cols

@@ -1,3 +1,4 @@
+import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
 import { addAssetsToAlbums } from '#lib/gallery/album/album-add.ts';
 import { vaultEdition } from '#lib/gallery/edition.ts';
 import { albumSeriesAction } from '#lib/gallery/series/series-album.svelte.ts';
@@ -38,6 +39,7 @@ import {
   mdiFolderMoveOutline,
   mdiImageOutline,
   mdiPin,
+  mdiPinOffOutline,
   mdiPinOutline,
   mdiPlus,
   mdiPlusBoxOutline,
@@ -209,14 +211,32 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
   };
 };
 
-export const getAlbumAssetActions = ($t: MessageFormatter, album: AlbumResponseDto, asset: { id: string }) => {
+export const getAlbumAssetActions = (
+  $t: MessageFormatter,
+  album: AlbumResponseDto,
+  asset: { id: string; ownerId?: string },
+) => {
   const SetCover: ActionItem = {
     title: $t('set_as_album_cover'),
     icon: mdiImageOutline,
     onAction: () => handleUpdateThumbnail(album, asset.id),
   };
 
-  return { SetCover };
+  // Local Omarchy layer: pin/unpin a photo to the top of this album (gallery/album-pins)
+  const pinned = albumPins.has(album.id, asset.id);
+  const canPin =
+    authManager.authenticated &&
+    !authManager.isSharedLink &&
+    isAlbumEditor(album) &&
+    (!asset.ownerId || asset.ownerId === authManager.user.id);
+  const PinToTop: ActionItem = {
+    title: pinned ? $t('album_photo_unpin') : $t('album_photo_pin'),
+    icon: pinned ? mdiPinOffOutline : mdiPinOutline,
+    $if: () => canPin,
+    onAction: () => void albumPins.toggle(album.id, [asset.id]),
+  };
+
+  return { SetCover, PinToTop };
 };
 
 export const getAlbumAssetsActions = ($t: MessageFormatter, album: AlbumResponseDto, assets: TimelineAsset[]) => {

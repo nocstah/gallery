@@ -58,6 +58,9 @@ object Marks {
 
   fun favorite(flags: Int, rules: MarkRules): Boolean = rules.favorites && flags and TileFlags.FAVORITE != 0
 
+  /** Kioku: photo pinned to the top of an album. */
+  fun pinned(flags: Int): Boolean = flags and TileFlags.PINNED != 0
+
   /** "0:07", "12:03", "1:02:03". */
   fun duration(millis: Long): String {
     val seconds = (millis / 1000).coerceAtLeast(0)

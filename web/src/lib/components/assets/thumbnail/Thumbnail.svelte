@@ -25,6 +25,7 @@
     mdiHeart,
     mdiMagnifyPlusOutline,
     mdiMotionPauseOutline,
+    mdiPin,
     mdiRotate360,
   } from '@mdi/js';
   import { onMount, untrack } from 'svelte';
@@ -55,6 +56,8 @@
     /** Local Omarchy layer: false in a grid of favourites only (Favorites, the favourites filter), where a heart on
     every tile would say nothing */
     showFavoriteIcon?: boolean;
+    /** Local Omarchy layer: true for photos pinned to the top of the current album */
+    pinned?: boolean;
     imageClass?: ClassValue;
     brokenAssetClass?: ClassValue;
     albumUsers?: UserResponseDto[];
@@ -80,6 +83,7 @@
     stackBadgeExpands = true,
     monthMark = undefined,
     showFavoriteIcon = true,
+    pinned = false,
     albumUsers = [],
     onClick = undefined,
     onPreview = undefined,
@@ -411,8 +415,14 @@
         <SpaceBadge
           assetId={asset.id}
           enabled={!readonly}
-          covered={mouseOver || selected || selectionCandidate || !!monthMark}
+          covered={mouseOver || selected || selectionCandidate || !!monthMark || pinned}
         />
+        <!-- Local Omarchy layer: pinned to top of the current album -->
+        {#if pinned && !mouseOver && !selected && !selectionCandidate && !monthMark}
+          <div class="ws-pin-badge pointer-events-none absolute inset-s-2 top-2 z-2" data-testid="pinned-icon">
+            <Icon icon={mdiPin} size="16" class="text-white" aria-hidden={true} />
+          </div>
+        {/if}
         <!-- Favorite asset star -->
         {#if showsHeart}
           <div

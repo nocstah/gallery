@@ -63,6 +63,11 @@ class DatabaseCollections internal constructor(private val db: CoreDatabase, pri
     albums(account, id).singleOrNull()?.let { album -> AlbumDetails(album, albumMembers(id)) }
   }
 
+  /** Kioku: photos pinned to the top of [album], anew when they change. */
+  fun pinnedInAlbum(account: AccountKey, album: RemoteId): Flow<Set<RemoteId>> = observe(listOf(PINNED_IN_ALBUM, HOLDS)) {
+    if (!holds(account)) emptySet() else pinnedAssetsInAlbum(album)
+  }
+
   suspend fun rowsOfAlbum(id: RemoteId): Set<RowKey> =
     db.read { query(ALBUM_ROWS, id) { RowKey(0, it.long(0)) }.toSet() }
 
@@ -618,6 +623,7 @@ SELECT o.recognized_text, o.x1, o.y1, o.x2, o.y2, o.x3, o.y3, o.x4, o.y4 FROM as
 WHERE o.asset_id = ?1 AND o.is_visible = 1 AND r.visibility <> 'locked' ORDER BY o.rowid"""
 
 private const val ALBUMS_WITH = "SELECT album_id FROM remote_album_asset WHERE asset_id = ?1"
+private const val PINNED_IN_ALBUM = "SELECT asset_id FROM remote_album_asset_pin WHERE album_id = ?1"
 
 // The three ways into the viewer's spaces, as the space badge counts them.
 private const val SPACES_WITH = """

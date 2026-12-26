@@ -27,6 +27,8 @@ object TileFlags {
   const val STACK = 16
   const val ON_SERVER = 32
   const val ON_DEVICE = 64
+  /** Kioku: photo pinned to the top of an album (kept in IndexSnapshot.flags, outside the 7-bit DB tile column). */
+  const val PINNED = 128
 }
 
 /**

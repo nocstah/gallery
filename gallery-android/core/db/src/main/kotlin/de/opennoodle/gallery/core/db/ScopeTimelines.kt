@@ -33,8 +33,8 @@ internal fun indexQuery(scope: TimelineScope, account: AccountKey?, zone: ZoneId
     TimelineScope.Videos -> Listed(VIDEOS, account, isPatchable = false, showsTimelineOnly = true)
     TimelineScope.RecentlyTaken -> Listed(OWNED, account, account.userId, showsTimelineOnly = true)
     is TimelineScope.Partner -> Listed(OWNED, account, scope.user, showsTimelineOnly = true)
-    is TimelineScope.Album -> Listed(ALBUM, account, scope.album, orderedBy = ALBUM_ORDER)
-    is TimelineScope.SpaceAlbum -> Listed(SPACE_ALBUM, account, scope.album)
+    is TimelineScope.Album -> Listed(ALBUM, account, scope.album, orderedBy = ALBUM_ORDER, hasPinnedColumn = true)
+    is TimelineScope.SpaceAlbum -> Listed(SPACE_ALBUM, account, scope.album, hasPinnedColumn = true)
     is TimelineScope.Space -> Listed(SPACE, account, scope.space)
     is TimelineScope.Person -> Listed(PERSON, account, scope.person, showsTimelineOnly = true)
     is TimelineScope.Place -> Listed(PLACE, account, scope.city, showsTimelineOnly = true)
@@ -59,6 +59,8 @@ private class Listed(
   private val orderedBy: String? = null,
   /** The order where the page decides it, not [orderedBy]. */
   private val order: TimelineOrder = TimelineOrder.NewestFirst,
+  /** Kioku: third SQL column indicates whether the photo is pinned to the top of this album. */
+  private val hasPinnedColumn: Boolean = false,
 ) : IndexQuery {
   override val statements: List<String> get() = listOfNotNull(sql.replace(DIRECTION, "DESC"), orderedBy)
 
@@ -74,7 +76,8 @@ private class Listed(
       var row = 0
       while (step()) {
         if (row++ and 0xfff == 0) coroutineContext.ensureActive()
-        out.add(getLong(0), getLong(1))
+        val extra = if (hasPinnedColumn && getLong(2) != 0L) TileFlags.PINNED else 0
+        out.add(getLong(0), getLong(1), extra = extra)
       }
     }
     return out.build(order)
@@ -269,15 +272,19 @@ ORDER BY r.uploaded_at DESC, r.row_key DESC"""
 
 private const val ALBUM_ORDER = "SELECT asset_order FROM remote_album WHERE id = ?1"
 
+private const val PINNED_ORDER = "ORDER BY p.pinned_at IS NULL, p.pinned_at DESC, r.group_day $DIRECTION, r.created_at $DIRECTION, r.row_key $DIRECTION"
+
 private val ALBUM = """
-SELECT $COLUMNS FROM remote_album_asset a CROSS JOIN remote_asset r ON r.id = a.asset_id
+SELECT $COLUMNS, p.pinned_at IS NOT NULL FROM remote_album_asset a CROSS JOIN remote_asset r ON r.id = a.asset_id
+LEFT JOIN remote_album_asset_pin p ON p.album_id = a.album_id AND p.asset_id = a.asset_id
 WHERE a.album_id = ?2 AND $SHOWN AND ${ownStacks("remote_album_asset")}
-$ORDER"""
+$PINNED_ORDER"""
 
 private val SPACE_ALBUM = """
-SELECT $COLUMNS FROM shared_space_album_asset a CROSS JOIN remote_asset r ON r.id = a.asset_id
+SELECT $COLUMNS, p.pinned_at IS NOT NULL FROM shared_space_album_asset a CROSS JOIN remote_asset r ON r.id = a.asset_id
+LEFT JOIN remote_album_asset_pin p ON p.album_id = a.album_id AND p.asset_id = a.asset_id
 WHERE a.album_id = ?2 AND $SHOWN AND ${ownStacks("shared_space_album_asset")}
-$ORDER"""
+$PINNED_ORDER"""
 
 // Everyone's stacks collapse to their cover, or lie flat when the cover did not come along.
 internal const val SPACE_PATH = """path (row_key) AS (

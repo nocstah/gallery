@@ -20,6 +20,7 @@ src/lib/components/memories/film/film-shade.spec.ts
 src/lib/components/room/room-awake.spec.ts
 src/lib/components/room/room-source.spec.ts
 src/lib/components/timeline/scrubber-labels.spec.ts
+src/lib/gallery/album-pins.spec.ts
 src/lib/gallery/edition.spec.ts
 src/lib/gallery/moves/hold-reasons.spec.ts
 src/lib/gallery/moves/move-keys.spec.ts

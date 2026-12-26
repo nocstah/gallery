@@ -122,6 +122,8 @@ class LockedRuleTest {
         "details", "locationOf",
         // Row keys of an album's members, which only mark photos a picker shows already.
         "rowsOfAlbum",
+        // Kioku: pinned asset ids in an album; never returns photo rows or exposes locked assets.
+        "pinnedInAlbum",
         // Names, for a photo that is shown already.
         "albumsWith", "removableSpaces", "spaceOf", "spacesOf", "peopleOn",
         // The details of a photo that is shown already: the locked folder shows its own.

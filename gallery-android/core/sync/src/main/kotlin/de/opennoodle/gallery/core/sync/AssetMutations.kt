@@ -15,6 +15,7 @@ import de.opennoodle.gallery.core.api.TaskRun
 import de.opennoodle.gallery.core.db.CoreDatabase
 import de.opennoodle.gallery.core.db.Transaction
 import de.opennoodle.gallery.core.db.belongsTo
+import de.opennoodle.gallery.core.db.patchAlbumAssetPins
 import de.opennoodle.gallery.core.db.patchAlbumCover
 import de.opennoodle.gallery.core.db.patchDateTime
 import de.opennoodle.gallery.core.db.patchDeleted
@@ -164,6 +165,7 @@ class AssetMutations(
       is Mutation.SetAlbumCover -> whole(mutation.assets, { server.setAlbumCover(mutation.album, mutation.asset) }) {
         patchAlbumCover(mutation.album, mutation.asset, now())
       }.result()
+      is Mutation.PinAlbumAssets -> pinAlbumAssets(mutation)
       is Mutation.RemoveFromAlbum -> answered(mutation.assets, { server.removeFromAlbum(mutation.album, it) }) {
         patchRemovedFromAlbum(mutation.album, it, now())
       }.result()
@@ -240,6 +242,38 @@ class AssetMutations(
         made?.let { patchStacked(it.id, session.account.userId, it.cover, it.members, now()) }
       }
       return result()
+    }
+
+    /** Kioku: pins or unpins photos at the top of an album via `asset_metadata` key `kioku-album-pins`, preserving pins in other albums. */
+    private suspend fun pinAlbumAssets(mutation: Mutation.PinAlbumAssets): MutationResult {
+      val ids = mutation.assets.distinct()
+      if (ids.isEmpty()) return result()
+      val base = now()
+      val timestamps = LinkedHashMap<RemoteId, Long>(ids.size)
+      for ((index, id) in ids.withIndex()) {
+        timestamps[id] = base + (ids.size - 1 - index)
+      }
+      whole(
+        ids,
+        ask = {
+          val toUpsert = ArrayList<Triple<RemoteId, String, JsonObject>>()
+          val toDelete = ArrayList<Pair<RemoteId, String>>()
+          for (id in ids) {
+            val existing = parseAlbumPinsPayload(server.getAssetMetadata(id, ALBUM_PINS_METADATA)).toMutableMap()
+            if (mutation.pinned) existing[mutation.album] = timestamps[id]!! else existing.remove(mutation.album)
+            if (existing.isEmpty()) {
+              toDelete += id to ALBUM_PINS_METADATA
+            } else {
+              val albumsJson = JsonObject(existing.entries.associate { (albumId, at) -> "$albumId" to JsonPrimitive(at) })
+              toUpsert += Triple(id, ALBUM_PINS_METADATA, JsonObject(mapOf("albums" to albumsJson)))
+            }
+          }
+          if (toUpsert.isNotEmpty()) server.upsertAssetMetadata(toUpsert)
+          if (toDelete.isNotEmpty()) server.deleteAssetMetadata(toDelete)
+        },
+        patch = { patchAlbumAssetPins(mutation.album, ids, if (mutation.pinned) timestamps else null) },
+      )
+      return result { Mutation.PinAlbumAssets(mutation.album, it, !mutation.pinned) }
     }
 
     /** All of the trash: the server knows better what is in it. */

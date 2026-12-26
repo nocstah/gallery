@@ -211,6 +211,25 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
         }
         if (isOwner && remote.isNotEmpty()) {
           val online = state.context.isOnline
+          val ownRemote = selected.facts.filter { it.owner == null || it.owner == state.context.viewer }.mapNotNull { it.ref.remote }
+          if (ownRemote.isNotEmpty()) {
+            val allPinned = ownRemote.all { it in state.pinnedAssets }
+            BarButton(
+              if (allPinned) CollectionIcons.Pinned else CollectionIcons.Pin,
+              tr(if (allPinned) S.album_photo_unpin else S.album_photo_pin),
+              "bar-pin-photos",
+              enabled = online,
+            ) {
+              scope.launch {
+                val done = model.pinAssets(ownRemote, !allPinned).await()
+                if (done.isSuccess) selection.clear()
+                say(
+                  if (done.isSuccess) strings.get(if (allPinned) S.album_photo_unpinned_count else S.album_photo_pinned_count, "count" to done.count)
+                  else strings.get(S.album_photo_pin_failed),
+                )
+              }
+            }
+          }
           BarButton(CollectionIcons.Remove, tr(S.remove_from_album), "bar-remove", enabled = online, danger = true) {
             scope.launch {
               selection.leaves(remote)

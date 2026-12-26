@@ -105,6 +105,11 @@ sealed interface Mutation {
     override val verb get() = ActionVerb.SetAlbumCover
   }
 
+  /** Kioku: pin or unpin photos at the top of an album (stored in asset_metadata key `kioku-album-pins`). */
+  data class PinAlbumAssets(val album: RemoteId, override val assets: List<RemoteId>, val pinned: Boolean) : Mutation {
+    override val verb get() = null
+  }
+
   data class RemoveFromAlbum(val album: RemoteId, override val assets: List<RemoteId>) : Mutation {
     override val verb get() = ActionVerb.RemoveFromAlbum
   }

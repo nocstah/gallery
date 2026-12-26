@@ -27,6 +27,7 @@ fun Transaction.startSession(session: Session) {
 /** Empties every remote table and the acks: sign-out, a 401, another account. Device rows, hashes and choices stay. */
 fun Transaction.wipeRemote() {
   for (table in RemoteTable.entries) execute("DELETE FROM ${table.table}")
+  execute("DELETE FROM remote_album_asset_pin")
   execute("DELETE FROM remote_asset_gone")
   execute("DELETE FROM sync_ack")
   execute("DELETE FROM sync_held")
@@ -61,6 +62,7 @@ fun Transaction.completeSync(session: Session, now: Long, held: HeldBack = HeldB
   val before = long("SELECT total_changes()")
   if (resetting) {
     for (table in RemoteTable.entries - held.keep) execute("DELETE FROM ${table.table} WHERE mark < $MARK")
+    if (RemoteTable.RemoteAssetCloudId !in held.keep) execute("DELETE FROM remote_album_asset_pin WHERE mark < $MARK")
   }
   val swept = long("SELECT total_changes()") - before
   val unsettled = resetting && held.keep.any { long("SELECT EXISTS (SELECT 1 FROM ${it.table} WHERE mark < $MARK)") != 0L }

@@ -247,9 +247,9 @@ private class AppViewerActions(
 
   // Who may change the cover of the album or space the photos are of; nobody while nothing says (fail closed).
   override fun placeOf(scope: TimelineScope): Flow<ViewerPlace?> = when (scope) {
-    is TimelineScope.Album -> combine(core.collections.album(scope.album), core.collectionContext) { details, context ->
+    is TimelineScope.Album -> combine(core.collections.album(scope.album), core.collections.pinnedInAlbum(scope.album), core.collectionContext) { details, pinned, context ->
       details?.album?.let { album ->
-        ViewerPlace(album = ViewedAlbum(album.isActivityEnabled, album.isShared, albumAccess(AlbumOperation.SetCover, album.role, context) != CollectionAccess.Hidden))
+        ViewerPlace(album = ViewedAlbum(album.isActivityEnabled, album.isShared, albumAccess(AlbumOperation.SetCover, album.role, context) != CollectionAccess.Hidden, pinned))
       }
     }
     is TimelineScope.Space -> combine(core.collections.space(scope.space), core.collectionContext) { space, context ->
@@ -263,6 +263,8 @@ private class AppViewerActions(
     return when {
       id == null || act !is ViewerAct.Menu -> act(act, photo, origin)
       act.action == ViewerAction.SetAlbumCover && scope is TimelineScope.Album -> mutate(Mutation.SetAlbumCover(scope.album, id), S.album_cover_updated)
+      act.action == ViewerAction.PinInAlbum && scope is TimelineScope.Album -> pinInAlbum(scope.album, id, pinned = true)
+      act.action == ViewerAction.UnpinInAlbum && scope is TimelineScope.Album -> pinInAlbum(scope.album, id, pinned = false)
       act.action == ViewerAction.SetSpaceCover && scope is TimelineScope.Space -> {
         val done = core.collections.start(CollectionChange.EditSpace(scope.space, cover = id)).await()
         done.error?.let { ActOutcome.Failed(it) } ?: ActOutcome.Told(strings().get(S.space_cover_updated))
@@ -374,6 +376,14 @@ private class AppViewerActions(
     )
   }
 
+  private suspend fun pinInAlbum(album: RemoteId, asset: RemoteId, pinned: Boolean): ActOutcome {
+    val result = core.mutations.start(Mutation.PinAlbumAssets(album, listOf(asset), pinned)).await()
+    result.error?.let { return ActOutcome.Failed(it) }
+    val message = strings().get(if (pinned) S.album_photo_pinned_count else S.album_photo_unpinned_count, "count" to 1)
+    val undo = result.undo
+    return ActOutcome.Told(message, undo?.let { back -> { core.mutations.start(back).await().error } })
+  }
+
   private suspend fun mutate(mutation: Mutation, told: de.opennoodle.gallery.ui.design.strings.StringKey?): ActOutcome {
     if (mutation.assets.isEmpty()) return ActOutcome.Done
     val result: MutationResult = core.mutations.start(mutation).await()
@@ -413,7 +423,7 @@ private class AppViewerActions(
       ViewerAction.OpenInfo, ViewerAction.Share, ViewerAction.ShareLink, ViewerAction.Download, ViewerAction.OpenInBrowser, ViewerAction.ViewInTimeline,
       ViewerAction.Archive, ViewerAction.Unarchive, ViewerAction.Unstack, ViewerAction.RestoreFromTrash, ViewerAction.Delete, ViewerAction.Troubleshoot,
       ViewerAction.RemoveDeviceCopy,
-      ViewerAction.Slideshow, ViewerAction.SetAlbumCover, ViewerAction.SetSpaceCover, ViewerAction.SimilarPhotos,
+      ViewerAction.Slideshow, ViewerAction.PinInAlbum, ViewerAction.UnpinInAlbum, ViewerAction.SetAlbumCover, ViewerAction.SetSpaceCover, ViewerAction.SimilarPhotos,
     )
     val BUTTONS = setOf(ViewerButton.Share, ViewerButton.Delete, ViewerButton.Restore, ViewerButton.Add, ViewerButton.Edit)
   }

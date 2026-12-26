@@ -41,9 +41,12 @@
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SpecialAlbumAction from '#lib/components/timeline/actions/SpecialAlbumAction.svelte';
   import { AlbumPageViewMode } from '#lib/constants.ts';
+  import AlbumPinnedSection from '#lib/gallery/AlbumPinnedSection.svelte';
   import LinkAlbumToSpaceMenuOption from '#lib/gallery/LinkAlbumToSpaceMenuOption.svelte';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
   import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
+  import PinAlbumAssetsAction from '#lib/gallery/actions/PinAlbumAssetsAction.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { vaultEdition } from '#lib/gallery/edition.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import AlbumStackBulkActions from '#lib/gallery/stack/AlbumStackBulkActions.svelte';
@@ -195,13 +198,18 @@
   // Loaded smart-search results. The browse Timeline (and its TimelineManager) is unmounted while
   // these show, so the selection toolbar acts on this array instead — mirrors the space timeline.
   let searchResults = $state<AssetResponseDto[]>([]);
-  // Local Omarchy layer: the photo a right-click lands on, in the album's grid or among its search results
+  // Local Omarchy layer: pinned photos loaded for the top strip, so right-clicking one finds it even before its month loads
+  let pinnedMenuAssets: Record<string, TimelineAsset> = {};
+  $effect(() => {
+    void albumPins.load(album.id);
+  });
+  // Local Omarchy layer: the photo a right-click lands on, in the album's grid, its pinned strip, or among its search results
   const findMenuAsset = (id: string) => {
     if (showSearchResults) {
       const found = searchResults.find((asset) => asset.id === id);
       return found ? toTimelineAsset(found) : undefined;
     }
-    return timelineManager?.getTimelineMonthByAssetId(id)?.findAssetById({ id });
+    return timelineManager?.getTimelineMonthByAssetId(id)?.findAssetById({ id }) ?? pinnedMenuAssets[id];
   };
   let searchIsLoading = $state(false);
   // Bumped to force a re-run of the current search (undo-delete restores the removed assets).
@@ -368,6 +376,7 @@
   };
 
   const handleRemoveAssets = async (assetIds: string[]) => {
+    albumPins.forgetAssets(album.id, assetIds);
     if (showSearchResults) {
       removeSearchResults(searchResults, assetIds);
     } else {
@@ -385,6 +394,7 @@
       timelineManager?.upsertAssets(assets);
     }
     await refreshAlbum();
+    void albumPins.load(album.id);
   };
 
   const handleBulkFavorite = (ids: string[], isFavorite: boolean) => {
@@ -864,7 +874,10 @@
   {onAlbumDelete}
   {onAlbumAddAssets}
   {onAlbumRemoveAssets}
-  onAssetsDelete={() => Promise.all([refreshAlbum(), invalidateActivities({ albumId: album.id })])}
+  onAssetsDelete={(assetIds) => {
+    albumPins.forgetAssets(album.id, assetIds);
+    return Promise.all([refreshAlbum(), invalidateActivities({ albumId: album.id })]);
+  }}
 />
 <AlbumStackEvents albumId={album.id} {timelineManager} />
 
@@ -1255,6 +1268,16 @@
                         onMore={() => (filterCollapsed = false)}
                       />
                     </section>
+
+                    {#if isBrowseTimeline && activeFilterCount === 0}
+                      <AlbumPinnedSection
+                        albumId={album.id}
+                        assetInteraction={assetMultiSelectManager}
+                        {albumUsers}
+                        {showArchiveIcon}
+                        onAssetsResolved={(resolved) => (pinnedMenuAssets = resolved)}
+                      />
+                    {/if}
                   {/if}
 
                   {#if album.assetCount === 0 && special}
@@ -1322,6 +1345,9 @@
             removeFavorite={assetMultiSelectManager.isAllFavorite}
             onFavorite={handleBulkFavorite}
           />
+          {#if isEditor && assetMultiSelectManager.isAllUserOwned}
+            <PinAlbumAssetsAction albumId={album.id} menuItem />
+          {/if}
           <ActionMenuItem action={MenuActions.AddToAlbum} hint />
           <ActionMenuItem action={MenuActions.NewAlbum} hint />
           <ActionMenuItem action={MenuActions.CreateSharedLink} />
@@ -1404,6 +1430,9 @@
                viewer can read is favoritable, including another member's in a shared space. -->
       <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} onFavorite={handleBulkFavorite}
       ></FavoriteAction>
+      {#if isEditor && assetMultiSelectManager.isAllUserOwned}
+        <PinAlbumAssetsAction albumId={album.id} />
+      {/if}
     </SelectionGroup>
     <!-- Local Omarchy layer: in a special album its way out (Mark done, Remove from Villa) puts the photos back
              where they came from; its key does the same -->

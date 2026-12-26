@@ -40,8 +40,8 @@ interface IndexQuery {
       } ?: return null
       if (shape != 0L || shapes != null) (shapes ?: ShortArray(snapshot.size).also { shapes = it })[position] = shape.toShort()
       colors[position] = tile.color()
-      // Whether a device file matches is not the row's own: it is kept.
-      flags[position] = tile.flags() or (flags[position] and TileFlags.ON_DEVICE)
+      // Whether a device file matches or the photo is pinned in this album is not the row's own: it is kept.
+      flags[position] = tile.flags() or (flags[position] and (TileFlags.ON_DEVICE or TileFlags.PINNED))
     }
     return snapshot.with(version, colors, flags, shapes)
   }

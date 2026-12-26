@@ -9,6 +9,7 @@
   import { lookUp } from '#lib/components/curator/look-up.svelte.ts';
   import { removeObjects } from '#lib/components/curator/remove-objects.svelte.ts';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { getSpatialSceneActions } from '#lib/gallery/spatial/spatial-scene.svelte.ts';
   import { viewerAlbumId } from '#lib/gallery/stack/album-stack-strip.ts';
   import { getViewerSpace } from '#lib/gallery/viewer-space.ts';
@@ -126,6 +127,11 @@
   });
   // Local Omarchy layer: each asks Curator only for Curator's owner, and each tool's `available` keeps it to that account
   // (utils/curator's curatorIsMine), so a family member's own photos offer none of Curator's tools
+  $effect(() => {
+    if (album && !sharedLink && authManager.authenticated) {
+      void albumPins.load(album.id);
+    }
+  });
   $effect(() => {
     if (isOwner && !sharedLink) {
       removeObjects.check();
@@ -263,7 +269,8 @@
   <ActionMenuItem action={StackActions.RemoveAsset} />
 
   {#if album}
-    {const { SetCover } = $derived(getAlbumAssetActions($t, album, asset))}
+    {const { SetCover, PinToTop } = $derived(getAlbumAssetActions($t, album, asset))}
+    <ActionMenuItem action={PinToTop} />
     <ActionMenuItem action={SetCover} />
   {/if}
   {#if person}

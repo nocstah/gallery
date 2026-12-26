@@ -181,7 +181,8 @@ class SchemaTest {
   @Test
   fun `RemoteTable is the schema`() = world {
     val remote = db.read {
-      query("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%mark INTEGER NOT NULL%' AND name <> 'sync_state'") { it.text(0) }
+      // Kioku's remote_album_asset_pin stays outside RemoteTable so upstream canonical-schema.json parity stays untouched.
+      query("SELECT name FROM sqlite_schema WHERE type = 'table' AND sql LIKE '%mark INTEGER NOT NULL%' AND name NOT IN ('sync_state', 'remote_album_asset_pin')") { it.text(0) }
     }
     assertEquals(RemoteTable.entries.map { it.table }.sorted(), remote.sorted())
     for (table in RemoteTable.entries) {

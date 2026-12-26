@@ -129,6 +129,8 @@ class Collections(
 
   override fun album(id: RemoteId): Flow<AlbumDetails?> = ofAccount(null) { read.album(it, id) }
 
+  override fun pinnedInAlbum(album: RemoteId): Flow<Set<RemoteId>> = ofAccount(emptySet()) { read.pinnedInAlbum(it, album) }
+
   override suspend fun rowsOf(album: RemoteId): Set<RowKey> = if (accountNow() == null) emptySet() else read.rowsOfAlbum(album)
 
   override suspend fun albumsWith(asset: RemoteId): List<Album> = accountNow()?.let { read.albumsWith(it, asset) }.orEmpty()

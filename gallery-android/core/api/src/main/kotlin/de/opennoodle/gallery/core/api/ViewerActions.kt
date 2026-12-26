@@ -7,7 +7,7 @@ import de.opennoodle.gallery.core.model.RemoteId
  * and spaces under Add (`add_action_button.widget.dart`), never in the menu.
  */
 enum class ViewerAction {
-  OpenInfo, LikeActivity, Share, ShareLink, Cast, SetAlbumCover, SetSpaceCover, SimilarPhotos, SetProfilePicture, ViewInTimeline, Slideshow, Download,
+  OpenInfo, LikeActivity, Share, ShareLink, Cast, PinInAlbum, UnpinInAlbum, SetAlbumCover, SetSpaceCover, SimilarPhotos, SetProfilePicture, ViewInTimeline, Slideshow, Download,
   Upload, OpenInBrowser, Unstack, Archive, Unarchive, MoveToLockedFolder, RemoveFromLockedFolder, RemoveFromAlbum, RestoreFromTrash,
   RemoveDeviceCopy, Delete, Troubleshoot, AddTo;
 
@@ -23,7 +23,13 @@ enum class ViewerAction {
 enum class ViewerOrigin { Main, DeepLink, Trash, Locked, Archive, DeviceAlbum, Favorites, Other }
 
 /** The album the photo is seen in. [isOwner]: its cover is the viewer's to choose. */
-class ViewedAlbum(val hasActivity: Boolean, val isShared: Boolean, val isOwner: Boolean = true)
+class ViewedAlbum(
+  val hasActivity: Boolean,
+  val isShared: Boolean,
+  val isOwner: Boolean = true,
+  /** Kioku: photos currently pinned to the top of this album. */
+  val pinnedAssets: Set<RemoteId> = emptySet(),
+)
 
 /** The space the photo is seen in. [mayCover]: the viewer is one of its owners or editors, on a server with spaces. */
 class ViewedSpace(val mayCover: Boolean)
@@ -58,6 +64,8 @@ fun isShown(action: ViewerAction, context: ViewerContext): Boolean {
     ViewerAction.LikeActivity -> open && context.album?.let { it.hasActivity && it.isShared } ?: false
     ViewerAction.ShareLink, ViewerAction.OpenInBrowser -> open && hasRemote
     ViewerAction.Cast -> context.isCasting || hasRemote
+    ViewerAction.PinInAlbum -> open && hasRemote && context.isOwner && context.album?.isOwner == true && !context.isOfSelection && asset.ref.remote !in context.album.pinnedAssets
+    ViewerAction.UnpinInAlbum -> open && hasRemote && context.isOwner && context.album?.isOwner == true && !context.isOfSelection && asset.ref.remote in context.album.pinnedAssets
     ViewerAction.SetAlbumCover -> open && context.album?.isOwner == true && !context.isOfSelection
     ViewerAction.SetSpaceCover -> open && hasRemote && context.space?.mayCover == true && !context.isOfSelection
     ViewerAction.SimilarPhotos -> open && asset.isServerPhoto

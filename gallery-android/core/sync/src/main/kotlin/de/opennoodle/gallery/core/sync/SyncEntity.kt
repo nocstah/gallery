@@ -6,6 +6,7 @@ import de.opennoodle.gallery.core.db.Transaction
 import de.opennoodle.gallery.core.db.clearOcr
 import de.opennoodle.gallery.core.db.delete
 import de.opennoodle.gallery.core.db.deleteAlbum
+import de.opennoodle.gallery.core.db.deleteAlbumAssetPins
 import de.opennoodle.gallery.core.db.deleteAssets
 import de.opennoodle.gallery.core.db.deleteLibrary
 import de.opennoodle.gallery.core.db.deleteMemory
@@ -14,6 +15,7 @@ import de.opennoodle.gallery.core.db.deleteSpace
 import de.opennoodle.gallery.core.db.deleteSpaceAlbum
 import de.opennoodle.gallery.core.db.deleteSpacePerson
 import de.opennoodle.gallery.core.db.deleteUser
+import de.opennoodle.gallery.core.db.replaceAlbumAssetPins
 import de.opennoodle.gallery.core.db.replaceEdits
 import de.opennoodle.gallery.core.db.setFavorite
 import de.opennoodle.gallery.core.db.toBytes
@@ -79,7 +81,11 @@ internal enum class SyncEntity(val read: (Payload) -> Change) {
   AssetMetadataV1(::metadata),
   AssetMetadataDeleteV1({ p ->
     val asset = p.id("assetId")
-    if (p.text("key") == MOBILE_METADATA) drop(RemoteTable.RemoteAssetCloudId, asset) else Change.None
+    when (p.text("key")) {
+      MOBILE_METADATA -> drop(RemoteTable.RemoteAssetCloudId, asset)
+      ALBUM_PINS_METADATA -> Change.Write { deleteAlbumAssetPins(asset) }
+      else -> Change.None
+    }
   }),
   AssetOcrV1(::ocr),
   AssetOcrDeleteV1(remove("assetId") { id, _ -> deleteOcr(id) }),
@@ -218,6 +224,7 @@ internal enum class SyncEntity(val read: (Payload) -> Change) {
 }
 
 private const val MOBILE_METADATA = "mobile-app"
+internal const val ALBUM_PINS_METADATA = "kioku-album-pins"
 
 private fun put(table: RemoteTable, vararg values: Any?) = Change.Write { upsert(table, *values) }
 
@@ -323,12 +330,35 @@ internal fun edits(asset: RemoteId, edits: List<Payload>): Change {
 
 private fun metadata(p: Payload): Change {
   val asset = p.id("assetId")
-  if (p.text("key") != MOBILE_METADATA) return Change.None
-  val value = p.objectOrNull("value")?.let(::Payload) ?: return Change.None
-  return put(
-    RemoteTable.RemoteAssetCloudId, asset, value.textOrNull("iCloudId"), value.timeOrNull("createdAt"),
-    value.timeOrNull("adjustmentTime"), value.textOrNull("latitude")?.toDoubleOrNull(), value.textOrNull("longitude")?.toDoubleOrNull(),
-  )
+  val value = p.objectOrNull("value") ?: return Change.None
+  return when (p.text("key")) {
+    MOBILE_METADATA -> {
+      val mobile = Payload(value)
+      put(
+        RemoteTable.RemoteAssetCloudId, asset, mobile.textOrNull("iCloudId"), mobile.timeOrNull("createdAt"),
+        mobile.timeOrNull("adjustmentTime"), mobile.textOrNull("latitude")?.toDoubleOrNull(), mobile.textOrNull("longitude")?.toDoubleOrNull(),
+      )
+    }
+    ALBUM_PINS_METADATA -> {
+      val albums = parseAlbumPinsPayload(value)
+      Change.Write { replaceAlbumAssetPins(asset, albums) }
+    }
+    else -> Change.None
+  }
+}
+
+/** Parses `{ "albums": { "<albumId>": <pinnedAtMs> } }` from Gallery's asset_metadata value. */
+internal fun parseAlbumPinsPayload(value: kotlinx.serialization.json.JsonObject?): Map<RemoteId, Long> {
+  val albums = value?.get("albums") as? kotlinx.serialization.json.JsonObject ?: return emptyMap()
+  return buildMap {
+    for ((rawId, rawAt) in albums) {
+      val albumId = RemoteId.parse(rawId) ?: continue
+      val primitive = rawAt as? kotlinx.serialization.json.JsonPrimitive ?: continue
+      if (primitive.isString) continue
+      val at = primitive.content.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.toLong() ?: continue
+      put(albumId, at)
+    }
+  }
 }
 
 private fun ocr(p: Payload) = put(

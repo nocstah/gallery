@@ -330,6 +330,9 @@ interface CollectionsPort {
   /** Null when it is not here: not synced yet, or gone. */
   fun album(id: RemoteId): Flow<AlbumDetails?>
 
+  /** Kioku: photos pinned to the top of [album], anew when they change. */
+  fun pinnedInAlbum(album: RemoteId): Flow<Set<RemoteId>> = kotlinx.coroutines.flow.flowOf(emptySet())
+
   /** The photos of [album] that a photo picker locks. */
   suspend fun rowsOf(album: RemoteId): Set<RowKey>
 
