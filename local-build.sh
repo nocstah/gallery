@@ -34,7 +34,7 @@ DEST=${GALLERY_WEB_DEST:-$HOME/immich/web-custom}
 PLAYER_DEST=${GALLERY_MEMORY_PLAYER_DEST:-$HOME/immich/memory-player}
 VAULT_DEST=${GALLERY_VAULT_WEB_DEST:-$HOME/immich/vault/web}
 LIBRARIES=${KIOKU_LIBRARY_TOOL:-$HOME/immich/tools/libraries/library.py}
-VERSION=${GALLERY_FORK_VERSION:-$(git -C "$SRC" describe --tags --abbrev=0 2>/dev/null || echo v5.9.0)}
+VERSION=${GALLERY_FORK_VERSION:-$(git -C "$SRC" describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo v5.9.0)}
 BRAND=${GALLERY_BRAND:-kioku}
 case $BRAND in
   kioku) [[ -f "$SRC/branding/kioku/brand.json" ]] || BRAND=noodle ;;
