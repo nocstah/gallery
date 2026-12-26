@@ -75,11 +75,29 @@ RULE
   <color name="window">#131314</color>
 RULE
 
-  rule gallery-android/app/src/main/AndroidManifest.xml 2 <<'RULE'
+  rule gallery-android/app/src/main/AndroidManifest.xml 1 <<'RULE'
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
       <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
+    </intent>
 =>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
       <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
       <data android:scheme="@ANDROID_DEEP_LINK_SCHEME@" />
+    </intent>
+RULE
+
+  rule gallery-android/app/src/main/AndroidManifest.xml 1 <<'RULE'
+        <data android:scheme="immich" />
+        <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
+=>
+        <data android:scheme="immich" />
+        <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
+        <data android:scheme="@ANDROID_DEEP_LINK_SCHEME@" />
 RULE
 
   echo "--- Native Kotlin schemes, downloads, license & Kioku defaults ---"
