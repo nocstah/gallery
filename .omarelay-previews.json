@@ -4,17 +4,17 @@
     {
       "key": "web",
       "name": "Kioku (dev)",
-      "url": "http://127.0.0.1:2284/"
+      "url": "http://kioku-dev.localhost:2284/"
     },
     {
       "key": "live",
       "name": "Kioku (live)",
-      "url": "http://127.0.0.1:2283/"
+      "url": "http://kioku.localhost:2283/"
     },
     {
       "key": "icloud",
       "name": "Kioku (iCloud)",
-      "url": "http://127.0.0.1:2286/"
+      "url": "http://kioku-icloud.localhost:2286/"
     }
   ]
 }
