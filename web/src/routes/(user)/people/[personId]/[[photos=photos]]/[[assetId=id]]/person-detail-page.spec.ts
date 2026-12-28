@@ -273,6 +273,13 @@ describe('Person detail page', () => {
     featureFlagsMock.value.peopleStatistics = true;
   });
 
+  it('asks for the photos as the person page, which lists those hidden from the timeline too', () => {
+    renderPage();
+
+    const options = JSON.parse(screen.getByTestId('timeline-options').textContent ?? '{}');
+    expect(options).toMatchObject({ personIds: ['person-1'], isPersonPage: true });
+  });
+
   it('uses same-person repair when merging a personal person with a space-primary candidate', async () => {
     renderPage();
 

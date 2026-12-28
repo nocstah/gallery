@@ -144,7 +144,7 @@ describe('Map page query intersection', () => {
 
     expect(screen.getByTestId('filter-panel-stub')).toHaveAttribute(
       'data-sections',
-      'timeline,people,location,camera,tags,rating,media,favorites,albums,text',
+      'timeline,people,location,camera,tags,rating,media,favorites,albums,aspect,text',
     );
   });
 

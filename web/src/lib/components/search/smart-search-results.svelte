@@ -178,6 +178,7 @@
       filters.tagIds,
       filters.rating,
       filters.mediaType,
+      filters.aspectClasses,
       filters.dateAfter,
       filters.dateBefore,
       filters.selectedYear,

@@ -278,14 +278,14 @@ describe('Recently Added page filters', () => {
     expect(screen.queryByTestId('scoped-search-button')).toBeNull();
   });
 
-  it('passes all ten sections to the filter panel', async () => {
+  it('passes all eleven sections to the filter panel', async () => {
     renderPage();
 
     const panel = await screen.findByTestId('filter-panel-stub');
 
     expect(panel).toHaveAttribute(
       'data-sections',
-      'timeline,people,location,camera,tags,rating,media,favorites,albums,text',
+      'timeline,people,location,camera,tags,rating,media,favorites,albums,aspect,text',
     );
   });
 });
