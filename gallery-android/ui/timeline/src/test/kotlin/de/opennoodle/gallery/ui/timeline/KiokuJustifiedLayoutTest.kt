@@ -134,4 +134,122 @@ class KiokuJustifiedLayoutTest {
     model.restyle(GridStyle(dayHeadings = true, justified = true))
     assertTrue("dayHeadings disables justified", !model.layout(2).isJustified)
   }
+
+  @Test
+  fun `H21 custom tileGapDp never overrides Levels TOUCHING gap on levels 4 to 6`() {
+    val n = 200
+    val snapshot = IndexSnapshot(
+      version = 1L,
+      size = n,
+      keysHigh = null,
+      keysLow = LongArray(n) { it.toLong() + 1L },
+      days = IntArray(n) { 20_000 - it / 5 },
+      colors = IntArray(n),
+      flags = IntArray(n),
+      sectionStarts = (0 until n step 5).toList().toIntArray(),
+      shapes = sampleShapes(n),
+    )
+    // Test both a narrow 360 dp phone and a 260 dp split-screen pane with maximum 8 dp Kioku tile gap.
+    for (metrics in listOf(GridMetrics(720, 1600, 2f), GridMetrics(520, 1600, 2f))) {
+      val model = GridModel()
+      model.resize(metrics)
+      model.show(snapshot)
+      model.restyle(GridStyle(dayHeadings = false, justified = false, gapDp = 8f))
+      for (level in 0 until Levels.TOUCHING) {
+        val layout = model.layout(level)
+        assertEquals("level $level uses custom gap", 8f * metrics.dp, layout.gap, 0.01f)
+        assertTrue("level $level positive cell width", layout.cell > 0f)
+      }
+      for (level in Levels.TOUCHING..Levels.last) {
+        val layout = model.layout(level)
+        assertEquals("touching level $level always has 0 gap", 0f, layout.gap, 0f)
+        assertTrue("touching level $level positive cell width on width=${metrics.width}", layout.cell > 0f)
+      }
+    }
+  }
+
+  @Test
+  fun `H23 pinch-zoom from justified level starts without horizontal jump and settles without sideways snap-back`() {
+    val n = 400
+    val snapshot = IndexSnapshot(
+      version = 1L,
+      size = n,
+      keysHigh = null,
+      keysLow = LongArray(n) { it.toLong() + 1L },
+      days = IntArray(n) { 20_000 - it / 5 },
+      colors = IntArray(n),
+      flags = IntArray(n),
+      sectionStarts = (0 until n step 5).toList().toIntArray(),
+      shapes = sampleShapes(n),
+    )
+    for (startLevel in listOf(1, 2)) {
+      for (across in listOf(0.15f, 0.5f, 0.85f)) {
+        val model = GridModel()
+        model.resize(PHONE)
+        model.show(snapshot)
+        model.restyle(GridStyle(dayHeadings = false, justified = true))
+        model.snapTo(startLevel)
+        model.jumpTo(150)
+        model.frame(1f / 60f)
+
+        val x = PHONE.width * across
+        val y = PHONE.height * 0.5f
+        val layoutBefore = model.layout()
+        assertTrue(layoutBefore.isJustified)
+        val anchor = layoutBefore.at(x, model.scroll + y, false)
+        val beforeLeft = layoutBefore.left(anchor)
+
+        // Start pinching in place: no sudden horizontal jump on first track frame.
+        model.pinchBegin(x, y, 600f)
+        model.pinchTrack(x, y, 600f, 16L)
+        model.frame(1f / 60f)
+        val main = (0 until model.drawnCount).map { model.drawn[it] }.first { it.level == startLevel && it.isMain }
+        val drawnLeft = main.originX + main.layout.left(anchor) * main.scale
+        assertEquals("level $startLevel across $across no jump on pinch start", beforeLeft, drawnLeft, 0.5f)
+
+        // Drift sideways while staying on the same justified level, then release: aside() must return 0 so spring returns to x=0 cleanly without snap-back.
+        var t = 16L
+        for (k in 1..10) {
+          t += 16L
+          model.pinchTrack(x + k * 25f, y, 600f, t)
+          model.frame(1f / 60f)
+        }
+        model.pinchEnd(t, cancelled = false)
+        var lastOriginX = 0f
+        var settled = false
+        repeat(240) {
+          val wasZooming = model.isZooming
+          val more = model.frame(1f / 60f)
+          if (wasZooming && model.isZooming) {
+            val g = (0 until model.drawnCount).map { model.drawn[it] }.firstOrNull { it.isMain }
+            if (g != null) lastOriginX = g.originX
+          }
+          if (!more) {
+            settled = true
+            return@repeat
+          }
+        }
+        assertTrue("settled cleanly", settled)
+        assertEquals(startLevel, model.settled)
+        assertEquals("no snap-back after spring ends", 0f, lastOriginX, 2.5f)
+      }
+    }
+  }
+
+  @Test
+  fun `justified layout columnOf and maxCols report per-row indices accurately`() {
+    val shapes = sampleShapes(60)
+    val layout = GridLayout(60, 1080, 3, 4f, Period.Month, Arrangement.Flow, 0f, 0f, 0f, rtl = false, intArrayOf(0), shapes = shapes, justified = true)
+    var maxObserved = 0
+    for (r in 0 until layout.rows(0)) {
+      val first = layout.rowFirst(r)
+      val end = layout.rowEnd(r)
+      maxObserved = maxOf(maxObserved, end - first)
+      for (pos in first until end) {
+        assertEquals(pos - first, layout.columnOf(pos))
+        assertTrue(layout.columnOf(pos) < layout.maxCols)
+      }
+    }
+    assertEquals(maxObserved, layout.maxCols)
+  }
 }

@@ -60,6 +60,7 @@ internal object KiokuRowCuts {
     var rowTops = DoubleArray(cap)
     var rowHeights = FloatArray(cap)
     var rowCount = 0
+    var maxRowColumns = 1
     var y = topPad
 
     val prefix = DoubleArray(CHUNK_SIZE + 1)
@@ -129,6 +130,7 @@ internal object KiokuRowCuts {
         val stretch = if (fillsEdge) reach else 1.0
 
         val rowIndex = rowCount++
+        if (tiles > maxRowColumns) maxRowColumns = tiles
         rowFirst[rowIndex] = chunkStart + start
         rowTops[rowIndex] = y
         rowHeights[rowIndex] = rowH.toFloat()
@@ -168,6 +170,7 @@ internal object KiokuRowCuts {
       tileWidth = tileWidth,
       tileRow = tileRow,
       totalHeight = y - topPad,
+      maxRowColumns = maxRowColumns,
     )
   }
 }
@@ -183,6 +186,7 @@ internal class JustifiedTable(
   val tileWidth: FloatArray,
   val tileRow: IntArray,
   val totalHeight: Double,
+  val maxRowColumns: Int,
 ) {
   fun rowTop(row: Int, first: Double, pitch: Float): Double = when {
     rowCount == 0 || row < 0 -> first + row * pitch.toDouble()

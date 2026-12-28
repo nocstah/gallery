@@ -56,10 +56,12 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
     return -1
   }
 
-  private fun isPeriod(id: Int) = id in FIRST_PERIOD until FIRST_ROW
+  private fun isPeriod(id: Int) = id in PINNED_PERIOD until FIRST_ROW
 
-  // A period's id is its date, so that it stays the same too.
-  private fun periodId(layout: GridLayout, day: Int): Int = FIRST_PERIOD + Math.floorMod(periodOf(day, layout.period) + layout.period.ordinal * PERIODS, FIRST_ROW - FIRST_PERIOD)
+  // A period's id is its date, so that it stays the same too; leading pinned photos share one dedicated id.
+  private fun periodId(layout: GridLayout, snapshot: IndexSnapshot, start: Int): Int =
+    if (Marks.pinned(snapshot.flags[start])) PINNED_PERIOD
+    else FIRST_PERIOD + Math.floorMod(periodOf(snapshot.days[start], layout.period) + layout.period.ordinal * PERIODS, FIRST_ROW - FIRST_PERIOD)
 
   private class Span(val first: Int, val until: Int)
 
@@ -67,7 +69,7 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
     val snapshot = model.snapshot ?: return null
     val layout = model.layout()
     val starts = if (layout.isFlow) layout.marks else layout.starts
-    for (k in starts.indices) if (periodId(layout, snapshot.days[starts[k]]) == id) {
+    for (k in starts.indices) if (periodId(layout, snapshot, starts[k]) == id) {
       return Span(starts[k], if (layout.isFlow) layout.markEnd(k) else layout.end(k))
     }
     return null
@@ -89,16 +91,17 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
       for (i in a..b) {
         if (layout.arrangement == Arrangement.Headings) {
           val here = layout.sectionOf(i)
-          if (here != section && layout.tops[here] + layout.header > model.scroll) out += periodId(layout, snapshot.days[layout.starts[here]])
+          if (here != section && layout.tops[here] + layout.header > model.scroll) out += periodId(layout, snapshot, layout.starts[here])
           section = here
         }
         out += idOf(snapshot, i)
       }
       if (layout.isFlow) addChips(layout, snapshot, out)
     } else if (layout.isFlow) {
+      if (layout.marks.isNotEmpty() && Marks.pinned(snapshot.flags[layout.marks[0]]) && a < layout.markEnd(0)) out += PINNED_PERIOD
       addChips(layout, snapshot, out)
     } else {
-      for (s in layout.sectionOf(a)..layout.sectionOf(b)) out += periodId(layout, snapshot.days[layout.starts[s]])
+      for (s in layout.sectionOf(a)..layout.sectionOf(b)) out += periodId(layout, snapshot, layout.starts[s])
     }
   }
 
@@ -107,7 +110,7 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
     for (k in chips.indices) {
       val middle = view.painter.chipMiddle(layout, chips, k)
       if (view.painter.chipAlpha(layout, chips, k) > .5f && middle in view.painter.chipHeight..view.height - view.painter.chipHeight) {
-        out += periodId(layout, snapshot.days[layout.marks[chips[k].mark]])
+        out += periodId(layout, snapshot, layout.marks[chips[k].mark])
       }
     }
   }
@@ -125,15 +128,15 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
       val half = max(view.painter.chipHeight, TOUCH * model.metrics.dp) / 2
       if (y !in middle - half..middle + half) continue
       val left = view.painter.chipLeft(chip)
-      if (x in left..left + chip.width) return periodId(layout, snapshot.days[layout.marks[chip.mark]])
+      if (x in left..left + chip.width) return periodId(layout, snapshot, layout.marks[chip.mark])
     }
     val heading = view.headingAt(y)
-    if (heading >= 0) return periodId(layout, snapshot.days[layout.starts[heading]])
+    if (heading >= 0) return periodId(layout, snapshot, layout.starts[heading])
     val position = layout.at(x, model.scroll + y, true)
     if (position < 0) return INVALID_ID
     if (hasTiles) return idOf(snapshot, position)
     val start = if (layout.isFlow) layout.marks[layout.markOf(position)] else layout.starts[layout.sectionOf(position)]
-    return periodId(layout, snapshot.days[start])
+    return periodId(layout, snapshot, start)
   }
 
   internal fun visible(out: MutableList<Int>) = getVisibleVirtualViews(out)
@@ -149,7 +152,7 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
     node.isScrollable = true
     var rowCount = 0
     for (s in 0 until layout.sections) rowCount += layout.rows(s)
-    node.setCollectionInfo(CollectionInfoCompat.obtain(rowCount, layout.cols, false, CollectionInfoCompat.SELECTION_MODE_MULTIPLE))
+    node.setCollectionInfo(CollectionInfoCompat.obtain(rowCount, layout.maxCols, false, CollectionInfoCompat.SELECTION_MODE_MULTIPLE))
     if (model.scroll > 0) node.addAction(AccessibilityActionCompat.ACTION_SCROLL_BACKWARD)
     if (model.scroll < model.maxScroll()) node.addAction(AccessibilityActionCompat.ACTION_SCROLL_FORWARD)
     val words = words ?: return
@@ -190,7 +193,7 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
     val x = layout.left(position)
     val y = (layout.top(position) - model.scroll).toFloat()
     node.setBoundsInParent(Rect(x.roundToInt(), y.roundToInt(), (x + layout.cellWidth(position)).roundToInt(), (y + layout.cellHeight(position)).roundToInt()))
-    node.setCollectionItemInfo(CollectionItemInfoCompat.obtain(layout.rowOf(position), 1, layout.slot(position) % layout.cols, 1, false, isSelected))
+    node.setCollectionItemInfo(CollectionItemInfoCompat.obtain(layout.rowOf(position), 1, layout.columnOf(position), 1, false, isSelected))
     node.isSelected = isSelected
     node.isCheckable = view.selection.size > 0
     node.isChecked = isSelected
@@ -207,11 +210,15 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
   @Suppress("DEPRECATION")
   private fun period(node: AccessibilityNodeInfoCompat, snapshot: IndexSnapshot, span: Span, words: GridWords) {
     val layout = model.layout()
-    val date = LocalDate.ofEpochDay(snapshot.days[span.first].toLong())
-    val name = when (layout.period) {
-      Period.Day -> words.full(date)
-      Period.Month -> words.monthAndYear(date)
-      Period.Year -> words.year(date)
+    val name = if (Marks.pinned(snapshot.flags[span.first])) {
+      words.pinned.ifEmpty { "Pinned" }
+    } else {
+      val date = LocalDate.ofEpochDay(snapshot.days[span.first].toLong())
+      when (layout.period) {
+        Period.Day -> words.full(date)
+        Period.Month -> words.monthAndYear(date)
+        Period.Year -> words.year(date)
+      }
     }
     node.contentDescription = name + ", " + words.photos(span.until - span.first)
     node.isHeading = true
@@ -361,7 +368,8 @@ internal class GridNodes(private val view: TimelineView) : ExploreByTouchHelper(
 
   companion object {
     private const val SCRUBBER = 0
-    private const val FIRST_PERIOD = 1
+    private const val PINNED_PERIOD = 1
+    private const val FIRST_PERIOD = 2
     private const val FIRST_ROW = 1 shl 24
 
     /** Months of three thousand years, so that a day, a month and a year never share an id. */

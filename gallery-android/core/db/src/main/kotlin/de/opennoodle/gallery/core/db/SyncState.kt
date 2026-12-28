@@ -65,7 +65,10 @@ fun Transaction.completeSync(session: Session, now: Long, held: HeldBack = HeldB
     if (RemoteTable.RemoteAssetCloudId !in held.keep) execute("DELETE FROM remote_album_asset_pin WHERE mark < $MARK")
   }
   val swept = long("SELECT total_changes()") - before
-  val unsettled = resetting && held.keep.any { long("SELECT EXISTS (SELECT 1 FROM ${it.table} WHERE mark < $MARK)") != 0L }
+  val unsettled = resetting && (
+    held.keep.any { long("SELECT EXISTS (SELECT 1 FROM ${it.table} WHERE mark < $MARK)") != 0L } ||
+      (RemoteTable.RemoteAssetCloudId in held.keep && long("SELECT EXISTS (SELECT 1 FROM remote_album_asset_pin WHERE mark < $MARK)") != 0L)
+  )
   settlePatches(now)
   execute("UPDATE sync_state SET resetting = ?1, completed_at = ?2, completed_mark = mark, space_people = ?3", unsettled, now, spacePeople)
   execute("DELETE FROM sync_held")
@@ -83,6 +86,14 @@ fun Transaction.noteAck(type: String, ack: String) = execute(
  * database never had or no longer has.
  */
 fun Sql.hasReceived(): Boolean = long("SELECT EXISTS (SELECT 1 FROM sync_ack)") != 0L
+
+/** Kioku: whether a one-time Kioku sync migration (e.g. [Migrations.KIOKU_ALBUM_PINS_BACKFILL]) is still pending. */
+fun Sql.isKiokuMigrationPending(name: String): Boolean =
+  long("SELECT EXISTS (SELECT 1 FROM kioku_migration WHERE name = ?1 AND state = 'pending')", name) != 0L
+
+/** Kioku: records a one-time Kioku sync migration as completed. No-op when already done so idle syncs touch no extra table. */
+fun Transaction.completeKiokuMigration(name: String, at: Long) =
+  execute("UPDATE kioku_migration SET state = 'done', updated_at = ?2 WHERE name = ?1 AND state <> 'done'", name, at)
 
 /**
  * Whether it is known which of the viewer's photos the server has: a whole stream has arrived in [session] since the last

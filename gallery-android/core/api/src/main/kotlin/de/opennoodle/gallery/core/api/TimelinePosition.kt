@@ -36,9 +36,30 @@ fun IndexSnapshot.positionOf(anchor: TimelineAnchor, before: IndexSnapshot? = nu
   return positionOfDay(anchor.day)
 }
 
+/**
+ * Count of leading pinned photos (`[0, pinnedCount)`), which precede the date-monotonic
+ * chronological range `[pinnedCount, size)` in albums ordered by `PINNED_ORDER`.
+ */
+fun IndexSnapshot.pinnedCount(): Int {
+  var i = 0
+  while (i < size && flags[i] and TileFlags.PINNED != 0) i++
+  return i
+}
+
 /** The first photo of [day], or of the next day that has one in the order of the timeline; the last photo when none has. */
 fun IndexSnapshot.positionOfDay(day: Int): Int {
-  var low = 0
+  if (size == 0) return -1
+  val pinned = pinnedCount()
+  if (pinned >= size) {
+    for (i in 0 until size) if (days[i] == day) return i
+    return 0
+  }
+  if (pinned > 0) {
+    val firstDay = days[pinned]
+    val firstIsPast = if (order == TimelineOrder.OldestFirst) firstDay >= day else firstDay <= day
+    if (firstIsPast) return pinned
+  }
+  var low = if (pinned == 0) 0 else sectionStarts.binarySearch(pinned).let { if (it >= 0) it + 1 else -it - 1 }
   var high = sectionStarts.size
   while (low < high) {
     val middle = (low + high) ushr 1

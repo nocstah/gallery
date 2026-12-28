@@ -24,8 +24,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +49,21 @@ import de.opennoodle.gallery.ui.design.theme.KiokuTileGapChoices
 import de.opennoodle.gallery.ui.motion.Haptic
 import de.opennoodle.gallery.ui.motion.LocalHaptics
 
+private val AllKiokuThemes: List<KiokuThemeSpec> = listOf(KiokuNeutralTheme) + KiokuThemeCatalog.themes
+
+private val FeaturedThemeIds = listOf(
+  "", "tokyo-night", "catppuccin", "catppuccin-latte", "gruvbox", "nord",
+  "kanagawa", "rose-pine", "everforest", "ethereal", "matte-black", "osaka-jade",
+)
+
+private val FeaturedKiokuThemes: List<KiokuThemeSpec> = FeaturedThemeIds.map(KiokuThemeCatalog::byId)
+
+private val TileGapLabels: List<Pair<Int, String>> = listOf(
+  2 to "Tight (2 dp)",
+  4 to "Compact (4 dp)",
+  8 to "Tiled (8 dp)",
+).filter { (gap, _) -> gap in KiokuTileGapChoices }
+
 /**
  * Searchable selector for Kioku's built-in neutral palette and all 101 Omarchy desktop themes,
  * plus tile gap choice pills. Lives in `ui:design` so `feature:settings` stays free of raw theme primitives.
@@ -59,15 +76,36 @@ fun KiokuThemePicker(
   modifier: Modifier = Modifier,
 ) {
   val haptics = LocalHaptics.current
+  val currentOnSelect by rememberUpdatedState(onSelectTheme)
+  val currentOnClear by rememberUpdatedState(onClearKiokuTheme)
+  val selectSpec = remember(haptics) {
+    { spec: KiokuThemeSpec ->
+      haptics.play(Haptic.Tick)
+      currentOnSelect(spec)
+    }
+  }
+  val clearTheme = remember(haptics) {
+    {
+      haptics.play(Haptic.Tick)
+      currentOnClear()
+    }
+  }
   var query by rememberSaveable { mutableStateOf("") }
   var expanded by rememberSaveable { mutableStateOf(false) }
 
-  val allThemes = remember { listOf(KiokuNeutralTheme) + KiokuThemeCatalog.themes }
-  val filtered = remember(query, allThemes) {
+  val filtered = remember(query) {
     val q = query.trim().lowercase()
-    if (q.isEmpty()) allThemes else allThemes.filter { it.name.lowercase().contains(q) || it.id.lowercase().contains(q) }
+    if (q.isEmpty()) AllKiokuThemes else AllKiokuThemes.filter { it.name.lowercase().contains(q) || it.id.lowercase().contains(q) }
   }
+  val rows = remember(filtered) { filtered.chunked(2) }
   val activeSpec = remember(selectedThemeId) { selectedThemeId?.let(KiokuThemeCatalog::byId) }
+  val quickThemes = remember(activeSpec) {
+    if (activeSpec != null && FeaturedKiokuThemes.none { it.id == activeSpec.id }) {
+      listOf(activeSpec) + FeaturedKiokuThemes
+    } else {
+      FeaturedKiokuThemes
+    }
+  }
 
   Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -84,10 +122,7 @@ fun KiokuThemePicker(
         Box(
           Modifier.clip(shape)
             .border(1.dp, MaterialTheme.colorScheme.outline, shape)
-            .clickable(role = Role.Button) {
-              haptics.play(Haptic.Tick)
-              onClearKiokuTheme()
-            }
+            .clickable(role = Role.Button, onClick = clearTheme)
             .testTag("kioku-theme-off")
             .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
@@ -97,26 +132,18 @@ fun KiokuThemePicker(
     }
 
     // Horizontal quick-strip of curated/active themes + button to expand all 101
-    val quickThemes = remember(activeSpec, allThemes) {
-      val featuredIds = listOf("", "tokyo-night", "catppuccin", "catppuccin-latte", "gruvbox", "nord", "kanagawa", "rose-pine", "everforest", "ethereal", "matte-black", "osaka-jade")
-      val byId = allThemes.associateBy { it.id }
-      val list = featuredIds.mapNotNull { byId[it] }.toMutableList()
-      if (activeSpec != null && list.none { it.id == activeSpec.id }) list.add(0, activeSpec)
-      list
-    }
     Row(
       Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       for (spec in quickThemes) {
-        KiokuThemeChip(
-          spec = spec,
-          selected = selectedThemeId == spec.id,
-          onClick = {
-            haptics.play(Haptic.Tick)
-            onSelectTheme(spec)
-          },
-        )
+        key(spec.id) {
+          KiokuThemeChip(
+            spec = spec,
+            selected = selectedThemeId == spec.id,
+            onSelect = selectSpec,
+          )
+        }
       }
     }
 
@@ -134,7 +161,7 @@ fun KiokuThemePicker(
       contentAlignment = Alignment.Center,
     ) {
       Text(
-        if (expanded) "Hide all ${allThemes.size} themes" else "Browse all ${allThemes.size} Omarchy themes",
+        if (expanded) "Hide all ${AllKiokuThemes.size} themes" else "Browse all ${AllKiokuThemes.size} Omarchy themes",
         style = MaterialTheme.typography.labelLarge,
       )
     }
@@ -145,23 +172,24 @@ fun KiokuThemePicker(
         onValueChange = { query = it },
         modifier = Modifier.fillMaxWidth().testTag("kioku-theme-search"),
         singleLine = true,
-        placeholder = { Text("Search ${allThemes.size} themes…") },
+        placeholder = { Text("Search ${AllKiokuThemes.size} themes…") },
       )
       Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (pair in filtered.chunked(2)) {
-          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (spec in pair) {
-              KiokuThemeCard(
-                spec = spec,
-                selected = selectedThemeId == spec.id,
-                onClick = {
-                  haptics.play(Haptic.Tick)
-                  onSelectTheme(spec)
-                },
-                modifier = Modifier.weight(1f),
-              )
+        for (pair in rows) {
+          key(pair.first().id, pair.getOrNull(1)?.id) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              for (spec in pair) {
+                key(spec.id) {
+                  KiokuThemeCard(
+                    spec = spec,
+                    selected = selectedThemeId == spec.id,
+                    onSelect = selectSpec,
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+              }
+              if (pair.size == 1) Box(Modifier.weight(1f))
             }
-            if (pair.size == 1) Box(Modifier.weight(1f))
           }
         }
       }
@@ -170,7 +198,8 @@ fun KiokuThemePicker(
 }
 
 @Composable
-private fun KiokuThemeChip(spec: KiokuThemeSpec, selected: Boolean, onClick: () -> Unit) {
+private fun KiokuThemeChip(spec: KiokuThemeSpec, selected: Boolean, onSelect: (KiokuThemeSpec) -> Unit) {
+  val onClick = remember(spec, onSelect) { { onSelect(spec) } }
   val shape = MaterialTheme.shapes.small
   val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
   val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
@@ -191,7 +220,8 @@ private fun KiokuThemeChip(spec: KiokuThemeSpec, selected: Boolean, onClick: () 
 }
 
 @Composable
-private fun KiokuThemeCard(spec: KiokuThemeSpec, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun KiokuThemeCard(spec: KiokuThemeSpec, selected: Boolean, onSelect: (KiokuThemeSpec) -> Unit, modifier: Modifier = Modifier) {
+  val onClick = remember(spec, onSelect) { { onSelect(spec) } }
   val shape = MaterialTheme.shapes.small
   val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
   Row(
@@ -232,33 +262,37 @@ fun KiokuTileGapPicker(
   modifier: Modifier = Modifier,
 ) {
   val haptics = LocalHaptics.current
-  val labels = listOf(2 to "Tight (2 dp)", 4 to "Compact (4 dp)", 8 to "Tiled (8 dp)")
+  val currentOnSelect by rememberUpdatedState(onSelectGap)
   Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text("Tile gap", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      for ((gap, label) in labels) {
-        if (gap !in KiokuTileGapChoices) continue
-        val selected = selectedGapDp == gap
-        val shape = MaterialTheme.shapes.small
-        Box(
-          Modifier.weight(1f)
-            .height(38.dp)
-            .clip(shape)
-            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-            .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
-            .selectable(selected, role = Role.RadioButton) {
+      for ((gap, label) in TileGapLabels) {
+        key(gap) {
+          val selected = selectedGapDp == gap
+          val shape = MaterialTheme.shapes.small
+          val onClick = remember(gap, haptics) {
+            {
               haptics.play(Haptic.Tick)
-              onSelectGap(gap)
+              currentOnSelect(gap)
             }
-            .testTag("kioku-gap:$gap"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-          )
+          }
+          Box(
+            Modifier.weight(1f)
+              .height(38.dp)
+              .clip(shape)
+              .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+              .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, shape)
+              .selectable(selected, role = Role.RadioButton, onClick = onClick)
+              .testTag("kioku-gap:$gap"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              label,
+              style = MaterialTheme.typography.labelMedium,
+              color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+            )
+          }
         }
       }
     }

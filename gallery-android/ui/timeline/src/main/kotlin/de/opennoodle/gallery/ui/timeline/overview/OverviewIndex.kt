@@ -2,6 +2,9 @@ package de.opennoodle.gallery.ui.timeline.overview
 
 import de.opennoodle.gallery.core.api.IndexSnapshot
 import de.opennoodle.gallery.core.api.TileFlags
+import de.opennoodle.gallery.core.api.pinnedCount
+import de.opennoodle.gallery.ui.timeline.Period
+import de.opennoodle.gallery.ui.timeline.periodOf
 import java.time.LocalDate
 import kotlin.math.max
 
@@ -58,6 +61,7 @@ class OverviewIndex private constructor(
     val first = LocalDate.of(span.year, span.monthOfYear + 1, 1).toEpochDay().toInt()
     for (i in span.start until span.end) {
       val day = snapshot.days[i] - first + 1
+      if (day !in 1..size) continue
       if (firsts[day] < 0) firsts[day] = i
       counts[day]++
     }
@@ -65,14 +69,14 @@ class OverviewIndex private constructor(
   }
 
   private fun at(spans: Array<Span>, position: Int): Int {
-    if (position !in 0 until snapshot.size) return -1
+    if (spans.isEmpty() || position !in 0 until snapshot.size || position < spans[0].start) return -1
     var low = 0
     var high = spans.size - 1
     while (low < high) {
       val middle = (low + high + 1) ushr 1
       if (spans[middle].start <= position) low = middle else high = middle - 1
     }
-    return low
+    return if (position in spans[low]) low else -1
   }
 
   companion object {
@@ -80,19 +84,23 @@ class OverviewIndex private constructor(
     val COUNTS = intArrayOf(1, 2, 3, 4, 6, 7, 9, 10, 12)
 
     fun of(snapshot: IndexSnapshot): OverviewIndex {
-      val starts = snapshot.sectionStarts
+      val pinned = snapshot.pinnedCount()
       val months = ArrayList<Span>()
-      var from = 0
-      var month = Int.MIN_VALUE
-      for (k in starts.indices) {
-        val date = LocalDate.ofEpochDay(snapshot.days[starts[k]].toLong())
-        val here = date.year * 12 + date.monthValue - 1
-        if (here == month) continue
-        if (k > 0) months += Span(from, starts[k], month)
-        from = starts[k]
-        month = here
+      if (pinned < snapshot.size) {
+        val starts = snapshot.sectionStarts
+        var from = pinned
+        var month = periodOf(snapshot.days[pinned], Period.Month)
+        val s0 = starts.binarySearch(pinned).let { if (it >= 0) it + 1 else -it - 1 }
+        for (k in s0 until starts.size) {
+          val start = starts[k]
+          val here = periodOf(snapshot.days[start], Period.Month)
+          if (here == month) continue
+          months += Span(from, start, month)
+          from = start
+          month = here
+        }
+        months += Span(from, snapshot.size, month)
       }
-      if (snapshot.size > 0) months += Span(from, snapshot.size, month)
 
       val years = ArrayList<Span>()
       val firstMonths = ArrayList<Int>()

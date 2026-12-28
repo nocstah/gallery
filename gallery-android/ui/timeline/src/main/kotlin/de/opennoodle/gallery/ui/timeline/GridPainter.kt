@@ -446,7 +446,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     val high = max((model.metrics.height - grid.originY) / grid.scale, rest + model.metrics.height)
     if (level < Levels.PAGED) {
       val tier = tierOf(layout.cell)
-      val tiles = if (layout.isShaped) pictures.wholes else pictures.tiles
+      val tiles = if (layout.isShaped || layout.isJustified) pictures.wholes else pictures.tiles
       val a = layout.at(if (layout.rtl) model.metrics.width.toFloat() else 0f, low, false)
       val b = layout.at(if (layout.rtl) 0f else model.metrics.width.toFloat(), high, false)
       for (i in a..min(b, a + 400)) tiles.request(snapshot, i, tier, isAhead = true)
@@ -485,7 +485,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     for (i in max(0, firstSeen - n / 2) until firstSeen) tiles.request(snapshot, i, tier, isAhead = true)
     // Three a row: a pinch in stretches the photos around the middle into their whole pictures, so those come first (iOS asks
     // for twelve each way). Smaller than one a row will want them: enough while they stretch, and little to hold.
-    if (model.settled == 1 && model.layout(0).isShaped) {
+    if (model.settled == 1 && !layout.isJustified && model.layout(0).isShaped) {
       val middle = layout.at(model.metrics.width / 2f, model.scroll + model.metrics.height * .45, false)
       for (i in max(0, middle - AHEAD)..min(snapshot.size - 1, middle + AHEAD)) pictures.wholes.request(snapshot, i, TileTier.Medium, isAhead = true)
     }
@@ -582,7 +582,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
         from.put(snapshot.keyHigh(i), snapshot.keyLow(i), layout.left(i), (layout.top(i) - model.scroll).toFloat())
       }
       if (layout.arrangement == Arrangement.Headings) for (s in layout.sectionOf(max(0, a))..layout.sectionOf(b)) {
-        headFrom[periodOf(snapshot.days[layout.starts[s]], layout.period)] = (layout.tops[s] - model.scroll).toFloat()
+        headFrom[sectionKey(snapshot, layout, s)] = (layout.tops[s] - model.scroll).toFloat()
       }
     } else {
       dropGhosts()
@@ -981,8 +981,9 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
   /** The scroll when the list last changed, as the model had it with the next list. */
   private var changedAt = 0.0
 
-  /** Whole pictures are asked for as one a row wants them, also while three a row stretches to it. */
-  private fun tierOf(grid: DrawnGrid): TileTier = tierOf(if (grid.whole) model.layout(0).cell else grid.layout.cell)
+  /** Whole pictures for one a row (or stretching toward it) use level 0's tier; justified rows use their own level's tier. */
+  private fun tierOf(grid: DrawnGrid): TileTier =
+    tierOf(if (grid.layout.isShaped || grid.anchor >= 0) model.layout(0).cell else grid.layout.cell)
 
   /** A photo in a cell [size] wide and [tall] high; [whole]: its whole picture, at its own shape, fills it. */
   private fun drawCell(
@@ -1008,12 +1009,12 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     var shrink = select * .16f
     if (position == pressDrawn) shrink += press.value * .05f
     if (shrink != 0f) {
-      val d = size * shrink / 2
+      val d = min(size, tall) * shrink / 2
       x += d
       y += d
       size -= d * 2
       tall -= d * 2
-      r += solid * min(14 * dp, size * .16f)
+      r += solid * min(14 * dp, min(size, tall) * .16f)
     }
     val tiles = if (whole) pictures.wholes else pictures.tiles
     val square = if (whole) pictures.tiles.best(snapshot, position) else null
@@ -1402,7 +1403,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     c.withTranslation(dx, dy) { drawRect(-dx, top - dy, width - dx, height - dy, wavePaint) }
     val layout = model.layout()
     // The gaps stay where they are, so what was the skeleton becomes the photos.
-    if (model.settled < Levels.PAGED && layout.arrangement != Arrangement.Headings) {
+    if (model.settled < Levels.PAGED && layout.arrangement != Arrangement.Headings && !layout.isJustified && !layout.isShaped) {
       val step = layout.pitch
       val r1 = ceil((height - top) / step).toInt()
       val y0 = layout.first - model.scroll
@@ -1416,7 +1417,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     if (metrics.width == 0) return
     val level = model.settled
     val cols = Levels.columns(level, metrics.width, dp)
-    val gap = Levels.gap(level, dp)
+    val gap = if (level >= Levels.TOUCHING) 0f else model.style.gapDp?.let { it.coerceAtLeast(0f) * dp } ?: Levels.gap(level, dp)
     val cell = (metrics.width - gap * (cols - 1)) / cols
     val r = radius(cell)
     fill.color = colors.placeholder
@@ -1458,14 +1459,24 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     }
   }
 
+  private fun sectionKey(snapshot: IndexSnapshot, layout: GridLayout, section: Int): Int {
+    val start = layout.starts[section]
+    return if (Marks.pinned(snapshot.flags[start])) Int.MIN_VALUE else periodOf(snapshot.days[start], layout.period)
+  }
+
   private fun titleOf(snapshot: IndexSnapshot, layout: GridLayout, section: Int, words: DateWords): Title {
     val start = layout.starts[section]
-    val date = LocalDate.ofEpochDay(snapshot.days[start].toLong())
     val count = words.count(layout.end(section) - start)
-    val (text, sub) = when (layout.period) {
-      Period.Day -> words.heading(date, thisYear) to ""
-      Period.Month -> words.monthAndYear(date) to count
-      Period.Year -> words.year(date) to count
+    val (text, sub) = if (Marks.pinned(snapshot.flags[start])) {
+      val label = (words as? GridWords)?.pinned?.takeIf { it.isNotEmpty() } ?: "Pinned"
+      label to count
+    } else {
+      val date = LocalDate.ofEpochDay(snapshot.days[start].toLong())
+      when (layout.period) {
+        Period.Day -> words.heading(date, thisYear) to ""
+        Period.Month -> words.monthAndYear(date) to count
+        Period.Year -> words.year(date) to count
+      }
     }
     val size = (if (layout.period == Period.Day) 18f else 26f) * dp * smaller(layout) * textScale
     if (headingText.textSize != size) headingText = heading(bold, size)
@@ -1493,7 +1504,7 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     while (section < layout.sections && layout.tops[section] < high) {
       var y = (grid.originY + layout.tops[section]).toFloat()
       if (headFrom.isNotEmpty()) {
-        val old = headFrom[periodOf(snapshot.days[layout.starts[section]], layout.period)]
+        val old = headFrom[sectionKey(snapshot, layout, section)]
         if (old != null) (old - scrolledSinceChange()).let { y = it + (y - it) * reflow.value }
       }
       titles[layout.starts[section]]?.let { drawHeading(c, snapshot, layout, section, it, y, GridModel.smooth(dateAlpha)) }
@@ -1576,14 +1587,13 @@ internal class GridPainter(private val model: GridModel, private val dp: Float, 
     val out = ArrayList<Chip>()
     val room = chipHeight + 3 * dp
     var end = Double.NEGATIVE_INFINITY
+    var prevRow = -1
     for (k in layout.marks.indices) {
       val position = layout.marks[k]
       if (Marks.pinned(snapshot.flags[position])) continue
       val row = if (layout.isJustified) layout.rowOf(position) else layout.slot(position) / layout.cols
-      if (k > 0) {
-        val prevRow = if (layout.isJustified) layout.rowOf(layout.marks[k - 1]) else layout.slot(layout.marks[k - 1]) / layout.cols
-        if (prevRow == row) continue
-      }
+      if (row == prevRow) continue
+      prevRow = row
       val y = if (layout.isJustified) layout.rowTop(0, row) - layout.first else row * layout.pitch.toDouble()
       if (y < end) continue
       end = y + room

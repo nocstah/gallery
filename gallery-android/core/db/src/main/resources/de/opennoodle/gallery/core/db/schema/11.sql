@@ -1,5 +1,5 @@
 -- Kioku: photos pinned to the top of an album (synced from asset_metadata key 'kioku-album-pins').
-CREATE TABLE remote_album_asset_pin (
+CREATE TABLE IF NOT EXISTS remote_album_asset_pin (
   album_id BLOB NOT NULL,
   asset_id BLOB NOT NULL,
   pinned_at INTEGER NOT NULL,
@@ -7,4 +7,4 @@ CREATE TABLE remote_album_asset_pin (
   PRIMARY KEY (album_id, asset_id)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX remote_album_asset_pin_asset ON remote_album_asset_pin (asset_id);
+CREATE INDEX IF NOT EXISTS remote_album_asset_pin_asset ON remote_album_asset_pin (asset_id);

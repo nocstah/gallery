@@ -171,4 +171,54 @@ class TimelinePositionTest {
     assertFalse("another day", list(longArrayOf(1, 2, 3, 4), intArrayOf(5, 4, 4, 4)).grows(one))
     assertFalse("another order", list(longArrayOf(1, 2, 3, 4), intArrayOf(5, 5, 4, 4), TimelineOrder.OldestFirst).grows(one))
   }
+
+  @Test
+  fun `positionOfDay searches only the monotonic chronological range past leading pinned items`() {
+    fun pinnedSnapshot(
+      rows: List<Pair<Int, Int>>,
+      pinnedCount: Int,
+      order: TimelineOrder = TimelineOrder.NewestFirst,
+    ): IndexSnapshot {
+      val days = IntArray(rows.size) { rows[it].second }
+      val flags = IntArray(rows.size) { i -> TileFlags.ON_SERVER or if (i < pinnedCount) TileFlags.PINNED else 0 }
+      val starts = days.indices.filter { it == 0 || days[it] != days[it - 1] }.toIntArray()
+      return IndexSnapshot(1, rows.size, null, LongArray(rows.size) { rows[it].first.toLong() }, days, IntArray(rows.size), flags, starts, order)
+    }
+
+    // Leading pinned items 0..2 have out-of-order days, and index 2 shares day 30 with chronological index 3.
+    val desc = pinnedSnapshot(
+      listOf(101 to 5, 102 to 15, 103 to 30, 1 to 30, 2 to 25, 3 to 20, 4 to 10),
+      pinnedCount = 3,
+      order = TimelineOrder.NewestFirst,
+    )
+    assertEquals(3, desc.pinnedCount())
+    assertEquals(3, desc.positionOfDay(40))
+    assertEquals(3, desc.positionOfDay(30))
+    assertEquals(4, desc.positionOfDay(25))
+    assertEquals(5, desc.positionOfDay(20))
+    assertEquals(6, desc.positionOfDay(15))
+    assertEquals(6, desc.positionOfDay(10))
+    assertEquals(6, desc.positionOfDay(1))
+
+    // OldestFirst with out-of-order pinned prefix and boundary day collision (index 2 and 3 share day 10).
+    val asc = pinnedSnapshot(
+      listOf(101 to 50, 102 to 25, 103 to 10, 1 to 10, 2 to 20, 3 to 30, 4 to 40),
+      pinnedCount = 3,
+      order = TimelineOrder.OldestFirst,
+    )
+    assertEquals(3, asc.pinnedCount())
+    assertEquals(3, asc.positionOfDay(5))
+    assertEquals(3, asc.positionOfDay(10))
+    assertEquals(4, asc.positionOfDay(15))
+    assertEquals(4, asc.positionOfDay(20))
+    assertEquals(5, asc.positionOfDay(30))
+    assertEquals(6, asc.positionOfDay(40))
+    assertEquals(6, asc.positionOfDay(99))
+
+    // All-pinned album never crashes and prefers an exact day match.
+    val allPinned = pinnedSnapshot(listOf(101 to 10, 102 to 30, 103 to 20), pinnedCount = 3)
+    assertEquals(3, allPinned.pinnedCount())
+    assertEquals(1, allPinned.positionOfDay(30))
+    assertEquals(0, allPinned.positionOfDay(99))
+  }
 }

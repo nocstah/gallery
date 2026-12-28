@@ -47,6 +47,7 @@ import de.opennoodle.gallery.core.api.CollectionsPort
 import de.opennoodle.gallery.core.api.SpacePick
 import de.opennoodle.gallery.core.api.TimelineScope
 import de.opennoodle.gallery.core.api.linkAccess
+import de.opennoodle.gallery.core.model.AlbumRole
 import de.opennoodle.gallery.core.model.LinkSource
 import de.opennoodle.gallery.core.model.RemoteId
 import de.opennoodle.gallery.core.model.Route
@@ -209,27 +210,30 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
         if (hooks.linkPhotos != null && remote.isNotEmpty() && link != CollectionAccess.Hidden) {
           BarButton(CollectionIcons.Link, tr(S.share_link), "bar-link", link == CollectionAccess.Allowed) { hooks.linkPhotos.invoke(selected.facts, null) }
         }
-        if (isOwner && remote.isNotEmpty()) {
-          val online = state.context.isOnline
-          val ownRemote = selected.facts.filter { it.owner == null || it.owner == state.context.viewer }.mapNotNull { it.ref.remote }
-          if (ownRemote.isNotEmpty()) {
-            val allPinned = ownRemote.all { it in state.pinnedAssets }
-            BarButton(
-              if (allPinned) CollectionIcons.Pinned else CollectionIcons.Pin,
-              tr(if (allPinned) S.album_photo_unpin else S.album_photo_pin),
-              "bar-pin-photos",
-              enabled = online,
-            ) {
-              scope.launch {
-                val done = model.pinAssets(ownRemote, !allPinned).await()
-                if (done.isSuccess) selection.clear()
-                say(
-                  if (done.isSuccess) strings.get(if (allPinned) S.album_photo_unpinned_count else S.album_photo_pinned_count, "count" to done.count)
-                  else strings.get(S.album_photo_pin_failed),
-                )
-              }
+        val online = state.context.isOnline
+        val canPinInAlbum = album.role == AlbumRole.Owner || album.role == AlbumRole.Editor
+        val viewer = state.context.viewer
+        val ownRemote = if (viewer == null) emptyList() else selected.facts.filter { it.owner == viewer }.mapNotNull { it.ref.remote }
+        if (canPinInAlbum && ownRemote.isNotEmpty()) {
+          val allPinned = ownRemote.all { it in state.pinnedAssets }
+          val targets = if (allPinned) ownRemote else ownRemote.filter { it !in state.pinnedAssets }
+          BarButton(
+            if (allPinned) CollectionIcons.Pinned else CollectionIcons.Pin,
+            tr(if (allPinned) S.album_photo_unpin else S.album_photo_pin),
+            "bar-pin-photos",
+            enabled = online,
+          ) {
+            scope.launch {
+              val done = model.pinAssets(targets, !allPinned).await()
+              if (done.isSuccess) selection.clear() else if (done.done.isNotEmpty()) selection.settled(done.done)
+              say(
+                if (done.isSuccess) strings.get(if (allPinned) S.album_photo_unpinned_count else S.album_photo_pinned_count, "count" to done.count)
+                else strings.get(S.album_photo_pin_failed),
+              )
             }
           }
+        }
+        if (isOwner && remote.isNotEmpty()) {
           BarButton(CollectionIcons.Remove, tr(S.remove_from_album), "bar-remove", enabled = online, danger = true) {
             scope.launch {
               selection.leaves(remote)

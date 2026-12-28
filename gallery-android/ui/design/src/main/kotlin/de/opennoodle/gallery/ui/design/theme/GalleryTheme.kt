@@ -43,29 +43,36 @@ fun GalleryTheme(settings: ThemeSettings = ThemeSettings(), content: @Composable
   val dark = settings.isDark(isSystemInDarkTheme())
   val context = LocalContext.current
   val kiokuId = settings.kiokuThemeId
-  if (kiokuId != null) {
-    val tokens = remember(kiokuId, dark, settings.kiokuRoundedCorners, settings.kiokuTileGapDp) {
-      val derived = deriveKiokuTheme(KiokuThemeCatalog.byId(kiokuId))
-      KiokuVisualTokens(kiokuId, derived.face(dark), settings.kiokuRoundedCorners, settings.kiokuTileGapDp)
+  val derived = remember(kiokuId) { kiokuId?.let { deriveKiokuTheme(KiokuThemeCatalog.byId(it)) } }
+  val face = derived?.face(dark)
+  val tokens = remember(kiokuId, face, settings.kiokuRoundedCorners, settings.kiokuTileGapDp) {
+    if (kiokuId != null && face != null) {
+      KiokuVisualTokens(kiokuId, face, settings.kiokuRoundedCorners, settings.kiokuTileGapDp)
+    } else {
+      null
     }
-    val colors = remember(tokens) { tokens.face.toColorScheme() }
-    val shapes = remember(settings.kiokuRoundedCorners) { kiokuShapes(settings.kiokuRoundedCorners) }
-    CompositionLocalProvider(LocalKiokuTokens provides tokens) {
-      MaterialTheme(colorScheme = colors, shapes = shapes, typography = KiokuTypography, content = content)
-    }
-    return
   }
-  val colors = remember(settings, dark, context) {
-    val scheme = when {
-      !settings.dynamic || !hasDynamicColor -> settings.preset.scheme(dark)
-      dark -> dynamicDarkColorScheme(context)
-      else -> dynamicLightColorScheme(context)
+  val colors = remember(face, settings.preset, settings.dynamic, settings.colorful, dark, context) {
+    if (face != null) {
+      face.toColorScheme()
+    } else {
+      val scheme = when {
+        !settings.dynamic || !hasDynamicColor -> settings.preset.scheme(dark)
+        dark -> dynamicDarkColorScheme(context)
+        else -> dynamicLightColorScheme(context)
+      }
+      if (settings.colorful) scheme else scheme.greySurfaces(dark)
     }
-    if (settings.colorful) scheme else scheme.greySurfaces(dark)
   }
+  val shapes = remember(tokens != null, settings.kiokuRoundedCorners) {
+    if (tokens != null) kiokuShapes(settings.kiokuRoundedCorners) else GalleryShapes
+  }
+  val typography = if (tokens != null) KiokuTypography else GalleryTypography
+  // Single CompositionLocalProvider + MaterialTheme call site so switching between Kioku and Material recomposes in place
+  // instead of tearing down and recreating the UI tree.
   // Material's own motion (sheets, menus) cannot be given our tokens yet: MotionScheme is internal in this version of it.
-  CompositionLocalProvider(LocalKiokuTokens provides null) {
-    MaterialTheme(colorScheme = colors, shapes = GalleryShapes, typography = GalleryTypography, content = content)
+  CompositionLocalProvider(LocalKiokuTokens provides tokens) {
+    MaterialTheme(colorScheme = colors, shapes = shapes, typography = typography, content = content)
   }
 }
 

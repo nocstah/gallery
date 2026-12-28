@@ -2,11 +2,14 @@ package de.opennoodle.gallery.core.sync
 
 import de.opennoodle.gallery.core.api.LogLevel
 import de.opennoodle.gallery.core.db.CoreDatabase
+import de.opennoodle.gallery.core.db.Migrations
 import de.opennoodle.gallery.core.db.Transaction
 import de.opennoodle.gallery.core.db.beginReset
 import de.opennoodle.gallery.core.db.beginStream
+import de.opennoodle.gallery.core.db.completeKiokuMigration
 import de.opennoodle.gallery.core.db.completeSync
 import de.opennoodle.gallery.core.db.hasReceived
+import de.opennoodle.gallery.core.db.isKiokuMigrationPending
 import de.opennoodle.gallery.core.db.mayHaveMissedDeletions
 import de.opennoodle.gallery.core.db.noteAck
 import de.opennoodle.gallery.core.db.prune
@@ -95,6 +98,10 @@ internal class SyncEngine(
     var end: SyncResult? = null
     // Nothing received: the server's checkpoints, if it has any for this session, are of rows that are not here.
     val reset = !db.read { hasReceived() }
+    val pinBackfill = !reset && SyncRequest.AssetMetadataV1 in types && db.read { isKiokuMigrationPending(Migrations.KIOKU_ALBUM_PINS_BACKFILL) }
+    if (pinBackfill) {
+      server.deleteAcks(listOf(SyncEntity.AssetMetadataV1.name))
+    }
     // From here on nothing the user changes is from before this stream.
     begun++
     db.write { beginStream() }
@@ -112,7 +119,10 @@ internal class SyncEngine(
           end = SyncResult.Incomplete
         }
         SyncEntity.SyncCompleteV1 -> {
-          complete(session, run, spacePeopleSynced(types, run.held)) { block -> write(block) }
+          val completePinBackfill = (reset || pinBackfill) &&
+            SyncRequest.AssetMetadataV1 in types &&
+            SyncEntity.AssetMetadataV1.name !in run.held
+          complete(session, run, spacePeopleSynced(types, run.held), completePinBackfill) { block -> write(block) }
           end = SyncResult.Complete(run.held)
         }
         else -> {
@@ -132,7 +142,13 @@ internal class SyncEngine(
     return end
   }
 
-  private suspend fun complete(session: Session, run: Run, spacePeople: Boolean, write: suspend (Transaction.() -> Unit) -> Unit) {
+  private suspend fun complete(
+    session: Session,
+    run: Run,
+    spacePeople: Boolean,
+    completePinBackfill: Boolean = false,
+    write: suspend (Transaction.() -> Unit) -> Unit,
+  ) {
     val held = heldBack(run.held)
     while (db.write { sweep(steps, held.keep) } > 0) faults.at("swept")
     // A type that could not be read may be a path to what would now be removed.
@@ -147,6 +163,7 @@ internal class SyncEngine(
     }
     write {
       completeSync(session, now(), held, spacePeople)
+      if (completePinBackfill) completeKiokuMigration(Migrations.KIOKU_ALBUM_PINS_BACKFILL, now())
       for ((type, ack) in run.acks) noteAck(type, ack)
     }
   }

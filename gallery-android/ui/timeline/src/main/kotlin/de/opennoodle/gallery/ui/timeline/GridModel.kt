@@ -125,7 +125,7 @@ class GridModel(
       Arrangement.Gaps -> Levels.YEAR_GAP_DP * metrics.dp
       Arrangement.Headings -> Levels.headingHeight(level, period, metrics.dp) * metrics.textScale
     }
-    val gap = style.gapDp?.let { it * metrics.dp } ?: Levels.gap(level, metrics.dp)
+    val gap = if (level >= Levels.TOUCHING) 0f else style.gapDp?.let { it.coerceAtLeast(0f) * metrics.dp } ?: Levels.gap(level, metrics.dp)
     val useJustified = style.justified && arrangement == Arrangement.Flow && level in 1 until Levels.PAGED
     return GridLayout(
       size, metrics.width, Levels.columns(level, metrics.width, metrics.dp), gap, period, arrangement, header,
@@ -703,14 +703,15 @@ class GridModel(
     fingerY = y + offset
     holdY[settled] = scroll + fingerY
     // Where across the grid the fingers are, 0 to 1: which block of its columns each other level is (iOS `Pinch.align`).
-    val v = g.visual(anchor)
     val across = (x / (g.cols * g.pitch)).coerceIn(0f, 1f)
+    val anchorCenterX = if (g.isJustified) g.left(anchor) + g.cellWidth(anchor) / 2 else 0f
+    val v = if (g.isJustified) (anchorCenterX / max(1, g.width) * g.cols).toInt().coerceIn(0, g.cols - 1) else g.visual(anchor)
     for (l in 0..Levels.last) {
       val other = layout(l)
       val start = (across * abs(g.cols - other.cols)).roundToInt()
       columns[l] = if (l == settled) v else (if (other.cols <= g.cols) v - start else v + start).coerceIn(0, other.cols - 1)
     }
-    holdX[settled] = v * g.pitch + g.cell / 2
+    holdX[settled] = if (g.isJustified) anchorCenterX else v * g.pitch + g.cell / 2
     for (l in 0..Levels.last) if (l != settled) aim(l)
     for (one in leaving) one.hold(heldX, fingerY, scroll)
   }
@@ -781,7 +782,7 @@ class GridModel(
    */
   private fun aside(level: Int, y: Float): Int {
     val layout = layout(level)
-    if (!layout.isFlow || holdsTop || restScroll(level, y) + metrics.readFrom < layout.first + layout.pitch) return 0
+    if (!layout.isFlow || layout.isJustified || holdsTop || restScroll(level, y) + metrics.readFrom < layout.first + layout.pitch) return 0
     val column = layout.visual(layout.at(holdX[level], holdY[level], false))
     return (panX / layout.pitch).roundToInt().coerceIn(-column, layout.cols - 1 - column)
   }

@@ -32,6 +32,7 @@ fun Transaction.deleteAssets(ids: Collection<RemoteId>, gone: Boolean = false) {
     deleteAbout(bytes)
     execute("DELETE FROM remote_asset WHERE id = ?1", bytes)
     forgetPatches(bytes, "remote_asset", "remote_exif")
+    forgetAlbumPinPatchesForAsset(bytes)
   }
   val gone = ids as? Set ?: ids.toSet()
   query("SELECT id, thumbnail_asset_id FROM remote_album WHERE thumbnail_asset_id IS NOT NULL") { it.id(0) to it.id(1) }
@@ -84,6 +85,7 @@ fun Transaction.deleteSpacePerson(id: RemoteId) {
 fun Transaction.deleteAlbum(id: RemoteId) {
   execute("DELETE FROM remote_album_asset WHERE album_id = ?1", id)
   execute("DELETE FROM remote_album_asset_pin WHERE album_id = ?1", id)
+  forgetAlbumPinPatchesForAlbum(id.toBytes())
   execute("DELETE FROM remote_album_user WHERE album_id = ?1", id)
   delete(RemoteTable.RemoteAlbum, id)
 }
@@ -92,6 +94,7 @@ fun Transaction.deleteAlbum(id: RemoteId) {
 fun Transaction.deleteSpaceAlbum(id: RemoteId) {
   execute("DELETE FROM shared_space_album_asset WHERE album_id = ?1", id)
   execute("DELETE FROM remote_album_asset_pin WHERE album_id = ?1", id)
+  forgetAlbumPinPatchesForAlbum(id.toBytes())
   delete(RemoteTable.SharedSpaceAlbum, id)
 }
 
@@ -139,6 +142,15 @@ fun Transaction.sweep(limit: Int, keep: Set<RemoteTable> = emptySet()): Int {
     execute("DELETE FROM ${table.table} WHERE ($key) IN (SELECT $key FROM ${table.table} WHERE mark < $MARK LIMIT ?1)", left)
     left -= (long("SELECT total_changes()") - before).toInt()
     if (left <= 0) break
+  }
+  if (left > 0 && RemoteTable.RemoteAssetCloudId !in keep) {
+    val before = long("SELECT total_changes()")
+    execute(
+      "DELETE FROM remote_album_asset_pin WHERE (album_id, asset_id) IN " +
+        "(SELECT album_id, asset_id FROM remote_album_asset_pin WHERE mark < $MARK LIMIT ?1)",
+      left,
+    )
+    left -= (long("SELECT total_changes()") - before).toInt()
   }
   return limit - left
 }

@@ -59,6 +59,10 @@ class AlbumPageTest {
   @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val collections = FakeCollections()
+  private val pinnedAssets = MutableStateFlow<Set<RemoteId>>(emptySet())
+  private val collectionsWithPins = object : de.opennoodle.gallery.core.api.CollectionsPort by collections {
+    override fun pinnedInAlbum(album: RemoteId) = pinnedAssets
+  }
   private val mutations = FakeMutations()
   private val timelines = FakeTimelines()
   private val opened = ArrayList<Route>()
@@ -70,16 +74,17 @@ class AlbumPageTest {
   private fun show(
     role: AlbumRole? = AlbumRole.Owner, online: Boolean = true, activity: Boolean = true, viewer: Boolean = true, capabilities: Capabilities = de.opennoodle.gallery.feature.collections.everything,
     selectionSearch: (() -> Unit)? = null, aboveField: () -> Boolean = { false }, pinned: Boolean = false,
+    timelinePort: de.opennoodle.gallery.core.api.TimelinePort = timelines,
   ) {
     val owner = if (role == AlbumRole.Owner) "me" else "ann"
     collections.showAlbum(details(album("Alps", owner = owner, role = role, shared = true, activity = activity, pinned = pinned), owner to AlbumRole.Owner, "ben" to AlbumRole.Editor, "me" to role))
     compose.setContent {
       Window {
         val scope = rememberCoroutineScope()
-        val model = androidx.compose.runtime.remember { AlbumModel(scope, collections, mutations, timelines, MutableStateFlow(context(online, capabilities = capabilities)), alps) }
+        val model = androidx.compose.runtime.remember { AlbumModel(scope, collectionsWithPins, mutations, timelinePort, MutableStateFlow(context(online, capabilities = capabilities)), alps) }
         val hooks = CollectionHooks({ opened += it }, if (viewer) ({ id, album -> photos += id to album }) else null, search = { a, sp, name -> searched += Triple(a, sp, name) })
         androidx.compose.runtime.CompositionLocalProvider(LocalSelectionSearch provides selectionSearch, LocalBarAboveField provides aboveField()) {
-          AlbumPage(model, collections, PlainGrid, NoPictures, hooks) { left++ }
+          AlbumPage(model, collectionsWithPins, PlainGrid, NoPictures, hooks) { left++ }
         }
       }
     }
@@ -357,5 +362,69 @@ class AlbumPageTest {
     compose.onNodeWithTag("empty-add").performClick()
     assertEquals(listOf<Route>(Route.AddPhotos(album = alps)), opened)
     assertTrue(compose.onAllNodesWithTag("grouping").fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  fun `mixed selection pins only unpinned own photos and all-pinned selection unpins them`() {
+    pinnedAssets.value = setOf(RemoteId(1, 1))
+    show()
+    // Select tile:0 (pinned) and tile:1 (unpinned) -> offers Pin for tile:1 only.
+    compose.onNodeWithTag("tile:0").performTouchInput { longClick() }
+    compose.onNodeWithTag("tile:1").performClick()
+    compose.onNodeWithTag("bar-pin-photos").performClick()
+    compose.waitForIdle()
+    assertEquals(listOf<Mutation>(Mutation.PinAlbumAssets(alps, listOf(RemoteId(1, 2)), pinned = true)), mutations.asked)
+
+    // With both pinned, selecting both offers Unpin for both.
+    pinnedAssets.value = setOf(RemoteId(1, 1), RemoteId(1, 2))
+    compose.waitForIdle()
+    compose.onNodeWithTag("tile:0").performTouchInput { longClick() }
+    compose.onNodeWithTag("tile:1").performClick()
+    compose.onNodeWithTag("bar-pin-photos").performClick()
+    compose.waitForIdle()
+    assertEquals(Mutation.PinAlbumAssets(alps, listOf(RemoteId(1, 1), RemoteId(1, 2)), pinned = false), mutations.asked.last())
+  }
+
+  @Test
+  fun `editor can pin own photos in an album`() {
+    show(AlbumRole.Editor)
+    compose.onNodeWithTag("tile:0").performTouchInput { longClick() }
+    compose.onNodeWithTag("bar-pin-photos").assertIsDisplayed()
+    compose.onNodeWithTag("bar-pin-photos").performClick()
+    compose.waitForIdle()
+    assertEquals(listOf<Mutation>(Mutation.PinAlbumAssets(alps, listOf(RemoteId(1, 1)), pinned = true)), mutations.asked)
+  }
+
+  @Test
+  fun `viewer cannot pin photos in an album`() {
+    show(AlbumRole.Viewer)
+    compose.onNodeWithTag("tile:0").performTouchInput { longClick() }
+    compose.onAllNodesWithTag("bar-pin-photos").assertCountEquals(0)
+  }
+
+  @Test
+  fun `unknown owner fails closed for album photo pinning`() {
+    val unknownOwnerTimelines = object : de.opennoodle.gallery.core.api.TimelinePort {
+      override fun open(scope: TimelineScope) = object : de.opennoodle.gallery.core.api.TimelineSource {
+        override val scope = scope
+        override val capabilities = setOf(de.opennoodle.gallery.core.api.TimelineCapability.Days)
+        override val state = MutableStateFlow<TimelineState>(TimelineState.Ready(FakeTimelines.snapshot(2)))
+        override val changes = kotlinx.coroutines.flow.emptyFlow<de.opennoodle.gallery.core.api.RowChange>()
+        override suspend fun details(rows: Collection<de.opennoodle.gallery.core.model.RowKey>) =
+          rows.map { FakeTimelines.details(it, owner = null) }
+        override fun refresh() = Unit
+      }
+      override suspend fun rowOf(asset: RemoteId) = null
+    }
+    show(AlbumRole.Owner, timelinePort = unknownOwnerTimelines)
+    compose.onNodeWithTag("tile:0").performTouchInput { longClick() }
+    compose.onAllNodesWithTag("bar-pin-photos").assertCountEquals(0)
+  }
+
+  @Test
+  fun `peer-owned photos fail closed for album photo pinning`() {
+    show(AlbumRole.Owner, timelinePort = FakeTimelines(owner = "ann"))
+    compose.onNodeWithTag("tile:0").performTouchInput { longClick() }
+    compose.onAllNodesWithTag("bar-pin-photos").assertCountEquals(0)
   }
 }

@@ -244,7 +244,11 @@ class AssetMutations(
       return result()
     }
 
-    /** Kioku: pins or unpins photos at the top of an album via `asset_metadata` key `kioku-album-pins`, preserving pins in other albums. */
+    /**
+     * Kioku: pins or unpins photos at the top of an album via `asset_metadata` key `kioku-album-pins`, preserving pins in
+     * other albums. Runs in [step] chunks and executes upserts and deletes independently so a partial failure still patches
+     * what the server confirmed and accurately reports [done] vs [failed].
+     */
     private suspend fun pinAlbumAssets(mutation: Mutation.PinAlbumAssets): MutationResult {
       val ids = mutation.assets.distinct()
       if (ids.isEmpty()) return result()
@@ -253,27 +257,91 @@ class AssetMutations(
       for ((index, id) in ids.withIndex()) {
         timestamps[id] = base + (ids.size - 1 - index)
       }
-      whole(
-        ids,
-        ask = {
-          val toUpsert = ArrayList<Triple<RemoteId, String, JsonObject>>()
-          val toDelete = ArrayList<Pair<RemoteId, String>>()
-          for (id in ids) {
-            val existing = parseAlbumPinsPayload(server.getAssetMetadata(id, ALBUM_PINS_METADATA)).toMutableMap()
-            if (mutation.pinned) existing[mutation.album] = timestamps[id]!! else existing.remove(mutation.album)
-            if (existing.isEmpty()) {
-              toDelete += id to ALBUM_PINS_METADATA
+      val priorPinnedAt = LinkedHashMap<RemoteId, Long>()
+      val chunks = ids.chunked(step)
+      for ((chunkIndex, chunk) in chunks.withIndex()) {
+        val alreadyUnpinned = ArrayList<RemoteId>()
+        val toUpsert = ArrayList<Triple<RemoteId, String, JsonObject>>()
+        val toDelete = ArrayList<RemoteId>()
+        var fatalRead: AppError? = null
+
+        for ((index, id) in chunk.withIndex()) {
+          var meta: JsonObject? = null
+          val readError = attempt { meta = server.getAssetMetadata(id, ALBUM_PINS_METADATA) }
+          if (readError != null) {
+            if (MutationServer.mayBeAboutOne(readError)) {
+              fail(listOf(id), readError)
+              continue
+            }
+            fail(chunk.drop(index), readError)
+            fatalRead = readError
+            break
+          }
+          val existing = parseAlbumPinsPayload(meta).toMutableMap()
+          existing[mutation.album]?.let { priorPinnedAt[id] = it }
+          if (mutation.pinned) {
+            existing[mutation.album] = timestamps.getValue(id)
+            val albumsJson = JsonObject(existing.entries.associate { (albumId, at) -> "$albumId" to JsonPrimitive(at) })
+            toUpsert += Triple(id, ALBUM_PINS_METADATA, JsonObject(mapOf("albums" to albumsJson)))
+          } else {
+            if (existing.remove(mutation.album) == null) {
+              alreadyUnpinned += id
+            } else if (existing.isEmpty()) {
+              toDelete += id
             } else {
               val albumsJson = JsonObject(existing.entries.associate { (albumId, at) -> "$albumId" to JsonPrimitive(at) })
               toUpsert += Triple(id, ALBUM_PINS_METADATA, JsonObject(mapOf("albums" to albumsJson)))
             }
           }
-          if (toUpsert.isNotEmpty()) server.upsertAssetMetadata(toUpsert)
-          if (toDelete.isNotEmpty()) server.deleteAssetMetadata(toDelete)
-        },
-        patch = { patchAlbumAssetPins(mutation.album, ids, if (mutation.pinned) timestamps else null) },
-      )
-      return result { Mutation.PinAlbumAssets(mutation.album, it, !mutation.pinned) }
+        }
+
+        if (alreadyUnpinned.isNotEmpty()) {
+          val err = attempt(patch = { patchAlbumAssetPins(mutation.album, alreadyUnpinned, null, now()) }) { }
+          if (err == null) succeed(alreadyUnpinned) else fail(alreadyUnpinned, err)
+        }
+
+        if (toUpsert.isNotEmpty()) {
+          val upsertById = toUpsert.associateBy { it.first }
+          steps(
+            toUpsert.map { it.first },
+            ask = { part -> server.upsertAssetMetadata(part.map(upsertById::getValue)) },
+            patch = { part ->
+              patchAlbumAssetPins(
+                mutation.album,
+                part,
+                if (mutation.pinned) part.associateWith { timestamps.getValue(it) } else null,
+                now(),
+              )
+            },
+          )
+        }
+
+        val fatalAfterUpsert = fatalRead ?: error?.takeIf { !MutationServer.mayBeAboutOne(it) }
+        if (toDelete.isNotEmpty()) {
+          if (fatalAfterUpsert != null) {
+            fail(toDelete, fatalAfterUpsert)
+          } else {
+            steps(
+              toDelete,
+              ask = { part -> server.deleteAssetMetadata(part.map { it to ALBUM_PINS_METADATA }) },
+              patch = { part -> patchAlbumAssetPins(mutation.album, part, null, now()) },
+            )
+          }
+        }
+
+        val fatal = fatalRead ?: error?.takeIf { !MutationServer.mayBeAboutOne(it) }
+        if (fatal != null) {
+          chunks.drop(chunkIndex + 1).forEach { fail(it, fatal) }
+          break
+        }
+      }
+
+      val undoAssets = if (mutation.pinned) {
+        done.filter { it !in priorPinnedAt }
+      } else {
+        done.filter { it in priorPinnedAt }.sortedByDescending { priorPinnedAt.getValue(it) }
+      }
+      return result { if (undoAssets.isEmpty()) null else Mutation.PinAlbumAssets(mutation.album, undoAssets, !mutation.pinned) }
     }
 
     /** All of the trash: the server knows better what is in it. */
@@ -360,7 +428,7 @@ class AssetMutations(
       return this
     }
 
-    private fun result(deviceDeleted: Int = 0, deviceKept: Int = 0, counted: Int = done.size, undo: ((List<RemoteId>) -> Mutation)? = null) =
+    private fun result(deviceDeleted: Int = 0, deviceKept: Int = 0, counted: Int = done.size, undo: ((List<RemoteId>) -> Mutation?)? = null) =
       MutationResult(done, failed, if (done.isEmpty()) null else undo?.invoke(done), false, deviceDeleted, deviceKept, counted, error)
   }
 

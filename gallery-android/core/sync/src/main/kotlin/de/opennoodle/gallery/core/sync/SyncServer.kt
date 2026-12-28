@@ -73,6 +73,12 @@ internal class SyncServer(
     transport.execute(ApiRequest("POST", listOf("sync", "ack"), body = body.toString()))
   }
 
+  /** Kioku: deletes specific entity checkpoints (`DELETE /api/sync/ack`) so those types backfill without resetting everything. */
+  suspend fun deleteAcks(types: Collection<String>) {
+    val body = JsonObject(mapOf("types" to JsonArray(types.map(::JsonPrimitive))))
+    transport.execute(ApiRequest("DELETE", listOf("sync", "ack"), body = body.toString()))
+  }
+
   /**
    * One stream. The next run is read while one is being written, and no further: the server waits with us. Ends when the
    * server ends it, and fails with an [IOException] or [AppException], after the runs that arrived whole.

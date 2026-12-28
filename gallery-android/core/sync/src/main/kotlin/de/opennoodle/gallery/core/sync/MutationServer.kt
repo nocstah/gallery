@@ -66,12 +66,11 @@ internal class MutationServer(private val transport: HttpTransport, private val 
   suspend fun setAlbumCover(album: RemoteId, asset: RemoteId) =
     call("PATCH", listOf("albums", "$album"), "albumThumbnailAssetId" to JsonPrimitive("$asset"))
 
-  /** Kioku: reads one asset_metadata key, returning null when the key is absent (404). */
-  suspend fun getAssetMetadata(asset: RemoteId, key: String): JsonObject? = try {
-    (json("GET", listOf("assets", "$asset", "metadata", key)) as? JsonObject)?.get("value") as? JsonObject
-  } catch (e: AppException) {
-    if (e.error == AppError.Gone) null else throw e
-  }
+  /** Kioku: reads one asset_metadata key via `GET /assets/{id}/metadata` (returns HTTP 200 `[]` when absent, avoiding HTTP 400 on `/metadata/{key}`). */
+  suspend fun getAssetMetadata(asset: RemoteId, key: String): JsonObject? =
+    list(json("GET", listOf("assets", "$asset", "metadata")))
+      .firstOrNull { (it["key"] as? JsonPrimitive)?.let { p -> p.isString && p.content == key } == true }
+      ?.get("value") as? JsonObject
 
   /** Kioku: upserts arbitrary asset_metadata keys for one or more assets (`PUT /assets/metadata`). */
   suspend fun upsertAssetMetadata(items: List<Triple<RemoteId, String, JsonObject>>) = call(

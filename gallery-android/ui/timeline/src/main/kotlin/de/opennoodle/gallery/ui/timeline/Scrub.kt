@@ -2,6 +2,7 @@ package de.opennoodle.gallery.ui.timeline
 
 import de.opennoodle.gallery.core.api.IndexSnapshot
 import de.opennoodle.gallery.core.api.TimelineOrder
+import de.opennoodle.gallery.core.api.pinnedCount
 import de.opennoodle.gallery.ui.timeline.overview.Shades
 import de.opennoodle.gallery.ui.timeline.scrub.ScrubMark
 import de.opennoodle.gallery.ui.timeline.scrub.ScrubYear
@@ -13,14 +14,18 @@ import kotlin.math.max
  * The scrubber's arithmetic: where in the library a place on the track is. Places are fractions of the whole height, 0 to 1.
  */
 class ScrubTrack(private val layout: GridLayout, private val snapshot: IndexSnapshot, private val maxScroll: Double) {
-  /** The first photos of the months, for the steps of the scrubber. */
-  private val months = if (layout.period == Period.Month) (if (layout.isFlow) layout.marks else layout.starts) else periodStarts(snapshot, Period.Month)
+  /** The first photos of the chronological months, for the steps of the scrubber (excluding any leading pinned run). */
+  private val months: IntArray = run {
+    val raw = if (layout.period == Period.Month) (if (layout.isFlow) layout.marks else layout.starts) else periodStarts(snapshot, Period.Month)
+    if (raw.isNotEmpty() && Marks.pinned(snapshot.flags[raw[0]])) raw.copyOfRange(1, raw.size) else raw
+  }
 
   /** Below this many months there is nothing to snap to (`kMinMonthsToEnableScrubberSnap`). */
   val snaps: Boolean get() = months.size >= MIN_MONTHS
 
   /** The scroll position of the month whose start is nearest to [fraction], just under the header of [readFrom] pixels. */
   fun snapped(fraction: Float, readFrom: Float): Double {
+    if (months.isEmpty()) return 0.0
     val want = fraction * maxScroll
     var low = 0
     var high = months.size - 1
@@ -36,6 +41,7 @@ class ScrubTrack(private val layout: GridLayout, private val snapshot: IndexSnap
 
   /** The scroll position one month before or after [scroll], for keys and screen readers. */
   fun month(scroll: Double, readFrom: Float, steps: Int): Double {
+    if (months.isEmpty()) return 0.0
     // The last photo of the row: of months that start in it, the one the rows below belong to.
     var k = months.binarySearch(layout.at(if (layout.rtl) 0f else layout.width - 1f, scroll + readFrom + layout.header + 1, false))
     if (k < 0) k = max(0, -k - 2)
@@ -124,7 +130,9 @@ internal class GridScrubbed(private val model: GridModel, private val words: () 
         said?.let { if (it.key == -1 - at) return it }
         return ScrubMark(-1 - at, 0, words.position(at + 1, snapshot.size)).also { said = it }
       }
-      val day = snapshot.days[model.monthPosition().coerceIn(0, snapshot.size - 1)]
+      val pos = model.monthPosition().coerceIn(0, snapshot.size - 1)
+      val pinned = snapshot.pinnedCount()
+      val day = snapshot.days[if (pos < pinned && pinned < snapshot.size) pinned else pos]
       val month = periodOf(day, Period.Month)
       said?.let { if (it.key == month) return it }
       val date = LocalDate.ofEpochDay(day.toLong())

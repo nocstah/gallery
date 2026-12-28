@@ -117,6 +117,8 @@ fun Transaction.patchRemovedFromAlbum(album: RemoteId, assets: Collection<Remote
   for (id in assets) {
     patchGone(RemoteTable.RemoteAlbumAsset, at, album, id)
     patchGone(RemoteTable.SharedSpaceAlbumAsset, at, album, id)
+    execute("DELETE FROM remote_album_asset_pin WHERE album_id = ?1 AND asset_id = ?2", album, id)
+    forgetPatches(album.toBytes() + id.toBytes(), ALBUM_PIN)
   }
 }
 
@@ -162,20 +164,28 @@ internal fun Transaction.remember(entity: String, id: ByteArray, field: String, 
 
 // What a stream says about a patched row
 
-private class Patch(val entity: String, val id: ByteArray, val field: String, val stream: Long, val at: Long, val held: Boolean, val value: Any?)
+internal class Patch(val entity: String, val id: ByteArray, val field: String, val stream: Long, val at: Long, val held: Boolean, val value: Any?)
 
 private fun Transaction.patchesOf(entity: String, id: ByteArray): List<Patch> =
   query("SELECT entity, id, field, stream, at, held, value FROM patch WHERE entity = ?1 AND id = ?2", entity, id, row = ::patch)
 
+internal fun Transaction.albumPinPatchesOfAsset(asset: RemoteId): List<Patch> =
+  query(
+    "SELECT entity, id, field, stream, at, held, value FROM patch WHERE entity = ?1 AND substr(id, 17, 16) = ?2",
+    ALBUM_PIN,
+    asset.toBytes(),
+    row = ::patch,
+  )
+
 private fun patch(row: Row) = Patch(row.text(0), row.blob(1), row.text(2), row.long(3), row.long(4), row.boolean(5), row.value(6))
 
-private fun Transaction.hold(patch: Patch, value: Any?) =
+internal fun Transaction.hold(patch: Patch, value: Any?) =
   execute("UPDATE patch SET held = 1, value = ?4 WHERE entity = ?1 AND id = ?2 AND field = ?3", patch.entity, patch.id, patch.field, value)
 
 private fun Transaction.release(patch: Patch) =
   execute("UPDATE patch SET held = 0, value = NULL WHERE entity = ?1 AND id = ?2 AND field = ?3", patch.entity, patch.id, patch.field)
 
-private fun Transaction.drop(patch: Patch) =
+internal fun Transaction.drop(patch: Patch) =
   execute("DELETE FROM patch WHERE entity = ?1 AND id = ?2 AND field = ?3", patch.entity, patch.id, patch.field)
 
 /** [line] with what is here, where it may be from before a change. */
@@ -283,6 +293,14 @@ internal fun Transaction.forgetPatches(id: ByteArray, vararg entities: String) {
   if (hasPatches) for (entity in entities) execute("DELETE FROM patch WHERE entity = ?1 AND id = ?2", entity, id)
 }
 
+internal fun Transaction.forgetAlbumPinPatchesForAsset(asset: ByteArray) {
+  if (hasPatches) execute("DELETE FROM patch WHERE entity = ?1 AND substr(id, 17, 16) = ?2", ALBUM_PIN, asset)
+}
+
+internal fun Transaction.forgetAlbumPinPatchesForAlbum(album: ByteArray) {
+  if (hasPatches) execute("DELETE FROM patch WHERE entity = ?1 AND substr(id, 1, 16) = ?2", ALBUM_PIN, album)
+}
+
 /**
  * A whole stream has come. What began before it, it has settled; what only an earlier stream said, and this one did not say
  * anew, is how it is.
@@ -298,17 +316,30 @@ internal fun Transaction.settlePatches(now: Long) {
 }
 
 private fun Transaction.apply(patch: Patch) {
-  when (patch.field) {
-    LINK -> {
+  when {
+    patch.entity == ALBUM_PIN -> {
+      val (album, asset) = parts(patch.id)
+      val pinnedAt = patch.value as? Long
+      if (pinnedAt != null) {
+        execute(
+          "INSERT INTO remote_album_asset_pin (album_id, asset_id, pinned_at, mark) VALUES (?1, ?2, ?3, $MARK) " +
+            "ON CONFLICT (album_id, asset_id) DO UPDATE SET pinned_at = excluded.pinned_at, mark = excluded.mark",
+          album, asset, pinnedAt,
+        )
+      } else {
+        execute("DELETE FROM remote_album_asset_pin WHERE album_id = ?1 AND asset_id = ?2", album, asset)
+      }
+    }
+    patch.field == LINK -> {
       // Forgotten first, or it would hold itself back.
       drop(patch)
       upsert(tableOf(patch.entity), *rowHeld(patch.value as String))
     }
-    ADDED -> {
+    patch.field == ADDED -> {
       drop(patch)
       delete(tableOf(patch.entity), *parts(patch.id))
     }
-    DELETED -> execute("UPDATE remote_asset SET visibility = ?2 WHERE id = ?1", patch.id, patch.value)
+    patch.field == DELETED -> execute("UPDATE remote_asset SET visibility = ?2 WHERE id = ?1", patch.id, patch.value)
     else -> {
       val table = tableOf(patch.entity)
       val parts = parts(patch.id)
@@ -324,6 +355,8 @@ private const val ASSET = "remote_asset"
 private const val EXIF = "remote_exif"
 private const val STACK = "stack"
 private const val ALBUM = "remote_album"
+internal const val ALBUM_PIN = "remote_album_asset_pin"
+internal const val PINNED_AT = "pinned_at"
 private const val DELETED = "deleted"
 
 /** The row was removed: what a stream says of it waits, in [Patch.value]. */

@@ -72,32 +72,36 @@ RULE
   rule gallery-android/app/src/main/res/values-night/colors.xml 1 <<'RULE'
   <color name="window">#111318</color>
 =>
-  <color name="window">#131314</color>
+  <color name="window">@ANDROID_SPLASH_DARK@</color>
 RULE
 
   rule gallery-android/app/src/main/AndroidManifest.xml 1 <<'RULE'
-    <intent>
-      <action android:name="android.intent.action.VIEW" />
-      <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
-    </intent>
+      <!-- "Open with": shown from a copy, imported nowhere. -->
+      <intent-filter android:label="@string/intent_view_in_app">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="content" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+      </intent-filter>
+    </activity>
 =>
-    <intent>
-      <action android:name="android.intent.action.VIEW" />
-      <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
-    </intent>
-    <intent>
-      <action android:name="android.intent.action.VIEW" />
-      <data android:scheme="@ANDROID_DEEP_LINK_SCHEME@" />
-    </intent>
-RULE
-
-  rule gallery-android/app/src/main/AndroidManifest.xml 1 <<'RULE'
-        <data android:scheme="immich" />
-        <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
-=>
-        <data android:scheme="immich" />
-        <data android:scheme="@NOODLE_DEEP_LINK_SCHEME@" />
+      <!-- "Open with": shown from a copy, imported nowhere. -->
+      <intent-filter android:label="@string/intent_view_in_app">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:scheme="content" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+      </intent-filter>
+      <!-- Kioku's own scheme stays always enabled on MainActivity even when Noodle Gallery or Immich claims .Links. -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="@ANDROID_DEEP_LINK_SCHEME@" />
+      </intent-filter>
+    </activity>
 RULE
 
   echo "--- Native Kotlin schemes, downloads, license & Kioku defaults ---"
@@ -106,12 +110,6 @@ RULE
   private val schemes = setOf("immich", "@NOODLE_DEEP_LINK_SCHEME@")
 =>
   private val schemes = setOf("immich", "@NOODLE_DEEP_LINK_SCHEME@", "@ANDROID_DEEP_LINK_SCHEME@")
-RULE
-
-  rule gallery-android/app/src/main/kotlin/de/opennoodle/gallery/app/platform/LinkClaim.kt 1 <<'RULE'
-  private val probes = listOf("immich://asset", "@NOODLE_DEEP_LINK_SCHEME@://asset")
-=>
-  private val probes = listOf("immich://asset", "@NOODLE_DEEP_LINK_SCHEME@://asset", "@ANDROID_DEEP_LINK_SCHEME@://asset")
 RULE
 
   rule gallery-android/feature/widget/src/main/kotlin/de/opennoodle/gallery/feature/widget/WidgetView.kt 1 <<'RULE'

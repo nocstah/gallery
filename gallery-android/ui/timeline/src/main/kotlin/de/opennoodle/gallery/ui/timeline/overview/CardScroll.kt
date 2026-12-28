@@ -1,5 +1,6 @@
 package de.opennoodle.gallery.ui.timeline.overview
 
+import de.opennoodle.gallery.core.api.TimelineOrder
 import de.opennoodle.gallery.ui.motion.FrameSpring
 import de.opennoodle.gallery.ui.motion.Spring
 import kotlin.math.abs
@@ -72,7 +73,7 @@ internal class CardScroll(private val arrange: (OverviewIndex, columns: Int) -> 
 
   private fun nearest(key: Int, places: CardPlaces): Int {
     val cards = places.cards
-    val isNewestFirst = cards.first().span.month >= cards.last().span.month
+    val isNewestFirst = index?.snapshot?.order != TimelineOrder.OldestFirst
     for (k in cards.indices) if (!cards[k].isHeading && (if (isNewestFirst) cards[k].key <= key else cards[k].key >= key)) return k
     return cards.indices.last { !cards[it].isHeading }
   }

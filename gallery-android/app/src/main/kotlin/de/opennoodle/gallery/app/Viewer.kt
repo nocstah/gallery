@@ -268,8 +268,8 @@ private class AppViewerActions(
     return when {
       id == null || act !is ViewerAct.Menu -> act(act, photo, origin)
       act.action == ViewerAction.SetAlbumCover && scope is TimelineScope.Album -> mutate(Mutation.SetAlbumCover(scope.album, id), S.album_cover_updated)
-      act.action == ViewerAction.PinInAlbum && scope is TimelineScope.Album -> pinInAlbum(scope.album, id, pinned = true)
-      act.action == ViewerAction.UnpinInAlbum && scope is TimelineScope.Album -> pinInAlbum(scope.album, id, pinned = false)
+      act.action == ViewerAction.PinInAlbum && scope is TimelineScope.Album -> pinInAlbum(scope.album, photo, id, pinned = true)
+      act.action == ViewerAction.UnpinInAlbum && scope is TimelineScope.Album -> pinInAlbum(scope.album, photo, id, pinned = false)
       act.action == ViewerAction.SetSpaceCover && scope is TimelineScope.Space -> {
         val done = core.collections.start(CollectionChange.EditSpace(scope.space, cover = id)).await()
         done.error?.let { ActOutcome.Failed(it) } ?: ActOutcome.Told(strings().get(S.space_cover_updated))
@@ -381,7 +381,8 @@ private class AppViewerActions(
     )
   }
 
-  private suspend fun pinInAlbum(album: RemoteId, asset: RemoteId, pinned: Boolean): ActOutcome {
+  private suspend fun pinInAlbum(album: RemoteId, photo: AssetDetails, asset: RemoteId, pinned: Boolean): ActOutcome {
+    if (viewer == null || photo.owner != viewer) return ActOutcome.Failed(AppError.Forbidden)
     val result = core.mutations.start(Mutation.PinAlbumAssets(album, listOf(asset), pinned)).await()
     result.error?.let { return ActOutcome.Failed(it) }
     val message = strings().get(if (pinned) S.album_photo_pinned_count else S.album_photo_unpinned_count, "count" to 1)

@@ -1,6 +1,7 @@
 package de.opennoodle.gallery.ui.timeline
 
 import de.opennoodle.gallery.core.api.IndexSnapshot
+import de.opennoodle.gallery.core.api.pinnedCount
 import kotlin.math.floor
 import kotlin.math.max
 
@@ -18,13 +19,23 @@ enum class Arrangement {
   Gaps,
 }
 
-/** Positions at which a new [period] starts. Days are runs already, so only their starts are looked at. */
+/**
+ * Positions at which a new [period] starts. Leading pinned photos (`[0, pinnedCount)`) are grouped into a single leading run
+ * so their non-monotonic dates never fragment or duplicate chronological periods in `[pinnedCount, size)`.
+ */
 fun periodStarts(snapshot: IndexSnapshot, period: Period): IntArray {
-  if (period == Period.Day) return snapshot.sectionStarts
-  val starts = IntArray(snapshot.sectionStarts.size)
+  val pinned = snapshot.pinnedCount()
+  if (pinned == 0 && period == Period.Day) return snapshot.sectionStarts
+  if (snapshot.size == 0) return IntArray(0)
+  val starts = IntArray(snapshot.sectionStarts.size + 2)
   var n = 0
-  var last = Int.MIN_VALUE
-  for (start in snapshot.sectionStarts) {
+  if (pinned > 0) starts[n++] = 0
+  if (pinned >= snapshot.size) return starts.copyOf(n)
+  var last = periodOf(snapshot.days[pinned], period)
+  starts[n++] = pinned
+  val s0 = snapshot.sectionStarts.binarySearch(pinned).let { if (it >= 0) it + 1 else -it - 1 }
+  for (k in s0 until snapshot.sectionStarts.size) {
+    val start = snapshot.sectionStarts[k]
     val key = periodOf(snapshot.days[start], period)
     if (key != last) {
       starts[n++] = start
@@ -215,6 +226,15 @@ class GridLayout(
   fun slot(position: Int): Int = position - starts[sectionOf(position)] + lead
 
   fun left(position: Int): Float = justifiedTable?.tileLeft?.get(position) ?: x(slot(position) % cols)
+
+  /** Maximum photos in any row (equal to [cols] except in justified rows). */
+  val maxCols: Int get() = justifiedTable?.maxRowColumns ?: cols
+
+  /** The 0-based column of a photo within its row, in reading order. */
+  fun columnOf(position: Int): Int {
+    justifiedTable?.let { return if (position in 0 until size) position - it.rowFirst[it.tileRow[position]] else 0 }
+    return slot(position) % cols
+  }
 
   /** The column of a photo, counted from the left edge. */
   fun visual(position: Int): Int = (slot(position) % cols).let { if (rtl) cols - 1 - it else it }

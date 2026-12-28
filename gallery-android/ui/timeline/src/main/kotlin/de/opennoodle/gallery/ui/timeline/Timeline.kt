@@ -33,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import de.opennoodle.gallery.core.api.IndexSnapshot
 import de.opennoodle.gallery.core.api.TimelineAnchor
 import de.opennoodle.gallery.core.api.anchorAt
+import de.opennoodle.gallery.core.api.pinnedCount
 import de.opennoodle.gallery.core.api.positionOf
 import de.opennoodle.gallery.core.model.RowKey
 import de.opennoodle.gallery.ui.design.strings.LocalStrings
@@ -406,7 +407,9 @@ fun rememberPacedTime(
     fun now() = (System.nanoTime() - begun) / 1_000_000
     snapshotFlow { Triple(state.first, state.last, state.level) }.collectLatest { (first, last, level) ->
       if (first !in 0 until list.size || last !in 0 until list.size) return@collectLatest
-      val next = of(list.days[first], list.days[last], level ?: Levels.START, words)
+      val pinned = list.pinnedCount()
+      val effectiveFirst = if (first < pinned && last >= pinned && pinned < list.size) pinned else first
+      val next = of(list.days[effectiveFirst], list.days[last], level ?: Levels.START, words)
       val value = next.hashCode().toLong()
       if (told == null || told == next) pace.show(value, now() - SHOWN_LONG_AGO)
       while (true) {
