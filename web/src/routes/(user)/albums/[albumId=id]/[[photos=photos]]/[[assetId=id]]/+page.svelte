@@ -43,6 +43,7 @@
   import { AlbumPageViewMode } from '#lib/constants.ts';
   import AlbumPinnedSection from '#lib/gallery/AlbumPinnedSection.svelte';
   import LinkAlbumToSpaceMenuOption from '#lib/gallery/LinkAlbumToSpaceMenuOption.svelte';
+  import VillaMoveMenuAction from '#lib/gallery/VillaMoveMenuAction.svelte';
   import VillaSubAlbumsSection from '#lib/gallery/VillaSubAlbumsSection.svelte';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
   import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
@@ -1415,6 +1416,9 @@
           {#if isEditor && assetMultiSelectManager.isAllUserOwned}
             <PinAlbumAssetsAction albumId={album.id} menuItem />
           {/if}
+          {#if specialOwner === villaManager && assetMultiSelectManager.isAllUserOwned}
+            <VillaMoveMenuAction albumId={album.id} activeFolderId={villaFolderId} menuItem />
+          {/if}
           <ActionMenuItem action={MenuActions.AddToAlbum} hint />
           <ActionMenuItem action={MenuActions.NewAlbum} hint />
           <ActionMenuItem action={MenuActions.CreateSharedLink} />
@@ -1496,6 +1500,11 @@
       />
     </SelectionGroup>
     <SelectionGroup>
+      {#if specialOwner === villaManager && assetMultiSelectManager.isAllUserOwned}
+        <span class="ws-select-labelled contents">
+          <VillaMoveMenuAction albumId={album.id} activeFolderId={villaFolderId} />
+        </span>
+      {/if}
       <span class="ws-select-labelled contents"><ActionButton action={Actions.AddToAlbum} type="button" /></span>
       <ActionButton action={Actions.CreateSharedLink} />
       <!-- #763: no isAllUserOwned gate — a favorite is a per-user overlay row, so any asset the

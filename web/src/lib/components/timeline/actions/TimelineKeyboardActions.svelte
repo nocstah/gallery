@@ -5,14 +5,17 @@
     setFocusTo as setFocusToInit,
   } from '#lib/components/timeline/actions/focus-actions.ts';
   import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
+  import { openVillaMoveModal } from '#lib/gallery/villa-move.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import {
+    isAnyVillaAlbum,
     offeredSpecialAlbums,
     specialOwnerOf,
+    villaManager,
     type SpecialAlbumManager,
   } from '#lib/managers/special-albums.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
@@ -203,6 +206,32 @@
     }
   };
 
+  // Local Omarchy layer: Shift+V opens the quick-mover to file photos into a Villa sub-album (or back to Villa root)
+  const moveToVillaSubAlbum = async () => {
+    if (!villaManager.offered || !authManager.authenticated) {
+      return;
+    }
+    const selected = assetInteraction.selectionActive;
+    const pointed = selected ? undefined : pointedAsset();
+    const own = (asset: TimelineAsset) => asset.ownerId === authManager.user.id;
+    const assets = selected ? assetInteraction.getOwnedAssets() : pointed && own(pointed) ? [pointed] : [];
+    if (assets.length === 0) {
+      return;
+    }
+    const fromAlbumId = album?.id && isAnyVillaAlbum(album.id) ? album.id : null;
+    const result = await openVillaMoveModal(assets, { fromAlbumId });
+    if (!result) {
+      return;
+    }
+    if (result.archived.length > 0) {
+      timelineManager.update(result.archived, (asset) => (asset.visibility = AssetVisibility.Archive));
+      eventManager.emit('AssetsArchive', result.archived);
+    }
+    if (selected) {
+      assetInteraction.clear();
+    }
+  };
+
   const onSelectStart = (e: Event) => {
     if (!searchStore.isSearchEnabled && assetInteraction.selectionActive && keyboardManager.shift) {
       e.preventDefault();
@@ -370,6 +399,9 @@
     // Local Omarchy layer: the special albums' keys, for the selection or the photo under the pointer
     for (const special of offeredSpecialAlbums()) {
       shortcuts.push({ shortcut: { key: special.shortcut }, onShortcut: () => toggleSpecial(special) });
+    }
+    if (villaManager.offered) {
+      shortcuts.push({ shortcut: { key: 'V', shift: true }, onShortcut: () => moveToVillaSubAlbum() });
     }
     if (canPinInAlbum) {
       shortcuts.push({ shortcut: { key: 'P', shift: true }, onShortcut: () => togglePinAlbumAssets() });

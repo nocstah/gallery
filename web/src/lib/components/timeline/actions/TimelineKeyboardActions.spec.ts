@@ -7,13 +7,14 @@ import TimelineKeyboardActions from './TimelineKeyboardActions.svelte';
 
 // Local Omarchy layer: a special album's key (B To do, V Villa) acts on the selection, or with nothing selected on the
 // photo under the pointer or keyboard focus, and inside that album takes photos out (managers/special-albums)
-const { albumPinsMock, authManagerMock, todo, villa } = vi.hoisted(() => {
+const { albumPinsMock, authManagerMock, openVillaMoveModalMock, todo, villa } = vi.hoisted(() => {
   const special = (key: string, shortcut: string) => {
     const albumId = `${key}-album`;
     return {
       key,
       shortcut,
       albumId,
+      offered: true,
       isAlbum: (id?: string | null) => !!id && id === albumId,
       move: vi.fn((assets: { id: string }[]) => Promise.resolve({ archived: assets.map(({ id }) => id), added: [] })),
       done: vi.fn(() => Promise.resolve({ back: [], removed: [] })),
@@ -25,18 +26,22 @@ const { albumPinsMock, authManagerMock, todo, villa } = vi.hoisted(() => {
       has: vi.fn<(albumId: string, id: string) => boolean>(() => false),
     },
     authManagerMock: { authenticated: true, isSharedLink: false, user: { id: 'me' }, params: {} },
+    openVillaMoveModalMock: vi.fn(),
     todo: special('omarchy-todo', 'b'),
     villa: special('omarchy-villa', 'v'),
   };
 });
 
 vi.mock('#lib/gallery/album-pins.svelte.ts', () => ({ albumPins: albumPinsMock }));
+vi.mock('#lib/gallery/villa-move.ts', () => ({ openVillaMoveModal: openVillaMoveModalMock }));
 vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: authManagerMock }));
 vi.mock('#lib/managers/special-albums.svelte.ts', () => ({
   specialAlbums: [todo, villa],
   offeredSpecialAlbums: () => [todo, villa],
   specialAlbumOf: (id?: string | null) => [todo, villa].find((album) => album.isAlbum(id)),
   specialOwnerOf: (id?: string | null) => [todo, villa].find((album) => album.isAlbum(id)),
+  isAnyVillaAlbum: (id?: string | null) => villa.isAlbum(id),
+  villaManager: villa,
 }));
 
 describe('TimelineKeyboardActions: special album keys', () => {
@@ -365,5 +370,21 @@ describe('TimelineKeyboardActions: Shift+P, pin to album top', () => {
     await fireEvent.keyDown(focusTile('mine'), { key: 'P', shiftKey: true });
     expect(albumPinsMock.toggle).not.toHaveBeenCalled();
     fourth.unmount();
+  });
+
+  it('opens the Villa quick-mover on Shift+V for the focused photo or selection and clears selection on move', async () => {
+    openVillaMoveModalMock.mockResolvedValue({
+      albumId: 'sub-1',
+      albumName: 'Construction',
+      archived: [],
+      removed: ['mine'],
+    });
+    const { assetInteraction } = setup({
+      selected: [mine],
+      album: { id: villa.albumId, albumUsers: [] } as unknown as AlbumResponseDto,
+    });
+    await fireEvent.keyDown(document.body, { key: 'V', shiftKey: true });
+    await vi.waitFor(() => expect(openVillaMoveModalMock).toHaveBeenCalledWith([mine], { fromAlbumId: villa.albumId }));
+    expect(assetInteraction.clear).toHaveBeenCalled();
   });
 });

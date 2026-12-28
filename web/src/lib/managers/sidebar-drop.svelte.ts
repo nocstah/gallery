@@ -14,11 +14,16 @@
 import { MAX_SPACE_ASSETS_PER_REQUEST } from '#lib/constants.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
-import { isVillaSubAlbum, type SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
+import {
+  isAnyVillaAlbum,
+  isVillaSubAlbum,
+  villaManager,
+  type SpecialAlbumManager,
+} from '#lib/managers/special-albums.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { locale } from '#lib/stores/preferences.store.ts';
 import { suggestAlbumName } from '#lib/utils/album-naming.ts';
-import type { SharedSpaceResponseDto } from '@immich/sdk';
+import type { SharedSpaceAlbumFolderDto, SharedSpaceResponseDto } from '@immich/sdk';
 import { t } from 'svelte-i18n';
 import { get } from 'svelte/store';
 
@@ -27,6 +32,7 @@ export type DropTarget =
   | { kind: 'album'; id: string; name: string; writable: boolean }
   | { kind: 'special'; special: SpecialAlbumManager; name: string }
   | { kind: 'space'; space: SharedSpaceResponseDto; writable: boolean }
+  | { kind: 'villa-folder'; folder: SharedSpaceAlbumFolderDto }
   | { kind: 'new-album' };
 
 /** A row that heads a folder (an album folder, a Space's tree, Albums, Shared): a hover opens it. */
@@ -129,6 +135,9 @@ export const accepts = (target: DropTarget, carry: Carry): boolean => {
         target.writable && target.space.id !== carry.source.spaceId && mine > 0 && mine <= MAX_SPACE_ASSETS_PER_REQUEST
       );
     }
+    case 'villa-folder': {
+      return mineOf(carry).length > 0;
+    }
     case 'new-album': {
       return mineOf(carry).length > 0;
     }
@@ -140,13 +149,22 @@ export const offerFor = (target: DropTarget, carry: Carry): Offer => {
   const translate = get(t);
   switch (target.kind) {
     case 'album': {
+      if (isVillaSubAlbum(target.id) && isAnyVillaAlbum(carry.source.albumId)) {
+        return { label: translate('villa_move_to_named', { values: { name: target.name } }) };
+      }
       return { label: translate('drop_add_to', { values: { name: target.name } }) };
     }
     case 'special': {
+      if (target.special === villaManager && isVillaSubAlbum(carry.source.albumId)) {
+        return { label: translate('villa_move_to_named', { values: { name: target.name } }) };
+      }
       return { label: translate(target.special.words.move) };
     }
     case 'space': {
       return { label: translate('drop_add_to', { values: { name: target.space.name } }) };
+    }
+    case 'villa-folder': {
+      return { label: translate('villa_move_to_folder', { values: { name: target.folder.name } }) };
     }
     case 'new-album': {
       const name = suggestAlbumName(carry.assets, get(locale));
@@ -182,11 +200,14 @@ class SidebarDrop {
     this.arrived = undefined;
   }
 
-  /** The sidebar is on screen (expanded, or the rail, which opens under the pointer): photos can go there. */
+  /** The sidebar (or an on-page drop zone like Villa's Sub-albums shelf) is on screen: photos can go there. */
   available() {
     const nav = document.querySelector<HTMLElement>('nav#sidebar');
     const layout = nav?.dataset.layout;
-    return !!nav && !nav.inert && (layout === 'expanded' || layout === 'rail');
+    if (nav && !nav.inert && (layout === 'expanded' || layout === 'rail')) {
+      return true;
+    }
+    return !!document.querySelector('[data-drop-zone]');
   }
 
   /** Photos start to move: the sidebar takes drops until `end`. */
@@ -215,19 +236,28 @@ class SidebarDrop {
   hover(stack: Element[]): Offer | null {
     const carry = this.carrying;
     const top = stack[0];
-    if (!carry || !top?.closest('nav#sidebar')) {
+    const inSidebar = !!top?.closest('nav#sidebar');
+    const inDropZone = !inSidebar && !!top?.closest('[data-drop-zone]');
+    if (!carry || (!inSidebar && !inDropZone)) {
       this.#light(undefined, undefined);
       this.#aim(undefined);
       this.#away();
       return null;
     }
-    clearTimeout(this.#leaveTimer);
-    this.#leaveTimer = undefined;
+    if (inSidebar) {
+      clearTimeout(this.#leaveTimer);
+      this.#leaveTimer = undefined;
+    } else {
+      this.#aim(undefined);
+      this.#away();
+    }
     const row = top.closest<HTMLElement>('[data-drop]') ?? undefined;
     const target = row ? targets.get(row) : undefined;
     const taken = !!target && accepts(target, carry);
     this.#light(taken ? row : undefined, taken ? target : undefined);
-    this.#aim(top.closest('[data-drop-spring]') ?? undefined);
+    if (inSidebar) {
+      this.#aim(top.closest('[data-drop-spring]') ?? undefined);
+    }
     return taken && target ? offerFor(target, carry) : {};
   }
 

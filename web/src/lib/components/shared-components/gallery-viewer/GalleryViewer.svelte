@@ -7,13 +7,16 @@
   import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
   import Portal from '#lib/elements/Portal.svelte';
   import { retryOnAnimationFrames } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import { openVillaMoveModal } from '#lib/gallery/villa-move.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import {
+    isAnyVillaAlbum,
     offeredSpecialAlbums,
     specialOwnerOf,
+    villaManager,
     type SpecialAlbumManager,
   } from '#lib/managers/special-albums.svelte.ts';
   import type {
@@ -355,6 +358,32 @@
     }
   };
 
+  // Local Omarchy layer: Shift+V opens the quick-mover to file photos into a Villa sub-album
+  const moveToVillaSubAlbum = async () => {
+    if (!villaManager.offered || !authManager.authenticated) {
+      return;
+    }
+    const selected = assetInteraction.selectionActive;
+    const pointed = selected ? undefined : pointedAsset();
+    const own = (asset: TimelineAsset) => asset.ownerId === authManager.user.id;
+    const picked = selected ? assetInteraction.getOwnedAssets() : pointed && own(pointed) ? [pointed] : [];
+    if (picked.length === 0) {
+      return;
+    }
+    const fromAlbumId = page.params.albumId && isAnyVillaAlbum(page.params.albumId) ? page.params.albumId : null;
+    const result = await openVillaMoveModal(picked, { fromAlbumId });
+    if (!result) {
+      return;
+    }
+    const gone = new Set([...result.archived, ...result.removed]);
+    if (gone.size > 0) {
+      assets = assets.filter((asset) => !gone.has(asset.id));
+    }
+    if (selected) {
+      assetInteraction.clear();
+    }
+  };
+
   const focusNextAsset = () => moveFocus((element) => element.dataset.thumbnailFocusContainer !== undefined, 'next');
   const focusPreviousAsset = () =>
     moveFocus((element) => element.dataset.thumbnailFocusContainer !== undefined, 'previous');
@@ -392,6 +421,9 @@
       if (authManager.authenticated) {
         for (const special of offeredSpecialAlbums()) {
           shortcuts.push({ shortcut: { key: special.shortcut }, onShortcut: () => toggleSpecial(special) });
+        }
+        if (villaManager.offered) {
+          shortcuts.push({ shortcut: { key: 'V', shift: true }, onShortcut: () => moveToVillaSubAlbum() });
         }
       }
 

@@ -6,6 +6,7 @@
   import SpaceAlbumFolderBreadcrumb from '#lib/components/spaces/space-album-folder-breadcrumb.svelte';
   import SpaceCollage from '#lib/components/spaces/space-collage.svelte';
   import { villaFolders } from '#lib/managers/album-folders.svelte.ts';
+  import { dropTarget } from '#lib/managers/sidebar-drop.svelte.ts';
   import { villaManager } from '#lib/managers/special-albums.svelte.ts';
   import SpaceAlbumFolderNameModal from '#lib/modals/SpaceAlbumFolderNameModal.svelte';
   import SpaceAlbumFolderPickerModal from '#lib/modals/SpaceAlbumFolderPickerModal.svelte';
@@ -158,7 +159,7 @@
   };
 </script>
 
-<section class="ws-villa-sub" data-testid="villa-subalbums-section" aria-label={$t('villa_subalbums')}>
+<section class="ws-villa-sub" data-testid="villa-subalbums-section" data-drop-zone aria-label={$t('villa_subalbums')}>
   <div class="ws-villa-sub-bar">
     {#if activeFolderId}
       <SpaceAlbumFolderBreadcrumb
@@ -214,6 +215,7 @@
           class:ws-villa-sub-drop={dropFolderId === folder.id}
           role="listitem"
           data-testid="villa-folder-card-{folder.id}"
+          use:dropTarget={{ kind: 'villa-folder', folder }}
           draggable={true}
           ondragstart={(event) => {
             if (!event.dataTransfer) {
@@ -292,6 +294,7 @@
           class="ws-villa-sub-card group"
           role="listitem"
           data-testid="villa-subalbum-card-{sub.id}"
+          use:dropTarget={{ kind: 'album', id: sub.id, name: sub.albumName, writable: true }}
           draggable={true}
           ondragstart={(event) => {
             if (!event.dataTransfer) {

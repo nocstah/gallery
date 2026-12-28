@@ -210,15 +210,15 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
 
   // ---- lift and drag to stack ----
 
-  const lift = () => {
+  const lift = (): boolean => {
     liftTimer = undefined;
     if (phase !== 'pressed' || !startTile?.isConnected) {
-      return;
+      return false;
     }
     if (options.stacking === false && !sidebarDrop.available()) {
       // nothing to carry it to: the hold only selects, and moving on draws the box
       phase = 'held';
-      return;
+      return false;
     }
     phase = 'lifted';
     const id = startTile.dataset.asset!;
@@ -263,6 +263,7 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     ghost.classList.add('is-lifted');
     document.body.classList.add('ws-lifted');
     addEventListener('keydown', onKey, { capture: true });
+    return true;
   };
 
   const place = (element: HTMLElement, at: Box) => {
@@ -370,6 +371,14 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     if (rect && row) {
       const size = Math.min(24, rect.height);
       place(leaving, { x: rect.left + 16, y: rect.top + (rect.height - size) / 2, w: size, h: size });
+    } else if (rect && into?.closest('[data-drop-zone]')) {
+      const size = Math.min(48, rect.width, rect.height);
+      place(leaving, {
+        x: rect.left + (rect.width - size) / 2,
+        y: rect.top + (rect.height - size) / 2,
+        w: size,
+        h: size,
+      });
     } else if (rect) {
       place(leaving, { x: rect.left, y: rect.top, w: rect.width, h: rect.height });
     }
@@ -434,7 +443,20 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
   const onPointerMove = (event: PointerEvent) => {
     pointer = { x: event.clientX, y: event.clientY };
     const moved = Math.hypot(pointer.x - press.x, pointer.y - press.y) > THRESHOLD;
-    if ((phase === 'pressed' || phase === 'held') && moved) {
+    if (
+      phase === 'pressed' &&
+      moved &&
+      !additive &&
+      startTile?.dataset.asset &&
+      options.assetInteraction.hasSelectedAsset?.(startTile.dataset.asset) &&
+      (options.stacking !== false || sidebarDrop.available())
+    ) {
+      // Dragging an already-selected photo lifts the selection immediately without waiting for LIFT_DELAY
+      clearTimeout(liftTimer);
+      if (lift()) {
+        beginDrag();
+      }
+    } else if ((phase === 'pressed' || phase === 'held') && moved) {
       clearTimeout(liftTimer);
       beginMarquee();
     } else if (phase === 'lifted' && moved) {
@@ -473,7 +495,7 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
         const into = sidebarDrop.target;
         const carry = sidebarDrop.carrying;
         if (into && carry) {
-          settleGhost(row, { row: true });
+          settleGhost(row, { row: !!row?.closest('nav#sidebar') });
           // the folders on the way to the row stay open; the photos go there once the drop's service has loaded
           sidebarDrop.end(true);
           const selection = fromSelection;

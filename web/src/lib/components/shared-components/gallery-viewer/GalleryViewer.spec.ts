@@ -11,7 +11,12 @@ import { init, register, waitLocale } from 'svelte-i18n';
 import GalleryViewer from './GalleryViewer.svelte';
 
 // Local Omarchy layer: one stand-in special album (To do, key B), so its key can be pressed on the grid
-const { specialDone, specialMove } = vi.hoisted(() => ({ specialDone: vi.fn(), specialMove: vi.fn() }));
+const { openVillaMoveModalMock, specialDone, specialMove } = vi.hoisted(() => ({
+  openVillaMoveModalMock: vi.fn(),
+  specialDone: vi.fn(),
+  specialMove: vi.fn(),
+}));
+vi.mock('#lib/gallery/villa-move.ts', () => ({ openVillaMoveModal: openVillaMoveModalMock }));
 vi.mock('#lib/managers/special-albums.svelte.ts', () => {
   const specialAlbums = [{ key: 'omarchy-todo', shortcut: 'b', move: specialMove, done: specialDone }];
   return {
@@ -19,6 +24,8 @@ vi.mock('#lib/managers/special-albums.svelte.ts', () => {
     offeredSpecialAlbums: () => specialAlbums,
     specialAlbumOf: () => undefined,
     specialOwnerOf: () => undefined,
+    isAnyVillaAlbum: () => false,
+    villaManager: { offered: false },
   };
 });
 

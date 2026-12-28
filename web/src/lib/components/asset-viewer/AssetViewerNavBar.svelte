@@ -9,6 +9,7 @@
   import { lookUp } from '#lib/components/curator/look-up.svelte.ts';
   import { removeObjects } from '#lib/components/curator/remove-objects.svelte.ts';
   import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import VillaViewerMoveAction from '#lib/gallery/VillaViewerMoveAction.svelte';
   import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { getSpatialSceneActions } from '#lib/gallery/spatial/spatial-scene.svelte.ts';
   import { viewerAlbumId } from '#lib/gallery/stack/album-stack-strip.ts';
@@ -17,7 +18,7 @@
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { languageManager } from '#lib/managers/language-manager.svelte.ts';
   import { shareVideos } from '#lib/managers/share-video-manager.svelte.ts';
-  import { offeredSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
+  import { offeredSpecialAlbums, villaManager } from '#lib/managers/special-albums.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getPublicConfigQuery } from '#lib/queries/config-public.query.ts';
   import { getAlbumAssetActions } from '#lib/services/album.service.ts';
@@ -286,6 +287,9 @@
     {#each offeredSpecialAlbums() as special (special.key)}
       <SpecialAlbumAction {special} {asset} {album} />
     {/each}
+    {#if villaManager.offered}
+      <VillaViewerMoveAction {asset} {album} />
+    {/if}
   {/if}
   <ActionMenuItem action={Actions.ViewInTimeline} />
   <ActionMenuItem action={Actions.ViewSimilar} />

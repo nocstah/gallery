@@ -62,10 +62,15 @@ describe('shortcutSections', () => {
   });
 
   it("gives the owner Villa, QR and the AI inbox's keys, and a family account none of them", () => {
-    expect(actions(owner, 'grid')).toEqual(expect.arrayContaining(['villa_shortcut', 'qr_shortcut']));
+    expect(actions(owner, 'grid')).toEqual(
+      expect.arrayContaining(['villa_shortcut', 'villa_move_shortcut', 'qr_shortcut']),
+    );
+    expect(keysFor(owner, 'grid', 'villa_move_shortcut')).toEqual([['Shift', 'V']]);
+    expect(keysFor(owner, 'viewer', 'shortcut_viewer_as_selection')).toContainEqual(['Shift', 'V']);
     expect(section(owner, 'inbox')?.rows.map(({ keys }) => keys[0][0])).toEqual(['J', 'K', 'A', 'R', 'D', 'U']);
     expect(section(owner, 'inbox-review')).toBeDefined();
     expect(actions(family, 'grid')).not.toContain('villa_shortcut');
+    expect(actions(family, 'grid')).not.toContain('villa_move_shortcut');
     expect(actions(family, 'grid')).toContain('todo_shortcut');
     expect(section(family, 'inbox')).toBeUndefined();
     expect(section(family, 'inbox-review')).toBeUndefined();

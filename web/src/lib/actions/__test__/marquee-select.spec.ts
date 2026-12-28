@@ -209,8 +209,71 @@ describe('marqueeSelect carrying photos to the sidebar', () => {
     pointer(carried, 'pointerdown', 10, 10);
     vi.advanceTimersByTime(300);
     expect(document.querySelector('.ws-drag-ghost')).toBeNull();
-    pointer(globalThis, 'pointerup', 10, 10);
+    pointer(carried, 'pointerup', 10, 10);
     expect(selectAsset).toHaveBeenCalledWith({ id: 'carried' });
+    action.destroy();
+  });
+
+  it('drops onto an on-page drop zone card (such as Villa sub-albums) even when the sidebar is hidden', async () => {
+    nav.dataset.layout = 'overlay';
+    const zone = document.createElement('section');
+    zone.dataset.dropZone = '';
+    const card = document.createElement('div');
+    zone.append(card);
+    document.body.append(zone);
+    dropTarget(card, { kind: 'album', id: 'construction', name: 'Construction', writable: true });
+
+    const carried = tile(grid, 'carried');
+    document.elementsFromPoint = () => [card];
+    const action = start();
+
+    pointer(carried, 'pointerdown', 10, 10);
+    vi.advanceTimersByTime(300);
+    pointer(globalThis, 'pointermove', 60, 60);
+    expect(card.dataset.dropTarget).toBeDefined();
+    pointer(globalThis, 'pointerup', 60, 60);
+
+    await vi.waitFor(() =>
+      expect(mocks.dropOn).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'album', id: 'construction' }),
+        expect.objectContaining({ ids: ['carried'] }),
+      ),
+    );
+    action.destroy();
+  });
+
+  it('lifts an already-selected photo immediately on drag without waiting for the hold delay', async () => {
+    const selectedAsset = { id: 'p1' } as TimelineAsset;
+    const p1 = tile(grid, 'p1');
+    const row = albumRow();
+    document.elementsFromPoint = () => [row];
+    const action = marqueeSelect(grid, {
+      assetInteraction: {
+        assets: [selectedAsset],
+        hasSelectedAsset: (id: string) => id === 'p1',
+        selectAsset: vi.fn(),
+        setAssetSelectionStart: vi.fn(),
+        removeAssetFromMultiselectGroup: vi.fn(),
+        clear: vi.fn(),
+      } as unknown as AssetMultiSelectManager,
+      enabled: true,
+      assetFor: (id) => ({ id }) as TimelineAsset,
+      stacking: false,
+    });
+
+    pointer(p1, 'pointerdown', 10, 10);
+    // No 300ms wait — moving >6px on an already-selected photo lifts immediately
+    pointer(globalThis, 'pointermove', 40, 40);
+    expect(document.querySelector('.ws-drag-ghost')).not.toBeNull();
+    expect(row.dataset.dropTarget).toBeDefined();
+    pointer(globalThis, 'pointerup', 40, 40);
+
+    await vi.waitFor(() =>
+      expect(mocks.dropOn).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'album', id: 'bali' }),
+        expect.objectContaining({ ids: ['p1'] }),
+      ),
+    );
     action.destroy();
   });
 });
