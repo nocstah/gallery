@@ -3,7 +3,6 @@ import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
 import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
 import { qrManager } from '#lib/managers/special-albums.svelte.ts';
 import { getAlbumInfoQuery } from '#lib/queries/album.query.ts';
 import { queryClient } from '#lib/queries/client.ts';
@@ -1094,7 +1093,6 @@ describe('album detail filter panel route', () => {
       if (matchNothing) {
         matchMedia.mockImplementation(matchNothing);
       }
-      barSlot.tools = undefined;
     });
 
     it('keeps it in the row above the photos, with Years / Months / All, on a wider screen', async () => {
@@ -1102,14 +1100,16 @@ describe('album detail filter panel route', () => {
 
       expect(await screen.findByTestId('filter-toolbar-reopen')).toBeInTheDocument();
       expect(screen.getByTestId('timeline-desktop-grouping-control')).toBeInTheDocument();
-      expect(barSlot.tools).toBeUndefined();
+      expect(within(screen.getByTestId('mock-page-bar')).queryByTestId('filter-toggle-btn')).not.toBeInTheDocument();
     });
 
     it('puts it among the bar’s icons below 768px, leaving the row nothing to show', async () => {
       matchMedia.mockImplementation(narrow as never);
       renderPage();
 
-      await waitFor(() => expect(barSlot.tools).toBeDefined());
+      await waitFor(() =>
+        expect(within(screen.getByTestId('mock-page-bar')).getByTestId('filter-toggle-btn')).toBeInTheDocument(),
+      );
       expect(screen.queryByTestId('filter-toolbar-reopen')).not.toBeInTheDocument();
       expect(screen.getByTestId('filter-toolbar-root')).toHaveClass('hidden');
     });

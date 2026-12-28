@@ -26,7 +26,6 @@
   } from '#lib/gallery/search/search-page.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { offeredSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
@@ -456,16 +455,6 @@
     assetMultiSelectManager.clear();
     void goto(Route.search(Object.fromEntries(Object.entries(terms).filter(([termKey]) => termKey !== key))));
   }
-
-  // Local Omarchy layer: the search's own part of the one bar (OmarchyBar), while the page is open
-  $effect(() => {
-    barSlot.content = searchBar;
-    return () => {
-      if (barSlot.content === searchBar) {
-        barSlot.content = undefined;
-      }
-    };
-  });
 </script>
 
 <OnEvents {onAlbumAddAssets} {onAssetsArchive} {onAssetsUnarchive} {onAssetsUpdate} />
@@ -510,7 +499,12 @@
      back arrow, and this fork showed a notice there pointing to Ctrl+K): the sidebar stays, the query is a field in the
      one bar, the other terms are chips over the results, and the selection bar takes the bar's place (below the
      shell) -->
-<UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} barFitsNavbar {@attach followScroller}>
+<UserPageLayout
+  hideNavbar={assetMultiSelectManager.selectionActive}
+  barFitsNavbar
+  barContent={searchBar}
+  {@attach followScroller}
+>
   {#if hasSearch && ((countText && !barRoomy) || chipKeys.length > 0)}
     <div class="ws-search-terms" data-testid="search-terms">
       {#if countText && !barRoomy}

@@ -6,7 +6,6 @@
   import OmarchyBar from '#lib/components/omarchy/OmarchyBar.svelte';
   import UserSidebar from '#lib/components/shared-components/side-bar/UserSidebar.svelte';
   import TimelineMonthHeading from '#lib/components/timeline/TimelineMonthHeading.svelte';
-  import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { monthInView, timelineHeading } from '#lib/managers/timeline-heading.svelte.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { sidebarMedia } from '#lib/stores/sidebar-media.svelte.ts';
@@ -52,6 +51,10 @@
     descriptionTrailing?: Snippet;
     sidebar?: Snippet;
     buttons?: Snippet;
+    /** Local Omarchy layer: replaces the default pageBar inside this layout's OmarchyBar */
+    barContent?: Snippet;
+    /** Local Omarchy layer: extra tool icons rendered at the start of OmarchyBar's right-hand controls */
+    barTools?: Snippet;
     children?: Snippet;
   }
 
@@ -68,6 +71,8 @@
     descriptionTrailing,
     sidebar,
     buttons,
+    barContent,
+    barTools,
     children,
     ...rest
   }: Props = $props();
@@ -173,17 +178,6 @@
     return () => {
       resized.disconnect();
       changed.disconnect();
-    };
-  });
-  $effect(() => {
-    if (hideNavbar || !hasHeaderRow) {
-      return;
-    }
-    barSlot.content = pageBar;
-    return () => {
-      if (barSlot.content === pageBar) {
-        barSlot.content = undefined;
-      }
     };
   });
 
@@ -439,7 +433,12 @@
 <header>
   {#if !hideNavbar}
     <!-- Local Omarchy layer: the one bar (upstream's NavigationBar stays for the admin shell) -->
-    <OmarchyBar onUploadClick={() => openFileUploadDialog()} railAware={!sidebar} />
+    <OmarchyBar
+      onUploadClick={() => openFileUploadDialog()}
+      railAware={!sidebar}
+      content={barContent ?? (hasHeaderRow ? pageBar : undefined)}
+      tools={barTools}
+    />
   {/if}
 </header>
 <!-- The two height sources are not interchangeable: with a navbar the grid sits *below* a real

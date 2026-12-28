@@ -32,7 +32,6 @@
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type {
@@ -325,20 +324,9 @@
     mode === 'browse' && !assetMultiSelectManager.selectionActive && filterCollapsed && !isBrowseEmpty,
   );
   // Local Omarchy layer: below 768px, as on an album of one's own, the grouping floats over the photos and Search here
-  // is the bar's own search, so the filter button goes first among the bar's icons (managers/bar-slot) rather than
+  // is the bar's own search, so the filter button goes first among the bar's icons rather than
   // stand alone in a row above the album's name
   const filterInBar = $derived(mediaQueryManager.maxMd);
-  $effect(() => {
-    if (!filterInBar) {
-      return;
-    }
-    barSlot.tools = albumTools;
-    return () => {
-      if (barSlot.tools === albumTools) {
-        barSlot.tools = undefined;
-      }
-    };
-  });
   const showBrowseFilteredEmpty = $derived(
     timelineManager?.isInitialized && !browseHasMonths && browseTotal === 0 && browseActive > 0,
   );
@@ -684,7 +672,12 @@
      Local Omarchy layer: the album's name is the page's h1 (DESIGN.md, One heading), so the Space's in the bar is text
      (headingInBody) -->
 <AlbumStackEvents albumId={album.id} {timelineManager} />
-<UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} title={space.name} headingInBody>
+<UserPageLayout
+  hideNavbar={assetMultiSelectManager.selectionActive}
+  title={space.name}
+  headingInBody
+  barTools={filterInBar ? albumTools : undefined}
+>
   {#snippet leading()}
     <IconButton
       variant="ghost"

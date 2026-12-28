@@ -309,3 +309,35 @@ describe('UserPageLayout fold', () => {
     expect(bar()).not.toHaveAttribute('data-fold');
   });
 });
+
+describe('UserPageLayout bar isolation', () => {
+  it('scopes bar content and tools to each layout so a mounting page never renders an outgoing page bar', () => {
+    const firstTools = createRawSnippet(() => ({
+      render: () => `<button data-testid="first-bar-tool">Tool</button>`,
+    }));
+    const secondContent = createRawSnippet(() => ({
+      render: () => `<div data-testid="custom-bar-content">Timeline bar</div>`,
+    }));
+
+    // Mount outgoing layout first (e.g. /people), then mount incoming layouts before the outgoing one unmounts
+    // (as happens during SvelteKit 3 route swaps).
+    const first = render(UserPageLayout, {
+      props: { title: 'People', description: '(60)', barTools: firstTools },
+    });
+    const second = render(UserPageLayout, { props: {} });
+    const third = render(UserPageLayout, { props: { barContent: secondContent } });
+
+    const firstBar = first.container.querySelector('[data-testid="navigation-bar-stub"]')!;
+    const secondBar = second.container.querySelector('[data-testid="navigation-bar-stub"]')!;
+    const thirdBar = third.container.querySelector('[data-testid="navigation-bar-stub"]')!;
+
+    expect(firstBar).toHaveTextContent('People');
+    expect(firstBar.querySelector('[data-testid="first-bar-tool"]')).not.toBeNull();
+
+    expect(secondBar).not.toHaveTextContent('People');
+    expect(secondBar.querySelector('[data-testid="first-bar-tool"]')).toBeNull();
+
+    expect(thirdBar.querySelector('[data-testid="custom-bar-content"]')).not.toBeNull();
+    expect(thirdBar).not.toHaveTextContent('People');
+  });
+});

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Local Omarchy layer: the one bar. User pages get this in place of upstream's NavigationBar (which stays for the
   // admin shell): the menu and the mark on the left; the page's own content in the middle (Photos: its month heading
-  // and time ruler, lib/managers/bar-slot); and on the right search (an icon that opens into the search field), undo
+  // and time ruler, passed through UserPageLayout); and on the right search (an icon that opens into the search field), undo
   // (the recent actions that can be taken back), the view menu, upload, notifications and the account. One 56px row,
   // so the photos start right under it. On a phone upload waits for a wider screen and notifications move into the
   // account menu, so the page's title row has the room.
@@ -16,7 +16,6 @@
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import LibraryChip from '#lib/gallery/libraries/LibraryChip.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
   import { Route } from '#lib/route.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
@@ -27,6 +26,7 @@
   import { Icon } from '@immich/ui';
   import { mdiBellBadgeOutline, mdiBellOutline, mdiMenu, mdiTrayArrowUp } from '@mdi/js';
   import { createQuery } from '@tanstack/svelte-query';
+  import type { Snippet } from 'svelte';
   import { t } from 'svelte-i18n';
   import { page } from '$app/state';
 
@@ -34,9 +34,13 @@
     onUploadClick?: () => void;
     /** as NavigationBar: the menu button and the first column follow the rail-aware sidebar */
     railAware?: boolean;
+    /** middle content owned by the layout/page hosting this bar */
+    content?: Snippet;
+    /** extra tool icons placed before the bar's own actions */
+    tools?: Snippet;
   };
 
-  let { onUploadClick, railAware = false }: Props = $props();
+  let { onUploadClick, railAware = false, content, tools }: Props = $props();
 
   // the id upstream's NavigationBar gives its menu button (the sidebar returns focus to it), kept here rather than
   // imported, so the bar does not depend on the component it replaces
@@ -128,31 +132,20 @@
     <a class="ws-bar-mark" data-sveltekit-preload-data="hover" href={Route.photos()} aria-label={$t('photos')}>
       <!-- one step down the Logo scale (2.5rem -> 2rem): at 2.5rem the mark outweighed the 56px bar ("make the logo at
            the top slightly smaller") -->
-      <Logo variant={barSlot.content || !isExpandedLayout ? 'icon' : 'inline'} size="tiny" ink />
+      <Logo variant={content || !isExpandedLayout ? 'icon' : 'inline'} size="tiny" ink />
     </a>
     <!-- the open library, in the room the column leaves after the mark (gallery/libraries) -->
     <LibraryChip />
   </div>
 
-  <!-- A page's content is drawn here, outside the page, so a page that is being closed can still be asked for its
-       title after its data is gone (a Space left through Photos in the sidebar); each boundary keeps such a throw in the
-       bar instead of stopping the whole navigation, and starts over with the next page's content. -->
+  <!-- Scoped per layout/page via direct props rather than a global singleton so an incoming bar never renders
+       the outgoing route's snippet during SvelteKit 3 route swaps. -->
   <div class="ws-bar-middle">
-    {#key barSlot.content}
-      <svelte:boundary>
-        {@render barSlot.content?.()}
-        {#snippet failed()}{/snippet}
-      </svelte:boundary>
-    {/key}
+    {@render content?.()}
   </div>
 
   <div class="ws-bar-end">
-    {#key barSlot.tools}
-      <svelte:boundary>
-        {@render barSlot.tools?.()}
-        {#snippet failed()}{/snippet}
-      </svelte:boundary>
-    {/key}
+    {@render tools?.()}
     <BarSearch />
     <BarUndo />
     <BarViewMenu />

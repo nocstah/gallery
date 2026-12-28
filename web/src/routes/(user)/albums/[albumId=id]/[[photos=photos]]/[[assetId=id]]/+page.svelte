@@ -58,7 +58,6 @@
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { registerAlbumContext, registerSelectionContext } from '#lib/managers/command-context-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
@@ -704,20 +703,6 @@
       !assetMultiSelectManager.selectionActive &&
       (!isTimelineEmpty || showSearchResults),
   );
-  // Local Omarchy layer: below 768px Years / Months / All float over the photos and Search here is the bar's own
-  // search, so the filter button would stand alone in a row above them (52px on a phone): it goes first among the
-  // bar's icons instead, as Photos keeps its own (managers/bar-slot), and the row is left to the filters in use
-  $effect(() => {
-    if (!narrowBar.current) {
-      return;
-    }
-    barSlot.tools = albumTools;
-    return () => {
-      if (barSlot.tools === albumTools) {
-        barSlot.tools = undefined;
-      }
-    };
-  });
 
   /**
   The album scope handed to smart search — this album alone, matching the browse timeline's own
@@ -1030,6 +1015,7 @@
   description={albumBarDescription}
   leading={albumBarLeading}
   buttons={albumBarButtons}
+  barTools={narrowBar.current ? albumTools : undefined}
 >
   <div class="flex h-full overflow-hidden" {@attach scrollMemoryClearer({ routeStartsWith: Route.albums() })}>
     <div class="relative w-full shrink">

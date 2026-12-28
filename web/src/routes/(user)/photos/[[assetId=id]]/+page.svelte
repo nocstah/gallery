@@ -49,7 +49,6 @@
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { barSlot } from '#lib/managers/bar-slot.svelte.ts';
   import { registerSelectionContext } from '#lib/managers/command-context-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
@@ -770,33 +769,6 @@
   // sidebar's Memories page and the desktop bar's On this day widget. true brings the strip back.
   const showMemoryStrip = false;
 
-  // Local Omarchy layer: the month heading and the time ruler live in the middle of the one bar (OmarchyBar) while the
-  // plain timeline shows; filtered results keep the grouping row instead
-  $effect(() => {
-    if (!workspacesShown) {
-      return;
-    }
-    barSlot.content = timeBar;
-    return () => {
-      if (barSlot.content === timeBar) {
-        barSlot.content = undefined;
-      }
-    };
-  });
-  // the filter panel's reopen button is the bar's first tool wherever the bar stands in for the grouping row, the
-  // overviews too, so no row is left above their periods for it
-  $effect(() => {
-    if (!groupingInBar) {
-      return;
-    }
-    barSlot.tools = timeTools;
-    return () => {
-      if (barSlot.tools === timeTools) {
-        barSlot.tools = undefined;
-      }
-    };
-  });
-
   // Local Omarchy layer: the Years and Months overviews name themselves in the bar where the month heading and the
   // years stood (it was empty on a phone, the wordmark alone on a wider screen), with the span of years they lay out
   // in data type, then the way between them and back (TimelineOverviewSwitch: Years · Months · All; a phone keeps
@@ -820,17 +792,6 @@
   const headingAlone = $derived(
     !showSearchResults && timelineGrouping === 'day' && !!timelineManager && hasActiveFilters && !workspacesShown,
   );
-  $effect(() => {
-    if (!headingAlone) {
-      return;
-    }
-    barSlot.content = monthBar;
-    return () => {
-      if (barSlot.content === monthBar) {
-        barSlot.content = undefined;
-      }
-    };
-  });
 </script>
 
 {#snippet timeBar()}
@@ -909,6 +870,8 @@
   title={overviewTitle}
   description={overviewSpan}
   descriptionTrailing={overviewInBar ? overviewSwitch : undefined}
+  barContent={workspacesShown ? timeBar : headingAlone ? monthBar : undefined}
+  barTools={groupingInBar ? timeTools : undefined}
 >
   <div class="flex h-full">
     {#key showSearchResults ? `photos-search-${committedQuery.trim()}:${$lang}` : 'photos-browse'}
