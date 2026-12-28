@@ -66,7 +66,7 @@
   // valid identifier there - so the active tint is composed into the class string.
   const linkClass = $derived(
     [
-      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-3 transition-[padding,margin,width] delay-100 duration-100',
+      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-2 transition-[padding,margin,width] delay-100 duration-100',
       // Collapsed the row is a 3rem indicator inset 1rem, matching the navigation rail Google
       // Photos uses, rather than `w-full`. Full width made the highlight run flush to the rail's
       // start edge with the scrollbar gutter's width left over at the end - visibly lopsided,

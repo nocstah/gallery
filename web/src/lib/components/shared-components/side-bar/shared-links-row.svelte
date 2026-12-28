@@ -17,7 +17,7 @@
   aria-current={active ? 'page' : undefined}
   data-active={String(active)}
   data-testid="sidebar-shared-links"
-  class="flex place-items-center gap-4 rounded-e-full py-3 transition-[padding,margin,width] delay-100 duration-100 hover:cursor-pointer hover:bg-subtle hover:text-immich-primary dark:text-immich-dark-fg dark:hover:bg-immich-dark-gray dark:hover:text-immich-dark-primary {collapsed
+  class="flex place-items-center gap-4 rounded-e-full py-[7px] transition-[padding,margin,width] delay-100 duration-100 hover:cursor-pointer hover:bg-subtle hover:text-immich-primary dark:text-immich-dark-fg dark:hover:bg-immich-dark-gray dark:hover:text-immich-dark-primary {collapsed
     ? 'ms-4 w-12 ps-3'
     : 'mx-3 w-[calc(100%-1.5rem)] ps-12 md:pe-4'}"
 >

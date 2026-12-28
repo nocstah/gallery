@@ -24,7 +24,7 @@
 
   const linkClass = (current: boolean) =>
     [
-      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-3 transition-[padding,margin,width] delay-100 duration-100',
+      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-2 transition-[padding,margin,width] delay-100 duration-100',
       'rounded-xs outline-primary outline-offset-1 focus-visible:outline-2',
       collapsed ? 'ms-4 w-12' : 'mx-3 w-[calc(100%-1.5rem)]',
       collapsed ? 'ps-[0.8125rem]' : 'ps-7',

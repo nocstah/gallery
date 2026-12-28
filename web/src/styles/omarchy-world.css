@@ -88,6 +88,9 @@
   /* the bar's own heading (the month in view, a page's name): the title role, a label rather than a headline */
   --ws-text-bar: 1.25rem;
   --ws-text-title: 1.25rem;
+  /* unified sidebar rhythm: shared by primary nav items, pinned albums, spaces, libraries, and folder/album trees */
+  --ws-nav-row-h: 2.375rem;
+  --ws-nav-row-gap: 0.125rem;
   --ws-text-heading: 1.125rem;
   --ws-text-body: 1rem;
   --ws-text-ui: 0.875rem;
@@ -332,8 +335,14 @@ div:has(> [data-testid='admin-page-header']) {
   box-shadow: inset 0 1px 0 var(--ws-hairline);
 }
 #sidebar a[class~='rounded-e-full'] {
+  min-height: var(--ws-nav-row-h);
   border-radius: var(--ws-radius);
   font-weight: 500;
+}
+@media (pointer: coarse) {
+  :root {
+    --ws-nav-row-h: 2.75rem;
+  }
 }
 #sidebar a[class~='rounded-e-full'][data-active='true'] {
   background-color: var(--immich-ui-dark);

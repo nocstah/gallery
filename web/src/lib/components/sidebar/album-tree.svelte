@@ -428,21 +428,27 @@
 <style>
   .ws-tree,
   .ws-tree-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ws-nav-row-gap, 0.125rem);
     list-style: none;
     margin: 0;
     padding: 0;
   }
   .ws-tree {
-    padding-block: 2px 6px;
+    padding-block: var(--ws-nav-row-gap, 0.125rem) 0;
+  }
+  .ws-tree-group {
+    margin-top: var(--ws-nav-row-gap, 0.125rem);
   }
   /* a row starts under its parent's label, one step further in for each level, on the sidebar's own pill inset */
   .ws-tree-row {
     display: flex;
     align-items: center;
     gap: 2px;
-    min-height: 2rem;
+    min-height: var(--ws-nav-row-h, 2.375rem);
     margin-inline: 0.75rem;
-    padding-inline: calc(1.25rem + var(--depth) * 1rem) 0.5rem;
+    padding-inline: calc(1.25rem + var(--depth) * 1rem) 0.75rem;
     border-radius: var(--ws-radius);
     color: var(--immich-ui-dark);
   }
@@ -477,9 +483,10 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 0.5rem;
+    align-self: stretch;
+    gap: 0.625rem;
     min-width: 0;
-    padding-block: 0.3rem;
+    padding-block: 0.4375rem;
     color: inherit;
     font-size: var(--ws-text-ui);
     font-weight: 500;
@@ -498,7 +505,7 @@
   }
   /* a long level's more row: quiet, in data type (a count), its words where its rows' names start */
   .ws-tree-more {
-    padding-inline-start: calc(18px + 0.5rem);
+    padding-inline-start: calc(18px + 0.625rem);
     color: var(--immich-ui-muted);
     font-family: var(--ws-font-data);
     font-size: var(--ws-text-data);

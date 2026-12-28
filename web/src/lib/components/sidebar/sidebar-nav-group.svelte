@@ -24,7 +24,7 @@
 
   let { title, size = 'tiny', first = false, collapse, holds = [], children }: Props = $props();
 
-  const padding = $derived(first ? 'pt-0 pb-1.5' : 'pt-5 pb-1.5');
+  const padding = $derived(first ? 'pt-0 pb-1.5' : 'pt-4 pb-1.5');
 
   const collapsed = $derived(sidebarModeStore.layout === 'rail' && !sidebarModeStore.railExpanded);
 
@@ -74,7 +74,7 @@
       <hr data-testid="sidebar-group-divider" class="absolute inset-x-0 top-1/2 mx-3 border-subtle" />
     {/if}
   </div>
-  <div id={rowsId} class="flex flex-col gap-1" data-testid="sidebar-group-rows-{collapse}">
+  <div id={rowsId} class="flex flex-col gap-0.5" data-testid="sidebar-group-rows-{collapse}">
     {#if open}
       {@render children?.()}
     {/if}

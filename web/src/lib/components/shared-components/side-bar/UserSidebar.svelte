@@ -189,7 +189,7 @@
       bind:expanded={$recentSpacesDropdown}
     >
       {#snippet items()}
-        <span in:fly={{ y: -20 }} class="hidden md:block">
+        <span in:fly={{ y: -20 }} class="hidden flex-col gap-0.5 pt-0.5 md:flex">
           <RecentSpaces />
           <SharedLinksRow />
         </span>

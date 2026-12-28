@@ -44,7 +44,7 @@
 
 {#if pinnedAlbums.shown.length > 0}
   <SidebarNavGroup title={$t('sidebar_pinned')} />
-  <div data-testid="sidebar-pinned">
+  <div data-testid="sidebar-pinned" class="flex flex-col gap-0.5">
     {#each pinnedAlbums.shown as album (album.id)}
       {const active = $derived(page.url.pathname.startsWith(Route.viewAlbum({ id: album.id })))}
       {const name = $derived(album.albumName || $t('unnamed_album'))}
@@ -55,7 +55,7 @@
         aria-current={active ? 'page' : undefined}
         data-active={String(active)}
         data-testid="sidebar-pinned-{album.id}"
-        class="flex place-items-center gap-4 rounded-e-full py-3 transition-[padding,margin,width] delay-100 duration-100 hover:bg-subtle {collapsed
+        class="flex place-items-center gap-4 rounded-e-full py-2 transition-[padding,margin,width] delay-100 duration-100 hover:bg-subtle {collapsed
           ? 'ms-4 w-12 ps-3.25'
           : 'mx-3 w-[calc(100%-1.5rem)] ps-7 pe-4'}"
         use:dropTarget={{ kind: 'album', id: album.id, name, writable: writable(album) }}
