@@ -85,10 +85,21 @@
       try {
         const css = localStorage.getItem('gallery.theme.css');
         if (css) {
-          const style = document.createElement('style');
-          style.id = 'ws-user-theme';
-          style.textContent = css;
-          document.head.append(style);
+          if (
+            typeof CSSStyleSheet !== 'undefined' &&
+            typeof CSSStyleSheet.prototype.replaceSync === 'function' &&
+            'adoptedStyleSheets' in document
+          ) {
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(css);
+            globalThis.__kiokuThemeSheet = sheet;
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          } else {
+            const style = document.createElement('style');
+            style.id = 'ws-user-theme';
+            style.textContent = css;
+            document.head.append(style);
+          }
         }
         const chrome = localStorage.getItem('gallery.chrome');
         if (chrome) {

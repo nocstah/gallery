@@ -21,6 +21,9 @@
   let loading = $state(false);
 
   const handleTogglePin = async () => {
+    if (loading) {
+      return;
+    }
     const ids = [...selectedIds];
     if (ids.length === 0) {
       return;

@@ -48,6 +48,7 @@ src/lib/stores/keyboard-manager.spec.ts
 src/lib/stores/pinned-albums.spec.ts
 src/lib/theme/chrome.spec.ts
 src/lib/theme/glass-density.spec.ts
+src/lib/theme/theme.spec.ts
 src/lib/utils/album-merge.spec.ts
 src/lib/utils/album-naming.spec.ts
 src/lib/utils/album-tree.spec.ts

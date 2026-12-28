@@ -159,9 +159,10 @@
   toastManager.setOptions({ class: 'top-16 fixed ws-toasts' });
 
   // Local Omarchy layer: a chosen theme's CSS is made again on every load, so a newer theme engine reaches it
+  // without wiping the theme on transient fetch errors or overwriting the View menu's Light/Dark choice.
   onMount(() => {
     if (galleryThemes.current !== FOLLOW_OMARCHY) {
-      void galleryThemes.load().then(() => galleryThemes.choose(galleryThemes.current));
+      void galleryThemes.load().then(() => galleryThemes.refresh());
     }
   });
 

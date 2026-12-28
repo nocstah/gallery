@@ -482,6 +482,8 @@
     }
 
     shownAlbumId = id;
+    pinnedMenuAssets = {};
+    searchResults = [];
     albumFilters = hydrateAlbumFilters(page.url);
     committedSearchQuery = getSearchablePageState(page.url).query;
     searchIsLoading = false;

@@ -16,6 +16,7 @@
   import { AssetVisibility, type AssetResponseDto, type UserResponseDto } from '@immich/sdk';
   import { Icon } from '@immich/ui';
   import { mdiPin } from '@mdi/js';
+  import { untrack } from 'svelte';
   import { t } from 'svelte-i18n';
   import { SvelteMap } from 'svelte/reactivity';
 
@@ -34,6 +35,11 @@
   const maxMd = $derived(mediaQueryManager.maxMd);
 
   let loadedAssets = new SvelteMap<string, TimelineAsset>();
+  // Plain (non-reactive) tracking so writes inside the fetch effect never re-trigger the effect.
+  let loadedForAlbum: string | undefined;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  const skippedIds = new Set<string>();
+  const toSet = (items: string[]) => new Set(items);
 
   const snapshotResolved = (ids: string[]): Record<string, TimelineAsset> => {
     const current: Record<string, TimelineAsset> = {};
@@ -48,16 +54,31 @@
 
   // Fetch full AssetResponseDto for pinned IDs not yet cached in `loadedAssets`.
   $effect(() => {
+    const currentAlbumId = albumId;
     const ids = pinnedIds;
+
+    if (loadedForAlbum !== currentAlbumId) {
+      loadedForAlbum = currentAlbumId;
+      loadedAssets.clear();
+      skippedIds.clear();
+    }
+
+    const activeIds = toSet(ids);
+    for (const id of skippedIds) {
+      if (!activeIds.has(id)) {
+        skippedIds.delete(id);
+      }
+    }
+
     if (ids.length === 0) {
       onAssetsResolved?.({});
       return;
     }
 
     let cancelled = false;
-    const missing = ids.filter((id) => !loadedAssets.has(id));
+    const missing = untrack(() => ids.filter((id) => !loadedAssets.has(id) && !skippedIds.has(id)));
     if (missing.length === 0) {
-      onAssetsResolved?.(snapshotResolved(ids));
+      onAssetsResolved?.(untrack(() => snapshotResolved(ids)));
       return;
     }
 
@@ -66,20 +87,21 @@
         missing.map((id) =>
           queryClient
             .query(getAssetInfoQuery({ ...authManager.params, id }))
-            .then((dto: AssetResponseDto) => dto)
-            .catch(() => undefined),
+            .then((dto: AssetResponseDto) => ({ id, dto }))
+            .catch(() => ({ id, dto: undefined })),
         ),
       );
       if (cancelled) {
         return;
       }
-      for (const dto of results) {
+      for (const { id, dto } of results) {
         if (!dto || dto.isTrashed || dto.visibility === AssetVisibility.Locked) {
+          skippedIds.add(id);
           continue;
         }
         loadedAssets.set(dto.id, toTimelineAsset(dto));
       }
-      onAssetsResolved?.(snapshotResolved(ids));
+      onAssetsResolved?.(untrack(() => snapshotResolved(ids)));
     })();
 
     return () => {
