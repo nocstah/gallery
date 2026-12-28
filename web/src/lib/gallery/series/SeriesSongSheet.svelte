@@ -94,12 +94,17 @@
     }
   };
 
-  const length = (seconds: number) =>
-    `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60) % 60).padStart(2, '0')}`;
+  const length = (seconds: number) => {
+    const total = Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : 0;
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${mins}:${String(secs).padStart(2, '0')}`;
+  };
 
   onMount(() => void load(''));
   onDestroy(() => {
     clearTimeout(timer);
+    asked++;
     audio?.pause();
   });
 </script>

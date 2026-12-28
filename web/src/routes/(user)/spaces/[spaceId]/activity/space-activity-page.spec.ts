@@ -105,5 +105,35 @@ describe('Activity page', () => {
       await expect.element(page.getByTestId('load-more-button')).toBeInTheDocument();
       await expect.element(page.getByTestId('load-more-button').getByRole('button')).toBeInTheDocument();
     });
+
+    it('resets activities when switching spaces and survives teardown data without throwing', async () => {
+      const rendered = await renderPage({
+        activities: [activity({ id: 'a-space-1', type: 'asset_add', data: { count: 2 } })],
+        hasMoreActivities: true,
+      });
+      await expect.element(page.getByTestId('activity-item-a-space-1')).toBeInTheDocument();
+
+      await rendered.rerender({
+        component: ActivityPage,
+        componentProps: {
+          data: {
+            space: space({ id: 's2', name: 'Family' }),
+            activities: [activity({ id: 'a-space-2', type: 'member_join', data: {} })],
+            hasMoreActivities: false,
+          },
+        },
+      });
+      await expect.element(page.getByTestId('activity-item-a-space-2')).toBeInTheDocument();
+      expect(page.getByTestId('activity-item-a-space-1').query()).toBeNull();
+
+      // Teardown to a route without space/activities must keep rendering without crashing.
+      await rendered.rerender({
+        component: ActivityPage,
+        componentProps: {
+          data: { meta: { title: 'Photos' } } as never,
+        },
+      });
+      await expect.element(page.getByTestId('activity-item-a-space-2')).toBeInTheDocument();
+    });
   });
 });

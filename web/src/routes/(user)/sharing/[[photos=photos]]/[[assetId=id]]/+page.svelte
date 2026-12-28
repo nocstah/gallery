@@ -4,6 +4,7 @@
   import EmptyState from '#lib/components/omarchy/EmptyState.svelte';
   import SharedFeedList from '#lib/components/omarchy/SharedFeed.svelte';
   import Portal from '#lib/elements/Portal.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { assetCacheManager } from '#lib/managers/AssetCacheManager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -31,6 +32,10 @@
   };
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.meta,
+  );
 
   // Local Omarchy layer: Shared as a feed (the owner's choice, "Shared as a feed"; DESIGN.md, Shared): newest first,
   // who added what to which Space or shared album, their comments and hearts, the photos new since this browser last
@@ -150,7 +155,7 @@
 
 <OnEvents onAssetsDelete={(assetIds) => feed.forget(assetIds)} />
 
-<UserPageLayout title={data.meta.title} {actions}>
+<UserPageLayout title={routeData.current.meta?.title ?? ''} {actions}>
   <div class="ws-shared">
     {#if feed.loading}
       <p class="ws-shared-status ws-shared-waiting">{$t('loading')}</p>

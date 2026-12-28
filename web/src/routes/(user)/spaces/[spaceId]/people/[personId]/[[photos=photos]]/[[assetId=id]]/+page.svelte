@@ -13,8 +13,8 @@
   import PersonSuggestionReviewModal from '#lib/gallery/people/PersonSuggestionReviewModal.svelte';
   import { confirmAndMergeSpacePerson, findSpacePersonNamed } from '#lib/gallery/people/space-person-name-merge.ts';
   import SpacePhotoMenu from '#lib/gallery/photo-menu/SpacePhotoMenu.svelte';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
@@ -77,25 +77,32 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && !!next.person && !!next.statistics && Array.isArray(next.members),
+  );
+  const current = $derived(routeData.current);
 
   const PAGE_SIZE = 100;
 
-  const space = $derived(data.space);
-  const members: SharedSpaceMemberResponseDto[] = $derived(data.members);
-  const routeStateKey = $derived(`${data.space.id}:${data.person.id}:${data.person.updatedAt}:${data.action ?? ''}`);
+  const space = $derived(current.space);
+  const members: SharedSpaceMemberResponseDto[] = $derived(current.members);
+  const routeStateKey = $derived(
+    `${current.space.id}:${current.person.id}:${current.person.updatedAt}:${current.action ?? ''}`,
+  );
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
   const timelineGrouping = timelineGroupingProps(() => timelineManager);
   let personOverride = $state<SharedSpacePersonResponseDto>();
   let personOverrideKey = $state('');
-  const person = $derived(personOverrideKey === routeStateKey && personOverride ? personOverride : data.person);
+  const person = $derived(personOverrideKey === routeStateKey && personOverride ? personOverride : current.person);
   let statisticsOverride = $state<PersonStatisticsResponseDto>();
   let statisticsOverrideKey = $state('');
   const statistics = $derived(
-    statisticsOverrideKey === routeStateKey && statisticsOverride ? statisticsOverride : data.statistics,
+    statisticsOverrideKey === routeStateKey && statisticsOverride ? statisticsOverride : current.statistics,
   );
-  const previousRoute = $derived(data.previousRoute ?? `/spaces/${space.id}/people`);
-  const previousRouteParams = $derived(data.previousRoute ? { previousRoute: data.previousRoute } : undefined);
+  const previousRoute = $derived(current.previousRoute ?? `/spaces/${space.id}/people`);
+  const previousRouteParams = $derived(current.previousRoute ? { previousRoute: current.previousRoute } : undefined);
   let isEditingName = $state(false);
   let editedName = $state('');
   let nameInput = $state<HTMLInputElement>();
@@ -109,7 +116,7 @@
 
   let actionOverride = $state<string | null>();
   let actionOverrideKey = $state('');
-  const action = $derived(actionOverrideKey === routeStateKey ? actionOverride : data.action);
+  const action = $derived(actionOverrideKey === routeStateKey ? actionOverride : current.action);
 
   const baseTimelineOptions = $derived({
     spaceId: space.id,
@@ -121,7 +128,7 @@
     grouping: timelineGrouping.grouping,
   });
 
-  const currentMember = $derived(members.find((member) => member.userId === authManager.user.id));
+  const currentMember = $derived(members.find((member) => member.userId === authUser()?.id));
   const isEditor = $derived(
     currentMember?.role === SharedSpaceRole.Owner || currentMember?.role === SharedSpaceRole.Editor,
   );
@@ -380,7 +387,7 @@
 
   async function closeMergeFlow() {
     setAction(null);
-    if (data.action === 'merge') {
+    if (current.action === 'merge') {
       await goto(getSpacePersonRoute(person.id), { replaceState: true });
     }
   }

@@ -5,7 +5,7 @@
   import { getAssetMediaUrl } from '#lib/utils.ts';
   import { curator, type LabelBatch, type LabelItem } from '#lib/utils/curator.ts';
   import { AssetMediaSize, getAssetInfo, type AssetResponseDto } from '@immich/sdk';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { t, type Translations } from 'svelte-i18n';
 
   const SETS = ['burst-pick', 'junk'] as const;
@@ -22,46 +22,138 @@
   let ranks = $state<string[]>([]);
   let info = $state<AssetResponseDto>();
   let saving = $state(false);
+  let loading = $state(false);
+  let error = $state<string>();
+  let destroyed = false;
+  let stepRun = 0;
+  let statsController: AbortController | undefined;
+  let fetchController: AbortController | undefined;
 
   const loadStats = async () => {
-    for (const name of SETS) {
-      stats[name] = await curator.labelStats(name);
+    statsController?.abort();
+    const controller = new AbortController();
+    statsController = controller;
+    try {
+      const results = await Promise.all(
+        SETS.map(async (name) => [name, await curator.labelStats(name, controller.signal)] as const),
+      );
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      for (const [name, stat] of results) {
+        stats[name] = stat;
+      }
+      error = undefined;
+    } catch (error_) {
+      if (!destroyed && !controller.signal.aborted) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
+    } finally {
+      if (statsController === controller) {
+        statsController = undefined;
+      }
     }
   };
 
-  const advance = async () => {
-    if (!active) {
-      return;
-    }
-    if (!batch || batch.items.length === 0) {
-      batch = await curator.nextLabels(active, 10);
-      stats[active] = { labelled: batch.labelled, target: batch.target };
-    }
-    item = batch.items.shift();
+  const leaveSet = () => {
+    stepRun += 1;
+    fetchController?.abort();
+    fetchController = undefined;
+    active = undefined;
+    batch = undefined;
+    item = undefined;
     ranks = [];
     info = undefined;
-    if (item && active === 'junk') {
-      const id = item.asset_ids[0];
-      info = await getAssetInfo({ id }).catch(() => undefined);
+    loading = false;
+    error = undefined;
+  };
+
+  const advance = async () => {
+    const setName = active;
+    if (!setName || loading || destroyed) {
+      return;
+    }
+    const run = ++stepRun;
+    loading = true;
+    error = undefined;
+    fetchController?.abort();
+    const controller = new AbortController();
+    fetchController = controller;
+    try {
+      if (!batch || batch.items.length === 0) {
+        const nextBatch = await curator.nextLabels(setName, 10, controller.signal);
+        if (destroyed || run !== stepRun || active !== setName || controller.signal.aborted) {
+          return;
+        }
+        batch = nextBatch;
+        stats[setName] = { labelled: nextBatch.labelled, target: nextBatch.target };
+      }
+      const nextItem = batch.items.shift();
+      item = nextItem;
+      ranks = [];
+      info = undefined;
+      if (nextItem && setName === 'junk') {
+        const id = nextItem.asset_ids[0];
+        const loaded = await getAssetInfo({ id }).catch(() => undefined);
+        if (!destroyed && run === stepRun && active === setName && item?.key === nextItem.key) {
+          info = loaded;
+        }
+      }
+    } catch (error_) {
+      if (!destroyed && run === stepRun && !controller.signal.aborted) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
+    } finally {
+      if (fetchController === controller) {
+        fetchController = undefined;
+      }
+      if (!destroyed && run === stepRun) {
+        loading = false;
+      }
     }
   };
 
   const start = async (name: SetName) => {
+    if (saving || destroyed) {
+      return;
+    }
+    stepRun += 1;
+    fetchController?.abort();
+    fetchController = undefined;
+    loading = false;
     active = name;
     batch = undefined;
+    item = undefined;
+    ranks = [];
+    info = undefined;
+    error = undefined;
     await advance();
   };
 
   const save = async (value: Record<string, unknown>) => {
-    if (!active || !item || saving) {
+    const setName = active;
+    const currentItem = item;
+    if (!setName || !currentItem || saving || loading || destroyed) {
       return;
     }
+    const run = stepRun;
     saving = true;
+    error = undefined;
     try {
-      stats[active] = await curator.putLabel(active, item.key, value);
+      const updated = await curator.putLabel(setName, currentItem.key, value);
+      if (destroyed || run !== stepRun || active !== setName) {
+        return;
+      }
+      stats[setName] = updated;
       await advance();
+    } catch (error_) {
+      if (!destroyed && run === stepRun) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
     } finally {
-      saving = false;
+      if (!destroyed) {
+        saving = false;
+      }
     }
   };
 
@@ -70,19 +162,27 @@
   };
 
   const saveBurst = () => {
-    if (ranks.length > 0) {
+    if (ranks.length > 0 && !saving && !loading) {
       void save({ best: ranks[0], second: ranks[1] ?? null });
     }
   };
 
   const onKeydown = (event: KeyboardEvent) => {
-    if (!active || !item || event.ctrlKey || event.metaKey || event.altKey) {
+    if (!active || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     if (event.target instanceof HTMLElement && event.target.closest('input, textarea')) {
       return;
     }
     const key = event.key.toLowerCase();
+    if (key === 'escape') {
+      leaveSet();
+      event.preventDefault();
+      return;
+    }
+    if (!item || saving || loading) {
+      return;
+    }
     const frame = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
     if (active === 'burst-pick' && frame >= 0 && frame < item.asset_ids.length) {
       pick(item.asset_ids[frame]);
@@ -94,8 +194,6 @@
       void save({ junk: false });
     } else if (key === 's') {
       void advance();
-    } else if (key === 'escape') {
-      active = undefined;
     } else {
       return;
     }
@@ -108,9 +206,22 @@
   onMount(() => {
     void loadStats();
   });
+
+  onDestroy(() => {
+    destroyed = true;
+    stepRun += 1;
+    statsController?.abort();
+    statsController = undefined;
+    fetchController?.abort();
+    fetchController = undefined;
+  });
 </script>
 
 <svelte:window onkeydown={onKeydown} />
+
+{#if error}
+  <p class="ws-inbox-row-body task-error" role="alert">{error}</p>
+{/if}
 
 {#if !active}
   <ul class="ws-inbox-rows">
@@ -126,7 +237,7 @@
               <span style:width="{(done.labelled / Math.max(1, done.target)) * 100}%"></span>
             </div>
           </div>
-          <button type="button" class="ws-btn" onclick={() => start(name)}>
+          <button type="button" class="ws-btn" disabled={loading || saving} onclick={() => start(name)}>
             {done.labelled > 0 ? $t('continue') : $t('start')}
           </button>
         </div>
@@ -136,22 +247,26 @@
 {:else}
   {const done = $derived(progress(active))}
   <div class="task-head">
-    <button type="button" class="ws-inbox-link" onclick={() => (active = undefined)}
-      >{$t('ai_inbox_tab_calibrate')}</button
-    >
+    <button type="button" class="ws-inbox-link" onclick={leaveSet}>{$t('ai_inbox_tab_calibrate')}</button>
     <span class="ws-inbox-meta">{$t(SET_LABEL[active].title)} · {done.labelled} / {done.target}</span>
   </div>
 
-  {#if !item}
+  {#if !item && !loading}
     <div class="ws-empty">
       <h2 class="ws-empty-title">{$t('ai_inbox_set_done')}</h2>
     </div>
-  {:else if active === 'burst-pick'}
+  {:else if item && active === 'burst-pick'}
     <p class="ws-inbox-row-body task-hint">{$t('ai_inbox_burst_hint')}</p>
     <div class="burst">
       {#each item.asset_ids as id, index (id)}
         {const rank = $derived(ranks.indexOf(id))}
-        <button type="button" class="ws-pick" aria-pressed={rank >= 0} onclick={() => pick(id)}>
+        <button
+          type="button"
+          class="ws-pick"
+          aria-pressed={rank >= 0}
+          disabled={saving || loading}
+          onclick={() => pick(id)}
+        >
           <img src={media(id, AssetMediaSize.Preview)} alt="" draggable="false" />
           <span class="ws-inbox-meta burst-key">{index + 1}</span>
           {#if rank >= 0}
@@ -161,12 +276,14 @@
       {/each}
     </div>
     <div class="task-actions">
-      <button type="button" class="ws-btn" disabled={ranks.length === 0 || saving} onclick={saveBurst}>
+      <button type="button" class="ws-btn" disabled={ranks.length === 0 || saving || loading} onclick={saveBurst}>
         {$t('ai_inbox_save_next')}
       </button>
-      <button type="button" class="ws-btn-quiet" onclick={() => advance()}>{$t('skip')}</button>
+      <button type="button" class="ws-btn-quiet" disabled={saving || loading} onclick={() => advance()}>
+        {$t('skip')}
+      </button>
     </div>
-  {:else}
+  {:else if item}
     <div class="junk">
       <img class="junk-photo" src={media(item.asset_ids[0], AssetMediaSize.Preview)} alt="" draggable="false" />
       {#if info}
@@ -177,13 +294,15 @@
       {/if}
     </div>
     <div class="task-actions">
-      <button type="button" class="ws-btn" disabled={saving} onclick={() => save({ junk: false })}>
+      <button type="button" class="ws-btn" disabled={saving || loading} onclick={() => save({ junk: false })}>
         {$t('keep')} <kbd>K</kbd>
       </button>
-      <button type="button" class="ws-btn" disabled={saving} onclick={() => save({ junk: true })}>
+      <button type="button" class="ws-btn" disabled={saving || loading} onclick={() => save({ junk: true })}>
         {$t('ai_inbox_junk')} <kbd>J</kbd>
       </button>
-      <button type="button" class="ws-btn-quiet" onclick={() => advance()}>{$t('skip')}</button>
+      <button type="button" class="ws-btn-quiet" disabled={saving || loading} onclick={() => advance()}>
+        {$t('skip')}
+      </button>
     </div>
   {/if}
 {/if}
@@ -213,6 +332,10 @@
     align-items: baseline;
     gap: 0.75rem;
     padding: 1.25rem 0 0.5rem;
+  }
+  .task-error {
+    padding-top: 1rem;
+    font-weight: 600;
   }
   .task-hint {
     margin-bottom: 1rem;

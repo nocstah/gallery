@@ -134,4 +134,29 @@ describe('installTileLift', () => {
     vi.runAllTimers();
     expect(frame.hasAttribute(SETTLING_ATTR)).toBe(false);
   });
+
+  it('reads the incoming tile before writing settling state when crossing directly between tiles', () => {
+    const first = tile(80, 80);
+    const second = tile(80, 80);
+    const order: string[] = [];
+
+    const origSetAttr = first.frame.setAttribute.bind(first.frame);
+    first.frame.setAttribute = (name: string, value: string) => {
+      if (name === SETTLING_ATTR) {
+        order.push('write:settling');
+      }
+      origSetAttr(name, value);
+    };
+    second.frame.getBoundingClientRect = () => {
+      order.push('read:next');
+      return DOMRect.fromRect({ x: 200, y: 100, width: 80, height: 80 });
+    };
+
+    first.photo.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: second.photo }));
+    second.photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: first.photo }));
+
+    expect(order).toEqual(['read:next', 'write:settling']);
+    expect(first.frame.hasAttribute(SETTLING_ATTR)).toBe(true);
+    expect(second.frame.dataset.wsLift).toBe('');
+  });
 });

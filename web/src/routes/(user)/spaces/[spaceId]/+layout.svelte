@@ -4,7 +4,7 @@
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import SpaceTabs from '#lib/components/spaces/space-tabs.svelte';
   import { invalidateSpaces } from '#lib/gallery/spaces/space.query.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { spaceUiManager } from '#lib/managers/space-ui-manager.svelte.ts';
   import SpaceEditModal from '#lib/modals/SpaceEditModal.svelte';
   import SpaceHideFromTimelineConfirmModal from '#lib/modals/SpaceHideFromTimelineConfirmModal.svelte';
@@ -51,18 +51,16 @@
 
   // Local Omarchy layer: SvelteKit hands this layout the next page's data for a moment before it unmounts it (leaving
   // the Space through Photos in the sidebar), so everything here keeps reading the Space's own data meanwhile.
-  let kept: LayoutData | undefined;
-  const current = $derived.by(() => {
-    if (data.space) {
-      kept = data;
-    }
-    return kept ?? data;
-  });
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && Array.isArray(next.members),
+  );
+  const current = $derived(routeData.current);
   const space = $derived(current.space);
   const members = $derived(current.members);
   const base = $derived(`/spaces/${space.id}`);
 
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isOwner = $derived(currentMember?.role === SharedSpaceRole.Owner);
   const isEditor = $derived(
     currentMember?.role === SharedSpaceRole.Owner || currentMember?.role === SharedSpaceRole.Editor,
@@ -73,7 +71,7 @@
   // L16: departing members' own albums are auto-unlinked on leave (cleanupDepartingMemberAlbums) —
   // warn upfront when the current member has any, so leaving isn't a surprise for the space's
   // other members.
-  const hasOwnLinkedAlbums = $derived(current.linkedAlbums.some((album) => album.addedById === authManager.user.id));
+  const hasOwnLinkedAlbums = $derived((current.linkedAlbums ?? []).some((album) => album.addedById === authUser()?.id));
 
   // A detail route (person or album) suppresses the tabs; it keeps its own back nav.
   const suffix = $derived(page.url.pathname.slice(base.length));
@@ -184,8 +182,12 @@
     if (!confirmed) {
       return;
     }
+    const userId = authUser()?.id;
+    if (!userId) {
+      return;
+    }
     try {
-      await removeMember({ id: space.id, userId: authManager.user.id });
+      await removeMember({ id: space.id, userId });
       void invalidateSpaces();
       toastManager.success($t('spaces_leave_success', { values: { name: space.name } }));
       await goto(Route.spaces());
@@ -236,7 +238,7 @@
           faceRecognitionEnabled={space.faceRecognitionEnabled}
           albumCount={current.linkedAlbums.length}
           memberCount={members.length}
-          isAdmin={authManager.user?.isAdmin ?? false}
+          isAdmin={authUser()?.isAdmin ?? false}
           libraryCount={space.linkedLibraries?.length ?? 0}
           {personal}
           {albumsFirst}

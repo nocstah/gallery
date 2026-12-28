@@ -22,6 +22,7 @@
   import { kindQuery, kindsOf } from '#lib/utils/curator-inbox.ts';
   import {
     curator,
+    curatorIsMine,
     safeInternalHref,
     type CuratorOverview,
     type HealthItem,
@@ -55,6 +56,9 @@
 
   let { data }: Props = $props();
 
+  const FAST_MS = 5000;
+  const SLOW_MS = 60_000;
+
   let overview = $state<CuratorOverview>();
   let groups = $state<InboxGroup[]>([]);
   let jobs = $state<JobRow[]>([]);
@@ -62,37 +66,193 @@
   let kinds = $state<JobKind[]>([]);
   let health = $state<LibraryHealth>();
   let offline = $state(false);
-  let timers: ReturnType<typeof setInterval>[] = [];
+  let destroyed = false;
+  let fastTimer: ReturnType<typeof setTimeout> | undefined;
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  let fastController: AbortController | undefined;
+  let slowController: AbortController | undefined;
+  let kindsController: AbortController | undefined;
+  let offlineStreak = 0;
+  let kindsLoaded = false;
 
-  const refreshFast = async () => {
+  const isHidden = () => typeof document !== 'undefined' && document.hidden;
+
+  const clearTimers = () => {
+    clearTimeout(fastTimer);
+    clearTimeout(slowTimer);
+    fastTimer = undefined;
+    slowTimer = undefined;
+  };
+
+  const abortAll = () => {
+    fastController?.abort();
+    slowController?.abort();
+    kindsController?.abort();
+    fastController = undefined;
+    slowController = undefined;
+    kindsController = undefined;
+  };
+
+  const scheduleFast = () => {
+    clearTimeout(fastTimer);
+    fastTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine()) {
+      return;
+    }
+    const delay = offlineStreak === 0 ? FAST_MS : Math.min(SLOW_MS, FAST_MS * 2 ** offlineStreak);
+    fastTimer = setTimeout(() => {
+      fastTimer = undefined;
+      void refreshFast();
+    }, delay);
+  };
+
+  const scheduleSlow = () => {
+    clearTimeout(slowTimer);
+    slowTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine() || offlineStreak > 0) {
+      return;
+    }
+    slowTimer = setTimeout(() => {
+      slowTimer = undefined;
+      void refreshSlow();
+    }, SLOW_MS);
+  };
+
+  const refreshKinds = async () => {
+    if (destroyed || isHidden() || !curatorIsMine() || kindsLoaded) {
+      return;
+    }
+    kindsController?.abort();
+    const controller = new AbortController();
+    kindsController = controller;
     try {
-      [overview, jobs] = await Promise.all([curator.overview(), curator.jobs(40)]);
-      offline = false;
+      const found = await curator.kinds(controller.signal);
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      kinds = found;
+      kindsLoaded = true;
     } catch {
-      offline = true;
+      // retried automatically when Curator recovers
+    } finally {
+      if (kindsController === controller) {
+        kindsController = undefined;
+      }
     }
   };
-  const refreshSlow = async () => {
+
+  const refreshFast = async () => {
+    clearTimeout(fastTimer);
+    fastTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine()) {
+      return;
+    }
+    fastController?.abort();
+    const controller = new AbortController();
+    fastController = controller;
+    const wasOffline = offline;
     try {
-      [groups, health] = await Promise.all([curator.inbox(), curator.libraryHealth()]);
+      const [nextOverview, nextJobs] = await Promise.all([
+        curator.overview(controller.signal),
+        curator.jobs(40, controller.signal),
+      ]);
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      overview = nextOverview;
+      jobs = nextJobs;
+      offline = false;
+      offlineStreak = 0;
+      if (!kindsLoaded) {
+        void refreshKinds();
+      }
+      if (wasOffline) {
+        void refreshSlow();
+      } else if (!slowTimer && !slowController) {
+        scheduleSlow();
+      }
     } catch {
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
       offline = true;
+      offlineStreak = Math.min(offlineStreak + 1, 4);
+      clearTimeout(slowTimer);
+      slowTimer = undefined;
+    } finally {
+      if (fastController === controller) {
+        fastController = undefined;
+      }
+      scheduleFast();
+    }
+  };
+
+  const refreshSlow = async () => {
+    clearTimeout(slowTimer);
+    slowTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine()) {
+      return;
+    }
+    slowController?.abort();
+    const controller = new AbortController();
+    slowController = controller;
+    try {
+      const [nextGroups, nextHealth] = await Promise.all([
+        curator.inbox(controller.signal),
+        curator.libraryHealth(controller.signal),
+      ]);
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      groups = nextGroups;
+      health = nextHealth;
+    } catch {
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      offline = true;
+      offlineStreak = Math.max(1, offlineStreak);
+    } finally {
+      if (slowController === controller) {
+        slowController = undefined;
+      }
+      scheduleSlow();
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (destroyed) {
+      return;
+    }
+    if (isHidden()) {
+      clearTimers();
+      abortAll();
+    } else {
+      offlineStreak = 0;
+      void refreshFast();
+      void refreshSlow();
+      if (!kindsLoaded) {
+        void refreshKinds();
+      }
     }
   };
 
   onMount(() => {
-    void refreshFast();
-    void refreshSlow();
-    void curator
-      .kinds()
-      .then((found) => (kinds = found))
-      .catch(() => undefined);
-    timers = [setInterval(() => void refreshFast(), 5000), setInterval(() => void refreshSlow(), 60_000)];
-  });
-  onDestroy(() => {
-    for (const timer of timers) {
-      clearInterval(timer);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (!isHidden()) {
+      void refreshFast();
+      void refreshSlow();
+      void refreshKinds();
     }
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    clearTimers();
+    abortAll();
   });
 
   const thumb = (id: string) => getAssetMediaUrl({ id, size: AssetMediaSize.Thumbnail });

@@ -210,4 +210,69 @@ describe('FilmMusic', () => {
     expect(started).toEqual([]);
     expect(music.available).toBe(false);
   });
+
+  it('pauses and releases retiring audio elements immediately when destroyed mid-crossfade', async () => {
+    const music = new FilmMusic([track('a'), track('b')], url);
+    await music.play(0);
+    const [first] = started;
+
+    music.next();
+    await flush();
+    const second = started[1];
+    advance(200);
+    expect(first.volume).toBeGreaterThan(0);
+    expect(paused).not.toContain(first);
+
+    music.destroy();
+    expect(paused).toContain(first);
+    expect(paused).toContain(second);
+    expect(first.hasAttribute('src')).toBe(false);
+    expect(second.hasAttribute('src')).toBe(false);
+
+    const volumeAfterDestroy = first.volume;
+    advance(2000);
+    expect(first.volume).toBe(volumeAfterDestroy);
+  });
+
+  it('does not evict an unrelated spare when unlockFilmSound rejects after spares.pop() claimed it', async () => {
+    // Drain any spares left by earlier tests in this module.
+    const drain = [new FilmMusic([track('x')], url), new FilmMusic([track('y')], url)];
+    for (const item of drain) {
+      item.prepare();
+    }
+
+    let rejectSecond: (error: unknown) => void = () => undefined;
+    const unlockedAudio: HTMLMediaElement[] = [];
+    vi.mocked(HTMLMediaElement.prototype.play)
+      .mockImplementationOnce(function (this: HTMLMediaElement) {
+        unlockedAudio.push(this);
+        return Promise.resolve();
+      })
+      .mockImplementationOnce(function (this: HTMLMediaElement) {
+        unlockedAudio.push(this);
+        return new Promise<void>((_, reject) => {
+          rejectSecond = reject;
+        });
+      });
+
+    unlockFilmSound();
+    await flush();
+    expect(unlockedAudio).toHaveLength(2);
+    const [firstSpare] = unlockedAudio;
+
+    // Claim the second (still-pending) spare before its unlock play() rejects.
+    const claimed = new FilmMusic([track('a')], url);
+    claimed.prepare();
+
+    rejectSecond(new DOMException('no gesture', 'NotAllowedError'));
+    await flush();
+
+    // The unrelated firstSpare must still be in spares and reused by the next FilmMusic.
+    const next = new FilmMusic([track('b')], url);
+    await next.play(0);
+    expect(started.at(-1)).toBe(firstSpare);
+
+    next.destroy();
+    claimed.destroy();
+  });
 });

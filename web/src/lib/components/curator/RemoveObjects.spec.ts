@@ -162,4 +162,29 @@ describe('RemoveObjects', () => {
     await fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('ignores a second pointer while a brush stroke is active and discards cancelled strokes', async () => {
+    const { container } = render(RemoveObjects, { asset: assetFactory.build({ id: 'a' }), onClose: vi.fn() });
+    const image = container.querySelector('img')!;
+    Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 300 } });
+    await fireEvent.load(image);
+    const canvas = container.querySelector('canvas')!;
+
+    // Start stroke with pointer 1, interrupt with pointer 2 (should be ignored)
+    await fireEvent.pointerDown(canvas, { clientX: 10, clientY: 10, pointerType: 'touch', pointerId: 1 });
+    await fireEvent.pointerDown(canvas, { clientX: 200, clientY: 200, pointerType: 'touch', pointerId: 2 });
+    await fireEvent.pointerMove(canvas, { clientX: 220, clientY: 220, pointerType: 'touch', pointerId: 2 });
+    await fireEvent.pointerUp(canvas, { pointerType: 'touch', pointerId: 2 });
+    // Pointer 1 is still active, so nothing committed yet
+    expect(screen.getByRole('button', { name: 'remove_objects_submit' })).toBeDisabled();
+
+    // Cancel pointer 1: stroke is discarded instead of committed
+    await fireEvent.pointerCancel(canvas, { pointerType: 'touch', pointerId: 1 });
+    expect(screen.getByRole('button', { name: 'remove_objects_submit' })).toBeDisabled();
+
+    // Next stroke with pointer 3 commits cleanly on pointerUp
+    await fireEvent.pointerDown(canvas, { clientX: 20, clientY: 20, pointerType: 'touch', pointerId: 3 });
+    await fireEvent.pointerUp(canvas, { pointerType: 'touch', pointerId: 3 });
+    expect(screen.getByRole('button', { name: 'remove_objects_submit' })).toBeEnabled();
+  });
 });

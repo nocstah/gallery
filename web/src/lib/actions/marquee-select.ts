@@ -69,6 +69,10 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
   let before = new Set<string>();
   let touched = new Set<string>();
   let box: HTMLDivElement | undefined;
+  let cachedView: DOMRect | undefined;
+  let cachedGridRect: DOMRect | undefined;
+  let gridRectDirty = true;
+  let lastMarqueePointer: { x: number; y: number } | undefined;
   // lift and drag
   let dragIds: string[] = [];
   let carried: TimelineAsset[] = []; // the lifted photos as the grid knows them, for the sidebar
@@ -93,17 +97,24 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
   const visible = () => scrollerOf()?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
   const scrollBy = (top: number) => (scrollerOf() ?? document.scrollingElement)?.scrollBy(0, top);
 
-  const autoScroll = () => {
-    const rect = visible();
+  const autoScroll = (rect = cachedView ?? visible()) => {
     if (pointer.y < rect.top + EDGE) {
       scrollBy(-Math.ceil((rect.top + EDGE - pointer.y) / 3));
+      gridRectDirty = true;
       return true;
     }
     if (pointer.y > rect.bottom - EDGE) {
       scrollBy(Math.ceil((pointer.y - (rect.bottom - EDGE)) / 3));
+      gridRectDirty = true;
       return true;
     }
     return false;
+  };
+
+  const onResize = () => {
+    cachedView = undefined;
+    cachedGridRect = undefined;
+    gridRectDirty = true;
   };
 
   // ---- marquee ----
@@ -115,6 +126,11 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     }
     before = new Set(options.assetInteraction.assets.map((asset) => asset.id));
     touched = new Set();
+    cachedView = visible();
+    cachedGridRect = undefined;
+    gridRectDirty = true;
+    lastMarqueePointer = undefined;
+    window.addEventListener('resize', onResize, { passive: true });
     box = document.createElement('div');
     box.className = 'ws-marquee';
     document.body.append(box);
@@ -126,38 +142,67 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     if (!start || !box) {
       return;
     }
-    autoScroll();
-    const view = visible();
-    const gridRect = grid.getBoundingClientRect();
-    const end = toContent(pointer.x, pointer.y);
-    const left = Math.min(start.x, end.x);
-    const top = Math.min(start.y, end.y);
-    const right = Math.max(start.x, end.x);
-    const bottom = Math.max(start.y, end.y);
-    // draw in client space, cut to what is on screen
+    const view = (cachedView ??= visible());
+    const scrolled = autoScroll(view);
+    if (
+      !scrolled &&
+      !gridRectDirty &&
+      lastMarqueePointer &&
+      lastMarqueePointer.x === pointer.x &&
+      lastMarqueePointer.y === pointer.y
+    ) {
+      frame = requestAnimationFrame(marqueeFrame);
+      return;
+    }
+    lastMarqueePointer = { x: pointer.x, y: pointer.y };
+
+    // Read all layout metrics before writing box styles or mutating tile selection state so the
+    // browser never flushes a forced synchronous reflow mid-frame.
+    const gridRect =
+      cachedGridRect && !gridRectDirty ? cachedGridRect : (cachedGridRect = grid.getBoundingClientRect());
+    gridRectDirty = false;
     const originX = gridRect.left - grid.scrollLeft;
     const originY = gridRect.top - grid.scrollTop;
-    box.style.left = `${left + originX}px`;
-    box.style.top = `${Math.max(top + originY, view.top)}px`;
-    box.style.width = `${right - left}px`;
-    box.style.height = `${Math.max(0, Math.min(bottom + originY, view.bottom) - Math.max(top + originY, view.top))}px`;
+    const endX = pointer.x - originX;
+    const endY = pointer.y - originY;
+    const left = Math.min(start.x, endX);
+    const top = Math.min(start.y, endY);
+    const right = Math.max(start.x, endX);
+    const bottom = Math.max(start.y, endY);
 
+    const tileRects: Array<{ id: string; left: number; top: number; width: number; height: number }> = [];
     for (const tile of grid.querySelectorAll<HTMLElement>(TILE)) {
       const id = tile.dataset.asset!;
       const t = tile.getBoundingClientRect();
-      const tl = t.left - originX;
-      const tt = t.top - originY;
-      const hit = tl < right && tl + t.width > left && tt < bottom && tt + t.height > top;
-      const selected = options.assetInteraction.hasSelectedAsset(id);
+      tileRects.push({
+        id,
+        left: t.left - originX,
+        top: t.top - originY,
+        width: t.width,
+        height: t.height,
+      });
+    }
+
+    // draw in client space, cut to what is on screen
+    const clampedTop = Math.max(top + originY, view.top);
+    box.style.left = `${left + originX}px`;
+    box.style.top = `${clampedTop}px`;
+    box.style.width = `${right - left}px`;
+    box.style.height = `${Math.max(0, Math.min(bottom + originY, view.bottom) - clampedTop)}px`;
+
+    for (const tile of tileRects) {
+      const hit =
+        tile.left < right && tile.left + tile.width > left && tile.top < bottom && tile.top + tile.height > top;
+      const selected = options.assetInteraction.hasSelectedAsset(tile.id);
       if (hit && !selected) {
-        const asset = options.assetFor(id);
+        const asset = options.assetFor(tile.id);
         if (asset) {
           options.assetInteraction.selectAsset(asset);
-          touched.add(id);
+          touched.add(tile.id);
         }
-      } else if (!hit && selected && touched.has(id) && !before.has(id)) {
-        options.assetInteraction.removeAssetFromMultiselectGroup(id);
-        touched.delete(id);
+      } else if (!hit && selected && touched.has(tile.id) && !before.has(tile.id)) {
+        options.assetInteraction.removeAssetFromMultiselectGroup(tile.id);
+        touched.delete(tile.id);
       }
     }
     frame = requestAnimationFrame(marqueeFrame);
@@ -401,6 +446,7 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
 
   // scrolling before the hold completes means the pointer is no longer on the photo it pressed
   const onScroll = () => {
+    gridRectDirty = true;
     if (phase === 'pressed') {
       clearTimeout(liftTimer);
       liftTimer = undefined;
@@ -488,9 +534,14 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     removeEventListener('pointerup', onPointerUp);
     removeEventListener('pointercancel', cancel);
     window.removeEventListener('blur', cancel);
+    window.removeEventListener('resize', onResize);
     removeEventListener('keydown', onKey, { capture: true });
     scrolling?.removeEventListener('scroll', onScroll);
     scrolling = undefined;
+    cachedView = undefined;
+    cachedGridRect = undefined;
+    gridRectDirty = true;
+    lastMarqueePointer = undefined;
     clearTimeout(liftTimer);
     liftTimer = undefined;
     cancelAnimationFrame(frame);

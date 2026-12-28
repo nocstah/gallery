@@ -43,6 +43,8 @@
   let message = $state<string>();
   let deciding = $state(false);
   let drawing: Stroke | undefined;
+  let activePointerId: number | undefined;
+  let followController: AbortController | undefined;
   let gone = false;
 
   const src = $derived(getAssetMediaUrl({ id: asset.id, size: AssetMediaSize.Preview, cacheKey: asset.thumbhash }));
@@ -112,10 +114,16 @@
   };
 
   const onPointerDown = (event: PointerEvent) => {
-    if (!painting || !canvas || (event.pointerType === 'mouse' && event.button !== 0)) {
+    if (
+      !painting ||
+      !canvas ||
+      activePointerId !== undefined ||
+      (event.pointerType === 'mouse' && event.button !== 0)
+    ) {
       return;
     }
     event.preventDefault();
+    activePointerId = event.pointerId;
     canvas.setPointerCapture?.(event.pointerId);
     drawing = { width: size * scale(), points: [at(event)] };
     message = undefined;
@@ -134,7 +142,7 @@
       const rect = canvas.getBoundingClientRect();
       ring = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     }
-    if (!drawing) {
+    if (!drawing || event.pointerId !== activePointerId) {
       return;
     }
     const from = drawing.points.length;
@@ -146,12 +154,26 @@
     }
   };
 
-  const onPointerUp = () => {
+  const finishPointer = (event: PointerEvent, commit: boolean) => {
+    if (event.pointerId !== activePointerId) {
+      return;
+    }
+    if (canvas?.hasPointerCapture?.(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+    activePointerId = undefined;
     if (drawing) {
-      strokes = [...strokes, drawing];
+      if (commit) {
+        strokes = [...strokes, drawing];
+      } else {
+        redraw();
+      }
       drawing = undefined;
     }
   };
+
+  const onPointerUp = (event: PointerEvent) => finishPointer(event, true);
+  const onPointerCancel = (event: PointerEvent) => finishPointer(event, false);
 
   const undo = () => {
     strokes = strokes.slice(0, -1);
@@ -180,6 +202,23 @@
 
   // ---- the restorer ----
 
+  const sleep = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
   const fail = (error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     message = $t('remove_objects_failed', { values: { reason } });
@@ -188,16 +227,18 @@
   };
 
   /** The job's state once a second: waiting (behind what, if anything), working, then its suggestion. */
-  const follow = async (id: number) => {
-    while (!gone && job === id) {
+  const follow = async (id: number, signal: AbortSignal) => {
+    while (!gone && !signal.aborted && job === id) {
       let rows: JobRow[];
       try {
-        rows = await curator.jobs(50);
+        rows = await curator.jobs(50, signal);
       } catch (error) {
-        fail(error);
+        if (!gone && !signal.aborted && job === id) {
+          fail(error);
+        }
         return;
       }
-      if (gone || job !== id) {
+      if (gone || signal.aborted || job !== id) {
         return;
       }
       const mine = rows.find((row) => row.id === id);
@@ -217,10 +258,16 @@
           return;
         }
         try {
-          suggestion = await curator.suggestion(made);
+          const found = await curator.suggestion(made);
+          if (gone || signal.aborted || job !== id) {
+            return;
+          }
+          suggestion = found;
           phase = 'result';
         } catch (error) {
-          fail(error);
+          if (!gone && !signal.aborted && job === id) {
+            fail(error);
+          }
         }
         return;
       }
@@ -232,29 +279,42 @@
         held = other ? (other.progress?.paused ? 'paused' : 'busy') : 'idle';
         phase = 'waiting';
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      await sleep(POLL_MS, signal);
     }
   };
 
   const remove = async () => {
-    if (!canvas || strokes.length === 0) {
+    if (!canvas || strokes.length === 0 || phase !== 'paint') {
       return;
     }
+    followController?.abort();
+    const controller = new AbortController();
+    followController = controller;
     phase = 'sending';
     held = 'idle';
     message = undefined;
     try {
       const { job: id } = await curator.inpaint(asset.id, mask());
+      if (gone || controller.signal.aborted) {
+        if (controller.signal.aborted && !gone) {
+          await curator.cancelJob(id).catch(() => undefined);
+        }
+        return;
+      }
       job = id;
       phase = 'waiting';
-      void follow(id);
+      void follow(id, controller.signal);
     } catch (error) {
-      fail(error);
+      if (!gone && !controller.signal.aborted) {
+        fail(error);
+      }
     }
   };
 
   const cancel = async () => {
     const id = job;
+    followController?.abort();
+    followController = undefined;
     job = undefined;
     phase = 'paint';
     if (id) {
@@ -317,6 +377,8 @@
 
   const close = () => {
     gone = true;
+    followController?.abort();
+    followController = undefined;
     onClose();
   };
 
@@ -342,6 +404,8 @@
 
   onDestroy(() => {
     gone = true;
+    followController?.abort();
+    followController = undefined;
   });
 </script>
 
@@ -384,7 +448,7 @@
             onpointerdown={onPointerDown}
             onpointermove={onPointerMove}
             onpointerup={onPointerUp}
-            onpointercancel={onPointerUp}
+            onpointercancel={onPointerCancel}
             onpointerleave={() => (ring = undefined)}
           ></canvas>
         {/if}

@@ -651,17 +651,20 @@ export const curatorSubject = async (assetId: string): Promise<Blob> => {
 };
 
 /** The file Curator made for a chat app, sent as an attachment under its own name, so the browser saves it. */
-export const shareVideoUrl = (assetId: string, app: ShareApp) => api(`/share/${assetId}/${app}.mp4`);
+export const shareVideoUrl = (assetId: string, app: ShareApp) =>
+  api(`/share/${encodeURIComponent(assetId)}/${encodeURIComponent(app)}.mp4`);
 /** One of a photo book's PDFs: shown by the browser, or with `download` saved under its own name. */
 export const bookFileUrl = (jobId: number, part: BookPart, download = false) =>
-  api(`/books/${jobId}/${part}.pdf${download ? '?download=true' : ''}`);
+  api(`/books/${encodeURIComponent(jobId)}/${encodeURIComponent(part)}.pdf${download ? '?download=true' : ''}`);
 /** A memory's film saved as video, sent as an attachment under the memory's title, so the browser saves it. */
-export const filmFileUrl = (jobId: number) => api(`/films/${jobId}/film.mp4`);
+export const filmFileUrl = (jobId: number) => api(`/films/${encodeURIComponent(jobId)}/film.mp4`);
 /** A pending highlight reel, streamed by Curator (byte ranges, so the player can seek). */
-export const reelUrl = (suggestionId: number) => api(`/reels/${suggestionId}.mp4`);
+export const reelUrl = (suggestionId: number) => api(`/reels/${encodeURIComponent(suggestionId)}.mp4`);
 /** a restore suggestion's original ('before') or restored version ('after'): a photo `width` pixels across, or a clip */
 export const restoredUrl = (suggestionId: number, which: 'before' | 'after', media: 'jpg' | 'mp4', width?: number) =>
-  api(`/restored/${suggestionId}/${which}.${media}${width ? `?width=${width}` : ''}`);
+  api(
+    `/restored/${encodeURIComponent(suggestionId)}/${encodeURIComponent(which)}.${encodeURIComponent(media)}${width ? `?width=${encodeURIComponent(width)}` : ''}`,
+  );
 /**
 Local Omarchy layer: a person on a "People in this video" card at their moment, read from the video by Curator: a
 square of the frame round their face (`face`, the card's picture) or the whole frame with the face boxed (`frame`,
@@ -669,7 +672,7 @@ the inspector's), `width` pixels across.
 */
 export const videoPersonUrl = (suggestionId: number, personId: string, view: 'face' | 'frame', width?: number) =>
   api(
-    `/video-people/${suggestionId}/${encodeURIComponent(personId)}.jpg?view=${view}${width ? `&width=${width}` : ''}`,
+    `/video-people/${encodeURIComponent(suggestionId)}/${encodeURIComponent(personId)}.jpg?view=${encodeURIComponent(view)}${width ? `&width=${encodeURIComponent(width)}` : ''}`,
   );
 
 const call = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
@@ -705,7 +708,7 @@ export const curator = {
   albumPins: (albumId: string, signal?: AbortSignal) =>
     call<{ pins: Record<string, number> }>(`/albums/${encodeURIComponent(albumId)}/pins`, { signal }),
   health: () => call<Health>('/health'),
-  inbox: () => call<InboxGroup[]>('/inbox'),
+  inbox: (signal?: AbortSignal) => call<InboxGroup[]>('/inbox', signal ? { signal } : undefined),
   group: (key: string, status = 'pending', limit = 100, offset = 0) =>
     call<GroupPage>(
       `/inbox/${encodeURIComponent(key)}?status=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`,
@@ -717,20 +720,23 @@ export const curator = {
   /** a rejection or a failed apply back to waiting; the ids it leaves out stay as they were (a restored version whose
   file is gone, a week after it was rejected) */
   reopen: (ids: number[]) => post<{ reopened: number[] }>('/suggestions/reopen', { ids }),
-  libraryHealth: () => call<LibraryHealth>('/library-health'),
-  history: (limit = 100) => call<HistoryEntry[]>(`/history?limit=${limit}`),
-  kinds: () => call<JobKind[]>('/kinds'),
-  jobs: (limit = 30) => call<JobRow[]>(`/jobs?limit=${limit}`),
+  libraryHealth: (signal?: AbortSignal) => call<LibraryHealth>('/library-health', signal ? { signal } : undefined),
+  history: (limit = 100, signal?: AbortSignal) =>
+    call<HistoryEntry[]>(`/history?limit=${limit}`, signal ? { signal } : undefined),
+  kinds: (signal?: AbortSignal) => call<JobKind[]>('/kinds', signal ? { signal } : undefined),
+  jobs: (limit = 30, signal?: AbortSignal) => call<JobRow[]>(`/jobs?limit=${limit}`, signal ? { signal } : undefined),
   /** the runs that failed in the last `days` (a Curator from before 2026-10-18 gives the newest runs of any kind:
   filtered here too) */
-  failedJobs: (days = 7, limit = 50) =>
-    call<JobRow[]>(`/jobs?status=failed&days=${days}&limit=${limit}`).then((rows) =>
+  failedJobs: (days = 7, limit = 50, signal?: AbortSignal) =>
+    call<JobRow[]>(`/jobs?status=failed&days=${days}&limit=${limit}`, signal ? { signal } : undefined).then((rows) =>
       rows.filter((row) => row.status === 'failed'),
     ),
   startJob: (kind: string, params: Record<string, unknown> = {}) => post<{ id: number }>('/jobs', { kind, params }),
-  cancelJob: (id: number) => post<{ cancelled: boolean }>(`/jobs/${id}/cancel`, {}),
-  nextLabels: (set: string, count = 10) => call<LabelBatch>(`/labels/${set}/next?count=${count}`),
-  labelStats: (set: string) => call<{ labelled: number; target: number }>(`/labels/${set}`),
+  cancelJob: (id: number) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  nextLabels: (set: string, count = 10, signal?: AbortSignal) =>
+    call<LabelBatch>(`/labels/${encodeURIComponent(set)}/next?count=${count}`, signal ? { signal } : undefined),
+  labelStats: (set: string, signal?: AbortSignal) =>
+    call<{ labelled: number; target: number }>(`/labels/${encodeURIComponent(set)}`, signal ? { signal } : undefined),
   ask: (question: string, size = 60, signal?: AbortSignal) =>
     call<AskResult>('/ask', { method: 'POST', body: JSON.stringify({ question, size }), signal }),
   /** start loading Ask's language model before the question arrives */
@@ -750,11 +756,12 @@ export const curator = {
       `/stories?${new URLSearchParams(Object.entries(subject).map(([k, v]) => [k, String(v)]))}`,
     ),
   putLabel: (set: string, key: string, value: Record<string, unknown>) =>
-    call<{ labelled: number; target: number }>(`/labels/${set}/${encodeURIComponent(key)}`, {
+    call<{ labelled: number; target: number }>(`/labels/${encodeURIComponent(set)}/${encodeURIComponent(key)}`, {
       method: 'PUT',
       body: JSON.stringify({ value }),
     }),
-  suggestion: (id: number) => call<Suggestion>(`/suggestions/${id}`),
+  suggestion: (id: number, signal?: AbortSignal) =>
+    call<Suggestion>(`/suggestions/${encodeURIComponent(id)}`, signal ? { signal } : undefined),
   /** the object-removal brush: a mask painted over a photo (a PNG data URL, white where it is to be filled in); the
   job's result names the suggestion holding the new version */
   inpaint: (assetId: string, mask: string) =>
@@ -775,7 +782,7 @@ export const curator = {
   names the suggestion holding the new version */
   adjust: (assetId: string, settings: AdjustSettings) =>
     post<{ job: number }>('/adjust', { asset_id: assetId, settings }),
-  overview: () => call<CuratorOverview>('/overview'),
+  overview: (signal?: AbortSignal) => call<CuratorOverview>('/overview', signal ? { signal } : undefined),
   /** Gallery's duplicate groups that are QR-code slips (payment receipts), for the Duplicates page to leave out */
   duplicatesWithQr: () => call<{ groups: string[] }>('/duplicates/qr'),
   /** queue tonight's jobs now */
@@ -785,12 +792,12 @@ export const curator = {
   shareVideo: (assetId: string, app: ShareApp) =>
     post<{ ready?: ShareResult; job?: number }>('/share', { asset_id: assetId, preset: app }),
   /** pick a stack's best photo, carefully (a job of 10-60 seconds; its result is a StackPick) */
-  pickBest: (stackId: string) => post<{ job: number }>(`/stacks/${stackId}/best`, {}),
+  pickBest: (stackId: string) => post<{ job: number }>(`/stacks/${encodeURIComponent(stackId)}/best`, {}),
   /** a photo book of an album, a trip or a year (`title` and `photos` left out: Curator's own); follow it with book() */
   makeBook: (subject: BookSubject, title?: string, photos?: number) =>
     post<{ job: number }>('/books', { ...subject, title, photos }),
   /** a photo book being made, or made */
-  book: (jobId: number) => call<BookJob>(`/books/${jobId}`),
+  book: (jobId: number) => call<BookJob>(`/books/${encodeURIComponent(jobId)}`),
   /** a memory shared as a playable film: Curator keeps the film for the link Gallery made, for the public player */
   shareMemory: (memoryId: string, body: { linkId: string; key: string; presentation: MemoryPresentation }) =>
     post<{ ready: boolean; count: number }>(`/memories/${encodeURIComponent(memoryId)}/share`, body),
@@ -804,9 +811,9 @@ export const curator = {
     }),
   /** a memory's film saved as video (film.render on Curator's applier); follow it with film() */
   saveFilm: (request: FilmRequest) => post<{ job: number }>('/films', request),
-  keepFilm: (jobId: number) => post<{ assetId: string }>(`/films/${jobId}/gallery`, {}),
+  keepFilm: (jobId: number) => post<{ assetId: string }>(`/films/${encodeURIComponent(jobId)}/gallery`, {}),
   /** a film being saved as video, or saved */
-  film: (jobId: number) => call<FilmJob>(`/films/${jobId}`),
+  film: (jobId: number) => call<FilmJob>(`/films/${encodeURIComponent(jobId)}`),
   /** Look Up: what the photo shows that has a name (the kept answer unless `again`) */
   lookUp: (assetId: string, again = false, signal?: AbortSignal) =>
     call<LookUpAnswer>('/lookup', { method: 'POST', body: JSON.stringify({ asset_id: assetId, again }), signal }),
@@ -815,10 +822,10 @@ export const curator = {
     call<SmartPreview>('/smart-albums/preview', { method: 'POST', body: JSON.stringify(rule), signal }),
   smartCreate: (name: string, rule: SmartRule) => post<SmartAlbum>('/smart-albums', { name, rule }),
   smartUpdate: (id: number, rule: SmartRule) =>
-    call<SmartAlbum>(`/smart-albums/${id}`, { method: 'PUT', body: JSON.stringify(rule) }),
-  smartForAlbum: (albumId: string) => call<SmartAlbum | null>(`/smart-albums/by-album/${albumId}`),
+    call<SmartAlbum>(`/smart-albums/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(rule) }),
+  smartForAlbum: (albumId: string) => call<SmartAlbum | null>(`/smart-albums/by-album/${encodeURIComponent(albumId)}`),
   smartGet: (id: number) => call<SmartAlbum[]>('/smart-albums').then((all) => all.find((s) => s.id === id)),
-  smartStop: (id: number) => call<void>(`/smart-albums/${id}`, { method: 'DELETE' }),
+  smartStop: (id: number) => call<void>(`/smart-albums/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** bank slips and payment QR codes with their amounts, for Utilities › Bank slips */
   slips: () => call<SlipList>('/slips'),
   /** the switch for filing new slips and QR codes into QR as they arrive */
@@ -863,6 +870,7 @@ becomes one ChatEvent. A block cut between two pieces waits for the rest; a malf
 */
 export const createChatEventParser = (onEvent: (event: ChatEvent) => void) => {
   let buffer = '';
+  let pendingCarriageReturn = false;
   const emit = (block: string) => {
     let type = 'message';
     const data: string[] = [];
@@ -883,7 +891,21 @@ export const createChatEventParser = (onEvent: (event: ChatEvent) => void) => {
     }
   };
   const push = (piece: string) => {
-    buffer += piece.replaceAll('\r\n', '\n');
+    if (piece.length === 0) {
+      return;
+    }
+    if (pendingCarriageReturn) {
+      pendingCarriageReturn = false;
+      if (piece.startsWith('\n')) {
+        piece = piece.slice(1);
+        if (piece.length === 0) {
+          return;
+        }
+      }
+    }
+    const normalized = piece.replaceAll('\r\n', '\n');
+    pendingCarriageReturn = normalized.endsWith('\r');
+    buffer += normalized.replaceAll('\r', '\n');
     let end = buffer.indexOf('\n\n');
     while (end !== -1) {
       emit(buffer.slice(0, end));
@@ -893,6 +915,7 @@ export const createChatEventParser = (onEvent: (event: ChatEvent) => void) => {
   };
   /** the stream ended: a last block without its blank line still counts */
   const finish = () => {
+    pendingCarriageReturn = false;
     if (buffer.trim()) {
       emit(buffer);
     }
@@ -953,24 +976,56 @@ export const chatStream = async (
   }
 };
 
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
 /**
 Poll a Curator job until it leaves the queue, asking every `every` milliseconds (a quick job wants it sooner). Local
-Omarchy layer: while another account is signed in in the tab, the job its owner started is not asked about
-(curatorIsMine); it is followed again once Curator's owner is back.
+Omarchy layer: exits immediately without polling if the caller aborts (`signal`) or another account is signed in
+(`!curatorIsMine()`), so polling loops never spin indefinitely after logout or unmount.
 */
-export const waitForJob = async (id: number, onProgress?: (job: JobRow) => void, every = 1500) => {
-  for (;;) {
-    if (curatorIsMine()) {
-      const jobs = await curator.jobs(50);
-      const job = jobs.find((row) => row.id === id);
-      if (!job) {
-        return;
+export const waitForJob = async (
+  id: number,
+  onProgress?: (job: JobRow) => void,
+  every = 1500,
+  signal?: AbortSignal,
+): Promise<JobRow | undefined> => {
+  while (!signal?.aborted && curatorIsMine()) {
+    let jobs: JobRow[];
+    try {
+      jobs = await (signal ? curator.jobs(50, signal) : curator.jobs(50));
+    } catch (error) {
+      if (signal?.aborted || !curatorIsMine()) {
+        return undefined;
       }
-      onProgress?.(job);
-      if (job.status !== 'queued' && job.status !== 'running') {
-        return job;
-      }
+      throw error;
     }
-    await new Promise((resolve) => setTimeout(resolve, every));
+    if (signal?.aborted || !curatorIsMine()) {
+      return undefined;
+    }
+    const job = jobs.find((row) => row.id === id);
+    if (!job) {
+      return undefined;
+    }
+    onProgress?.(job);
+    if (job.status !== 'queued' && job.status !== 'running') {
+      return job;
+    }
+    await sleep(every, signal);
   }
+  return undefined;
 };

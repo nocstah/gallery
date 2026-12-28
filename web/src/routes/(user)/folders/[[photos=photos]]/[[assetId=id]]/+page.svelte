@@ -14,6 +14,7 @@
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import GalleryPhotoMenu from '#lib/gallery/photo-menu/GalleryPhotoMenu.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
   import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
@@ -36,9 +37,15 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.tree,
+  );
+  const current = $derived(routeData.current);
 
   const query = createPreloadedQuery(getFolderTreeQuery);
-  const root = $derived(query.data);
+  const keptRoot = keepRouteData(() => query.data, Boolean);
+  const root = $derived(keptRoot.current);
 
   const viewport: Viewport = $state({ width: 0, height: 0 });
   let folderScrollContainer: HTMLElement | undefined = $state();
@@ -52,11 +59,11 @@
   const countFolders = (node: TreeNode): number =>
     node.children.reduce((sum, child) => sum + countFolders(child), node.hasAssets ? 1 : 0);
   const folderCount = $derived(countFolders(root));
-  const barTitle = $derived(data.tree.path ? data.tree.value : data.meta.title);
+  const barTitle = $derived(current.tree.path ? current.tree.value : (current.meta?.title ?? ''));
   const barDescription = $derived(
-    data.tree.path
-      ? data.tree.parents.length > 1
-        ? data.tree.path
+    current.tree.path
+      ? current.tree.parents.length > 1
+        ? current.tree.path
         : undefined
       : $t('folders_count', { values: { count: folderCount } }),
   );
@@ -86,8 +93,8 @@
 
   const triggerAssetUpdate = async () => {
     assetMultiSelectManager.clear();
-    if (data.tree.path) {
-      await queryClient.invalidateQueries({ queryKey: QueryKeys.folderAssets({ path: data.tree.path }) });
+    if (current.tree.path) {
+      await queryClient.invalidateQueries({ queryKey: QueryKeys.folderAssets({ path: current.tree.path }) });
     }
     await refreshAll();
   };
@@ -97,24 +104,24 @@
   };
 
   const handleSelectAllAssets = () => {
-    if (!data.pathAssets) {
+    if (!current.pathAssets) {
       return;
     }
 
-    assetMultiSelectManager.selectAssets(data.pathAssets.map((asset) => toTimelineAsset(asset)));
+    assetMultiSelectManager.selectAssets(current.pathAssets.map((asset) => toTimelineAsset(asset)));
   };
 </script>
 
 <UserPageLayout title={barTitle} description={barDescription}>
   {#snippet leading()}
-    {#if data.tree.parent}
+    {#if current.tree.parent}
       <IconButton
         shape="round"
         color="secondary"
         variant="ghost"
         icon={mdiArrowLeft}
         aria-label={$t('to_parent')}
-        href={getLinkForPath(data.tree.parent.path)}
+        href={getLinkForPath(current.tree.parent.path)}
       />
     {/if}
   {/snippet}
@@ -125,7 +132,7 @@
       <!-- Local Omarchy layer: the tree reads like the albums' tree (sidebar/explorer-tree.svelte) -->
       <ExplorerTree
         tree={root}
-        active={data.tree.path}
+        active={current.tree.path}
         getLink={getLinkForPath}
         title={$t('folders')}
         icon={{ icon: mdiFolderOutline, flipped: true }}
@@ -146,7 +153,7 @@
        drew a breadcrumb slab and a grid of 64px icons; the bar carries the way up; the folder's own photos follow -->
   <section class="h-full immich-scrollbar overflow-auto" bind:this={folderScrollContainer}>
     <ExplorerList
-      node={data.tree}
+      node={current.tree}
       getLink={getLinkForPath}
       icon={mdiFolderOutline}
       count={foldersIn}
@@ -154,15 +161,15 @@
     />
 
     <!-- Assets -->
-    {#if data.pathAssets && data.pathAssets.length > 0}
+    {#if current.pathAssets && current.pathAssets.length > 0}
       <div
         bind:clientHeight={viewport.height}
         bind:clientWidth={viewport.width}
         class="ws-folder-photos"
-        class:mt-6={data.tree.size > 0}
+        class:mt-6={current.tree.size > 0}
       >
         <GalleryViewer
-          assets={data.pathAssets}
+          assets={current.pathAssets}
           assetInteraction={assetMultiSelectManager}
           {viewport}
           showAssetName={true}
@@ -179,10 +186,10 @@
      (gallery/photo-menu) -->
 <GalleryPhotoMenu
   page="folders"
-  assets={data.pathAssets ?? []}
+  assets={current.pathAssets ?? []}
   reveal
   onFavorite={(ids, isFavorite) =>
-    updateSearchResults(data.pathAssets ?? [], ids, (asset) => (asset.isFavorite = isFavorite))}
+    updateSearchResults(current.pathAssets ?? [], ids, (asset) => (asset.isFavorite = isFavorite))}
   onArchive={triggerAssetUpdate}
   onVisibilitySet={handleSetVisibility}
   onAssetDelete={triggerAssetUpdate}

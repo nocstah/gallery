@@ -173,6 +173,100 @@ describe('the chat page', () => {
     expect(screen.getByText('3 events')).toBeInTheDocument();
     expect(screen.getByText('Norway trips')).toBeInTheDocument();
   });
+
+  it('aborts an active stream on unmount and never calls goto after leaving the page', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let pushEvent: ((event: ChatEvent) => void) | undefined;
+    let resolveStream: ((value: 'ended' | 'aborted') => void) | undefined;
+    vi.mocked(chatStream).mockImplementationOnce((_chatId, _message, onEvent, signal) => {
+      pushEvent = onEvent;
+      capturedSignal = signal;
+      return new Promise((resolve) => {
+        resolveStream = resolve;
+      });
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = renderPage();
+    await user.type(screen.getByRole('textbox'), 'Show me sunsets{Enter}');
+    expect(capturedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // late events arriving after unmount must never navigate away on another route
+    pushEvent?.({ type: 'chat', data: { id: 'c-late' } });
+    resolveStream?.('aborted');
+    await Promise.resolve();
+    expect(goto).not.toHaveBeenCalled();
+  });
+
+  it('aborts an in-flight stream and loads the chosen chat when switching conversations mid-stream', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveStream: ((value: 'ended' | 'aborted') => void) | undefined;
+    vi.mocked(curator.chats).mockResolvedValue([
+      { id: 'c-other', title: 'Other chat', updated_at: '2026-10-12T08:00:00Z' },
+    ]);
+    vi.mocked(curator.chat).mockResolvedValue({
+      id: 'c-other',
+      title: 'Other chat',
+      updated_at: '2026-10-12T08:00:00Z',
+      turns: [
+        { role: 'user', text: 'Previous question' },
+        { role: 'assistant', text: 'Loaded other chat.', steps: [], photos: [], proposals: [], jobs: [] },
+      ],
+    });
+    vi.mocked(chatStream).mockImplementationOnce((_chatId, _message, _onEvent, signal) => {
+      capturedSignal = signal;
+      return new Promise((resolve) => {
+        resolveStream = resolve;
+      });
+    });
+    vi.mocked(goto).mockImplementation((url) => {
+      reactivePageMock.reset(new URL(String(url), 'https://gallery.test/chat').href);
+      return Promise.resolve();
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Earlier chats' })).toBeInTheDocument());
+
+    await user.type(screen.getByRole('textbox'), 'Still streaming{Enter}');
+    expect(capturedSignal?.aborted).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Earlier chats' }));
+    await user.click(await screen.findByText('Other chat'));
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(await screen.findByText('Loaded other chat.')).toBeInTheDocument();
+    expect(curator.chat).toHaveBeenCalledWith('c-other');
+
+    resolveStream?.('aborted');
+    await Promise.resolve();
+    expect(screen.getByText('Loaded other chat.')).toBeInTheDocument();
+  });
+
+  it('handles non-sequential step indices without sparse-array crashes', async () => {
+    answering(
+      { type: 'chat', data: { id: 'c2' } },
+      { type: 'step', data: { index: 3, tool: 'search_photos', args: { visual: 'mountains' } } },
+      { type: 'photos', data: { step: 3, total: 2, ids: ids.slice(0, 2), ranked: false } },
+      { type: 'step_done', data: { index: 3, outcome: { found: 2 } } },
+      { type: 'step', data: { index: 1, tool: 'list_events', args: { words: 'Alps' } } },
+      { type: 'step_done', data: { index: 1, outcome: { total: 1, events: 1 } } },
+      { type: 'text', data: { delta: 'Done.' } },
+      { type: 'done', data: { id: 'c2' } },
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(screen.getByRole('textbox'), 'Mountains{Enter}');
+    expect(screen.getByText('Searched the photos')).toBeInTheDocument();
+    expect(screen.getByText('2 found')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /^Photo \d+$/ })).toHaveLength(2);
+    expect(screen.getByText('Looked up events and trips')).toBeInTheDocument();
+    expect(thread().getByText('Done.')).toBeInTheDocument();
+  });
 });
 
 // Local Omarchy layer: the words for Curator not answering name the port it is expected on (utils/curator's

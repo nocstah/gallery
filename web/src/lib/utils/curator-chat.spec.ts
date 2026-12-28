@@ -55,6 +55,35 @@ describe('createChatEventParser', () => {
     expect(events[0]).toEqual({ type: 'chat', data: { id: 'c1' } });
   });
 
+  it('parses events without dropping them when CRLF delimiters split across chunks', () => {
+    const { events, onEvent } = collect();
+    const parser = createChatEventParser(onEvent);
+    parser.push('event: chat\r\ndata: {"id": "c1"}\r\n\r');
+    parser.push('\nevent: text\r');
+    parser.push('');
+    parser.push('\ndata: {"delta": "Hi"}\r\n\r');
+    parser.push('\nevent: done\r\ndata: {"id": "c1"}\r\n\r\n');
+    expect(events).toEqual([
+      { type: 'chat', data: { id: 'c1' } },
+      { type: 'text', data: { delta: 'Hi' } },
+      { type: 'done', data: { id: 'c1' } },
+    ]);
+  });
+
+  it('parses CRLF-delimited events fed one character at a time', () => {
+    const { events, onEvent } = collect();
+    const parser = createChatEventParser(onEvent);
+    const payload = 'event: chat\r\ndata: {"id": "c1"}\r\n\r\nevent: done\r\ndata: {"id": "c1"}\r\n\r\n';
+    for (const char of payload) {
+      parser.push(char);
+    }
+    parser.finish();
+    expect(events).toEqual([
+      { type: 'chat', data: { id: 'c1' } },
+      { type: 'done', data: { id: 'c1' } },
+    ]);
+  });
+
   it('skips a block that is not JSON and goes on', () => {
     const { events, onEvent } = collect();
     const parser = createChatEventParser(onEvent);

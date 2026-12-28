@@ -43,7 +43,10 @@ export const unlockFilmSound = () => {
       .catch(() => {
         // not allowed after all: the film still offers Turn on sound
         unlocked.delete(audio);
-        spares.splice(spares.indexOf(audio), 1);
+        const index = spares.indexOf(audio);
+        if (index !== -1) {
+          spares.splice(index, 1);
+        }
       });
   }
 };
@@ -321,19 +324,27 @@ export class FilmMusic {
     if (this.#audio) {
       this.#audio.muted = muted;
     }
+    for (const { audio } of this.#fades) {
+      audio.muted = muted;
+    }
   }
 
   destroy() {
     this.#destroyed = true;
     this.playing = false;
     this.loading = false;
-    for (const { fade } of this.#fades) {
-      fade.cancel();
-    }
+    const fades = this.#fades;
     this.#fades = [];
-    if (this.#audio) {
-      this.#release(this.#audio);
-      this.#audio = undefined;
+    const current = this.#audio;
+    this.#audio = undefined;
+    for (const { audio, fade } of fades) {
+      fade.cancel();
+      if (audio !== current) {
+        this.#release(audio);
+      }
+    }
+    if (current) {
+      this.#release(current);
     }
   }
 }

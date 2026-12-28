@@ -17,7 +17,7 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { goto } from '$app/navigation';
 import RoomPlayer from './RoomPlayer.svelte';
-import { memoryReel, type RoomRequest } from './room-reels';
+import { albumReel, memoryReel, type RoomRequest } from './room-reels';
 import { loadAlbumAssets, loadToday } from './room-source';
 
 const { mockAuth } = vi.hoisted(() => ({
@@ -155,13 +155,16 @@ describe('RoomPlayer', () => {
     await playing('October 2025');
 
     // the camera's data is asked of the photos the gate would let in once they have it
-    expect(searchAssets).toHaveBeenCalledWith({
-      metadataSearchDto: {
-        withSharedSpaces: true,
-        filter: { or: [{ id: { eq: 'm1-1' } }, { id: { eq: 'm1-2' } }], make: { ne: null } },
-        size: 2,
+    expect(searchAssets).toHaveBeenCalledWith(
+      {
+        metadataSearchDto: {
+          withSharedSpaces: true,
+          filter: { or: [{ id: { eq: 'm1-1' } }, { id: { eq: 'm1-2' } }], make: { ne: null } },
+          size: 2,
+        },
       },
-    });
+      { signal: expect.any(AbortSignal) },
+    );
     const shown = () =>
       [...document.querySelectorAll<HTMLElement>('.film-layer')].sort(
         (a, b) => Number(b.style.zIndex) - Number(a.style.zIndex),
@@ -433,5 +436,93 @@ describe('RoomPlayer', () => {
 
     await fireEvent.keyDown(document, { key: 'Escape' });
     expect(goto).toHaveBeenCalledWith('/photos', { replaceState: true });
+  });
+
+  it('aborts in-flight album loads on source switch and unmount and ignores stale responses', async () => {
+    const signals: AbortSignal[] = [];
+    let resolveFirst: (value: never) => void = () => undefined;
+    let resolveSecond: (value: never) => void = () => undefined;
+
+    vi.mocked(getAlbumInfo)
+      .mockImplementationOnce((_, opts) => {
+        if (opts?.signal) {
+          signals.push(opts.signal);
+        }
+        return new Promise((resolve) => {
+          resolveFirst = resolve as (value: never) => void;
+        });
+      })
+      .mockImplementationOnce((_, opts) => {
+        if (opts?.signal) {
+          signals.push(opts.signal);
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve as (value: never) => void;
+        });
+      });
+    vi.mocked(loadAlbumAssets).mockImplementation((id) =>
+      Promise.resolve([
+        assetFactory.build({
+          id: `${id}-asset`,
+          type: AssetTypeEnum.Image,
+          width: 4000,
+          height: 3000,
+          localDateTime: '2025-10-18T10:00:00.000Z',
+          thumbhash: null,
+        }),
+      ]),
+    );
+
+    const { rerender, unmount } = render(RoomPlayer, { request: { kind: 'album', albumId: 'a1' } });
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0].aborted).toBe(false);
+
+    await rerender({ request: { kind: 'album', albumId: 'a2' } });
+    await waitFor(() => expect(signals).toHaveLength(2));
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+
+    // Late resolution of the superseded album must not hijack playback.
+    resolveFirst({ id: 'a1', albumName: 'Stale Album', assetCount: 1 } as never);
+    resolveSecond({ id: 'a2', albumName: 'Fresh Album', assetCount: 1 } as never);
+    await playing('Fresh Album');
+
+    unmount();
+    expect(signals[1].aborted).toBe(true);
+  });
+
+  it('evicts non-adjacent album assets as the chain advances instead of retaining every visited album', async () => {
+    const makeAlbum = (id: string, albumName: string) =>
+      albumReel({ id, albumName, assetCount: 1, startDate: null, endDate: null } as never);
+    vi.mocked(loadToday).mockResolvedValue([
+      makeAlbum('a1', 'Album 1'),
+      makeAlbum('a2', 'Album 2'),
+      makeAlbum('a3', 'Album 3'),
+    ]);
+    vi.mocked(loadAlbumAssets).mockImplementation((id) =>
+      Promise.resolve([
+        assetFactory.build({
+          id: `${id}-0`,
+          type: AssetTypeEnum.Image,
+          width: 4000,
+          height: 3000,
+          localDateTime: '2025-10-18T10:00:00.000Z',
+          thumbhash: null,
+        }),
+      ]),
+    );
+
+    render(RoomPlayer, { request: today });
+    await playing('Album 1');
+    await waitFor(() => expect(loadAlbumAssets).toHaveBeenCalledWith('a2'));
+
+    await fireEvent.keyDown(document, { key: 'ArrowDown' });
+    await playing('Album 2');
+    await waitFor(() => expect(loadAlbumAssets).toHaveBeenCalledWith('a3'));
+
+    // Advancing to Album 3 makes Album 1 the next reel again; because Album 1 was evicted, it is loaded anew.
+    await fireEvent.keyDown(document, { key: 'ArrowDown' });
+    await playing('Album 3');
+    await waitFor(() => expect(vi.mocked(loadAlbumAssets).mock.calls.filter(([id]) => id === 'a1')).toHaveLength(2));
   });
 });

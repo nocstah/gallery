@@ -8,6 +8,7 @@
   import SpaceAlbumFolderCard from '#lib/components/spaces/space-album-folder-card.svelte';
   import GroupTab from '#lib/elements/GroupTab.svelte';
   import SearchBar from '#lib/elements/SearchBar.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
   import { folderFaces } from '#lib/managers/folder-faces.svelte.ts';
   import { specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
@@ -46,11 +47,19 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.meta,
+  );
 
   const queries = {
     ownedAlbums: createPreloadedQuery(() => getAllAlbumsQuery({ isOwned: true })),
     sharedAlbums: createPreloadedQuery(() => getAllAlbumsQuery({ isShared: true })),
   };
+  const keptOwnedAlbums = keepRouteData(() => queries.ownedAlbums.data, Array.isArray);
+  const keptSharedAlbums = keepRouteData(() => queries.sharedAlbums.data, Array.isArray);
+  const ownedAlbums = $derived(keptOwnedAlbums.current);
+  const sharedAlbums = $derived(keptSharedAlbums.current);
 
   let searchQuery = $state('');
   let albumGroups: string[] = $state([]);
@@ -67,8 +76,8 @@
   // search still finds them
   const inLevel = (album: AlbumResponseDto) =>
     !browsing || (albumFolders.folderOf(album.id) === folderId && !specialAlbumOf(album.id));
-  const ownedHere = $derived(queries.ownedAlbums.data.filter((album) => inLevel(album)));
-  const sharedHere = $derived(queries.sharedAlbums.data.filter((album) => inLevel(album)));
+  const ownedHere = $derived(ownedAlbums.filter((album) => inLevel(album)));
+  const sharedHere = $derived(sharedAlbums.filter((album) => inLevel(album)));
   const summaries = $derived(buildFolderSummaries(albumFolders.folders, albumFolders.linked));
   const isEmpty = (folder: SharedSpaceAlbumFolderDto) => (summaries.get(folder.id)?.albumCount ?? 0) === 0;
   // folders by name, the way a person numbers them ("2" before "10", years in order); one with no albums yet waits
@@ -111,7 +120,7 @@
   // what a drop is checked against: the Space's albums where they are, and every other album of mine at the top
   const droppable = $derived.by(() => {
     const linked = new Set(albumFolders.linked.map(({ id }) => id));
-    const outside = queries.ownedAlbums.data
+    const outside = ownedAlbums
       .filter(({ id }) => !linked.has(id))
       .map(({ id }) => ({ id, folderId: null }) as SharedSpaceLinkedAlbumDto);
     return [...albumFolders.linked, ...outside];
@@ -169,7 +178,7 @@
   // an album card is a link to the album: dragging one carries the album, for a folder or a crumb to take
   const dragAlbum = (event: DragEvent) => {
     const href = (event.target as Element | null)?.closest?.('a[href]')?.getAttribute('href');
-    const album = href ? queries.ownedAlbums.data.find(({ id }) => href === Route.viewAlbum({ id })) : undefined;
+    const album = href ? ownedAlbums.find(({ id }) => href === Route.viewAlbum({ id })) : undefined;
     if (!album || !event.dataTransfer) {
       return;
     }
@@ -193,7 +202,7 @@
   }}
 />
 
-<UserPageLayout title={data.meta.title} {@attach scrollMemory({ routeStartsWith: Route.albums() })}>
+<UserPageLayout title={routeData.current.meta?.title ?? ''} {@attach scrollMemory({ routeStartsWith: Route.albums() })}>
   {#snippet buttons()}
     <div class="flex place-items-center gap-2">
       <AlbumsControls {albumGroups} bind:searchQuery />

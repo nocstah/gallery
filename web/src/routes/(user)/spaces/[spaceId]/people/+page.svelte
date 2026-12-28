@@ -12,7 +12,7 @@
   import { confirmAndMergeSpacePerson, findSpacePersonNamed } from '#lib/gallery/people/space-person-name-merge.ts';
   import { PeopleFilterBy, PeopleSortBy, peopleViewSettings } from '#lib/gallery/stores/preferences.store.ts';
   import { clearQueryParam } from '#lib/gallery/utils/clear-query-param.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { spaceUiManager } from '#lib/managers/space-ui-manager.svelte.ts';
   import PersonEditBirthDateModal from '#lib/modals/PersonEditBirthDateModal.svelte';
@@ -66,11 +66,15 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && Array.isArray(next.members) && Array.isArray(next.people),
+  );
 
   const PAGE_SIZE = 100;
 
-  const space: SharedSpaceResponseDto = $derived(data.space);
-  const members: SharedSpaceMemberResponseDto[] = $derived(data.members);
+  const space: SharedSpaceResponseDto = $derived(routeData.current.space);
+  const members: SharedSpaceMemberResponseDto[] = $derived(routeData.current.members);
   let people = $state<SharedSpacePersonResponseDto[]>([]);
   // How many rows the SERVER has served, which is what OFFSET counts -- not `people.length`, which
   // is what survived `appendUniqueById`. The two diverge the moment a shifted window repeats a row,
@@ -162,7 +166,7 @@
       statisticsSearchName === activeStatisticsSearchName,
   );
   let spaceFaceStatisticsCacheKey = $derived(
-    `user:${authManager.user.id}:space:${space.id}:people:face-statistics:name=${encodeURIComponent(activeSearchFilterName)}`,
+    `user:${authUser()?.id ?? ''}:space:${space.id}:people:face-statistics:name=${encodeURIComponent(activeSearchFilterName)}`,
   );
   let allPeople = $state<SharedSpacePersonResponseDto[]>([]);
   let mergingPerson = $state<SharedSpacePersonResponseDto>();
@@ -175,21 +179,22 @@
   let hasSpacePeople = $state(false);
 
   $effect(() => {
-    if (data.space.id === loadedSpaceId) {
+    const current = routeData.current;
+    if (current.space.id === loadedSpaceId) {
       return;
     }
 
-    people = data.people;
-    peopleOffset = data.people.length;
-    peopleStatistics = data.peopleStatistics;
-    hasSpacePeople = data.hasSpacePeople;
+    people = current.people;
+    peopleOffset = current.people.length;
+    peopleStatistics = current.peopleStatistics;
+    hasSpacePeople = current.hasSpacePeople;
     statisticsSearchName = null;
-    hasMore = data.people.length >= PAGE_SIZE;
+    hasMore = current.people.length >= PAGE_SIZE;
     mergingPerson = undefined;
-    loadedSpaceId = data.space.id;
+    loadedSpaceId = current.space.id;
   });
 
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isOwner = $derived(currentMember?.role === SharedSpaceRole.Owner);
   const isEditor = $derived(isOwner || currentMember?.role === SharedSpaceRole.Editor);
   const canManageVisibility = $derived(isEditor && hasSpacePeople);

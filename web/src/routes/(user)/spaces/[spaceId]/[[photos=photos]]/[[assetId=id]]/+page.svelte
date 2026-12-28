@@ -24,8 +24,8 @@
   import { MAX_SPACE_ASSETS_PER_REQUEST } from '#lib/constants.ts';
   import SpacePhotoMenu from '#lib/gallery/photo-menu/SpacePhotoMenu.svelte';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { registerSelectionContext, registerSpaceContext } from '#lib/managers/command-context-manager.svelte.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
@@ -100,21 +100,27 @@
   }
 
   let { data }: Props = $props();
-  let space: SharedSpaceResponseDto = $state(data.space);
-  let members: SharedSpaceMemberResponseDto[] = $state(data.members);
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && Array.isArray(next.members),
+  );
+  let space = $derived<SharedSpaceResponseDto>(routeData.current.space);
+  const members = $derived<SharedSpaceMemberResponseDto[]>(routeData.current.members);
 
   const initialSearchState = getSearchablePageState(page.url);
 
   // Sync when navigating between spaces (component persists, data updates)
+  let shownSpaceId: string | undefined;
   $effect(() => {
-    if (data.space.id === space.id) {
+    const currentSpaceId = space.id;
+    if (shownSpaceId === undefined || currentSpaceId === shownSpaceId) {
+      shownSpaceId = currentSpaceId;
       return;
     }
 
+    shownSpaceId = currentSpaceId;
     const nextSearchState = getSearchablePageState(page.url);
     const nextFilterState = getSearchablePageFilterState(page.url);
-    space = data.space;
-    members = data.members;
     filters = {
       ...createFilterState(),
       ...nextFilterState,
@@ -125,6 +131,7 @@
     albumNames.clear();
     ownerNames.clear();
     consumeTypedSearchNamesInto(page.url.pathname + page.url.search, personNames, tagNames);
+    searchResults = [];
     isLoading = false;
     smartFacetInFlight?.controller.abort();
     smartFacets = undefined;
@@ -387,7 +394,7 @@
     syncFilterUrl(nextFilters);
   }
 
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isOwner = $derived(currentMember?.role === SharedSpaceRole.Owner);
   const isEditor = $derived(
     currentMember?.role === SharedSpaceRole.Owner || currentMember?.role === SharedSpaceRole.Editor,
@@ -443,7 +450,11 @@
   const isSelectionMode = $derived(viewMode === 'select-assets' || viewMode === 'select-cover');
 
   const refreshSpace = async () => {
-    space = await getSpace({ id: space.id });
+    const targetSpaceId = space.id;
+    const updated = await getSpace({ id: targetSpaceId });
+    if (space.id === targetSpaceId) {
+      space = updated;
+    }
   };
 
   const handleEscape = () => {
@@ -640,11 +651,14 @@
     await applySpaceAddSuccess();
   };
 
-  const onSpaceRemoveAssets = async ({ assetIds }: { assetIds: string[]; spaceId: string }) => {
+  const onSpaceRemoveAssets = async ({ assetIds, spaceId }: { assetIds: string[]; spaceId: string }) => {
+    if (spaceId !== space.id) {
+      return;
+    }
     if (showSearchResults) {
       removeSearchResults(searchResults, assetIds);
     } else {
-      timelineManager.removeAssets(assetIds);
+      timelineManager?.removeAssets(assetIds);
     }
     await refreshSpace();
     // Also revalidate layout data so the shell's Photos tab count badge updates.

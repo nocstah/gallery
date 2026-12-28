@@ -74,23 +74,52 @@
       : $t('moves_dialog_title_person_unnamed', { values: names });
   });
 
-  onMount(async () => {
-    if (request.kind === 'person') {
-      void getPersonStatistics({ id: request.person.id })
-        .then(({ assets }) => (personCount = assets))
-        .catch(() => undefined);
-      void searchAssetStatistics({
-        statisticsSearchDto: { personIds: [request.person.id], visibility: AssetVisibility.Archive },
-      })
-        .then(({ total }) => (archivedCount = total))
-        .catch(() => (archivedCount = null));
+  $effect(() => {
+    const personId = request.kind === 'person' ? request.person.id : undefined;
+    personCount = undefined;
+    archivedCount = undefined;
+    withArchived = false;
+    if (!personId) {
+      return;
     }
+    let active = true;
+    void getPersonStatistics({ id: personId })
+      .then(({ assets }) => {
+        if (active) {
+          personCount = assets;
+        }
+      })
+      .catch(() => undefined);
+    void searchAssetStatistics({
+      statisticsSearchDto: { personIds: [personId], visibility: AssetVisibility.Archive },
+    })
+      .then(({ total }) => {
+        if (active) {
+          archivedCount = total;
+        }
+      })
+      .catch(() => {
+        if (active) {
+          archivedCount = null;
+        }
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  onMount(async () => {
     try {
       const moves = await listMoves();
+      if (gone) {
+        return;
+      }
       underWay = moves.find(({ state }) => !isEnded(state));
       probe = underWay ? 'busy' : 'ready';
     } catch {
-      probe = 'missing';
+      if (!gone) {
+        probe = 'missing';
+      }
     }
   });
 
@@ -106,6 +135,9 @@
     while (!gone && Date.now() < deadline) {
       try {
         const status = await moveStatus(move);
+        if (gone) {
+          return;
+        }
         if (status.state === 'refused') {
           stage = { step: 'refused', words: errorWords($t, status.reason ?? 'failed', names) };
           return;
@@ -118,12 +150,17 @@
       }
       await sleep(CHECK_EVERY_MS);
     }
-    stage = { step: 'handed', move };
+    if (!gone) {
+      stage = { step: 'handed', move };
+    }
   };
 
   const handOver = async (move: string) => {
     const asked: MoveRequest = request.kind === 'person' ? { ...request, archived: withArchived } : request;
     const outcome = await moveManager.handOff(move, asked, destination);
+    if (gone) {
+      return;
+    }
     if (outcome.kind === 'busy') {
       stage = { step: 'busy' };
     } else if (outcome.kind === 'error') {

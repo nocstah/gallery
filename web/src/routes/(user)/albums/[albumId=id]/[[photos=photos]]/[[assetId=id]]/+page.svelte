@@ -54,6 +54,7 @@
   import AlbumStackMenuOptions from '#lib/gallery/stack/AlbumStackMenuOptions.svelte';
   import { albumStackPreferences } from '#lib/gallery/stack/album-stack-preferences.svelte.ts';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import { authPreferences, authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
@@ -156,8 +157,10 @@
 
   let { params }: PageProps = $props();
 
-  const albumQuery = createPreloadedQuery(() => getAlbumInfoQuery(params.albumId));
-  const album = $derived(albumQuery.data);
+  const albumId = keepRouteData(() => params.albumId, Boolean);
+  const albumQuery = createPreloadedQuery(() => getAlbumInfoQuery(albumId.current));
+  const keptAlbum = keepRouteData(() => albumQuery.data, Boolean);
+  const album = $derived(keptAlbum.current);
   onResourceDelete(
     () => `/albums/${album.id}`,
     () => void goto(Route.albums()),
@@ -169,11 +172,12 @@
     config: createPreloadedQuery(getUserConfigQuery),
     activityStatistics: createQuery(() => ({
       ...getActivityStatisticsQuery({ albumId: album.id }),
-      enabled: isShared,
+      enabled: isShared && !!authUser(),
     })),
-    myLike: createQuery(() => ({ ...getMyLikeQuery({ albumId: album.id }), enabled: isShared })),
+    myLike: createQuery(() => ({ ...getMyLikeQuery({ albumId: album.id }), enabled: isShared && !!authUser() })),
   };
-  const config = $derived(queries.config.data);
+  const keptConfig = keepRouteData(() => queries.config.data, Boolean);
+  const config = $derived(keptConfig.current);
   const commentCount = $derived(queries.activityStatistics.data?.comments ?? 0);
   const myLike = $derived(queries.myLike.data ?? null);
   let { slideshowState, slideshowNavigation } = slideshowStore;
@@ -200,7 +204,9 @@
   // Local Omarchy layer: pinned photos loaded for the top strip, so right-clicking one finds it even before its month loads
   let pinnedMenuAssets: Record<string, TimelineAsset> = {};
   $effect(() => {
-    void albumPins.load(album.id);
+    if (authUser()) {
+      void albumPins.load(album.id);
+    }
   });
   // Local Omarchy layer: the photo a right-click lands on, in the album's grid, its pinned strip, or among its search results
   const findMenuAsset = (id: string) => {
@@ -719,7 +725,7 @@
   */
   const browseOrder = $derived.by(() => {
     if (!getSearchablePageState(page.url).hasExplicitSort) {
-      return album.order ?? authManager.preferences.albums.defaultAssetOrder;
+      return album.order ?? authPreferences()?.albums.defaultAssetOrder ?? AssetOrder.Desc;
     }
     return albumFilters.sortOrder === 'asc' ? AssetOrder.Asc : AssetOrder.Desc;
   });
@@ -737,12 +743,12 @@
     return isBrowseTimeline ? { ...albumOptions, grouping: timelineGrouping } : albumOptions;
   });
 
-  const isOwned = $derived(isAlbumOwner(album));
+  const isOwned = $derived(!!authUser() && isAlbumOwner(album));
 
   let showActivityStatus = $derived(
     album.albumUsers.length > 1 && !assetViewerManager.isViewing && (album.isActivityEnabled || commentCount > 0),
   );
-  const isEditor = $derived(isAlbumEditor(album));
+  const isEditor = $derived(!!authUser() && isAlbumEditor(album));
   // Local Omarchy layer: To do, Villa (managers/special-albums), when this album is one of them
   const special = $derived(specialAlbumOf(album.id));
 
@@ -843,7 +849,8 @@
   };
 
   const { Cast } = $derived(getGlobalActions($t));
-  const Actions = $derived(getAlbumActions($t, album));
+  const keptActions = keepRouteData(() => (authUser() ? getAlbumActions($t, album) : undefined), Boolean);
+  const Actions = $derived(keptActions.current);
   const { AddAssets, Upload } = $derived(getAlbumAssetsActions($t, album, timelineMultiSelectManager.assets));
 
   const Close = $derived({
@@ -868,7 +875,10 @@
 />
 <AlbumStackEvents albumId={album.id} {timelineManager} />
 
-<CommandPaletteDefaultProvider name={$t('album')} actions={[AddAssets, Upload, Close, ...Object.values(Actions)]} />
+<CommandPaletteDefaultProvider
+  name={$t('album')}
+  actions={[AddAssets, Upload, Close, ...(Actions ? Object.values(Actions) : [])]}
+/>
 
 {#snippet albumBarLeading()}
   <!-- Local Omarchy layer: the arrow keeps its size and a long name gives way (a phone's bar had squeezed the arrow of
@@ -887,116 +897,127 @@
 {/snippet}
 
 {#snippet albumBarButtons()}
-  {#if Actions.Share.$if?.() ?? true}
-    <Button
-      leadingIcon={Actions.Share.icon}
-      variant="ghost"
-      size="small"
-      color="secondary"
-      onclick={(event: MouseEvent) => Actions.Share.onAction({ event, action: Actions.Share })}
-      aria-label={$t('share')}
-    >
-      <span class="ws-action-label">{$t('share')}</span>
-    </Button>
-  {/if}
-  {#if !narrowBar.current}
-    <!-- Local Omarchy layer: one Play with its ways of showing the album on a screen (DESIGN.md, Album page): a
-         slideshow here, Room across the room (never for To do, Villa or QR, which keep their photos out of sight) and
-         Cast when a cast target is around. They stood side by side as three screen icons; Cast is in the View menu too -->
-    {#if album.assetCount > 0}
-      <ButtonContextMenu
-        icon={mdiPlayOutline}
-        title={$t('play')}
-        color="secondary"
-        offset={{ x: 175, y: 25 }}
-        data-testid="album-play"
-      >
-        <MenuOption icon={mdiPresentationPlay} text={$t('slideshow')} onClick={handleStartSlideshow} />
-        {#if !special}
-          <MenuOption
-            icon={mdiTelevisionPlay}
-            text={$t('room')}
-            onClick={() => goto(Route.room({ album: album.id }))}
-            testId="album-room"
-          />
-        {/if}
-        {#if Cast.$if?.() ?? true}
-          <MenuOption icon={Cast.icon} text={$t('cast')} onClick={(event) => Cast.onAction({ action: Cast, event })} />
-        {/if}
-      </ButtonContextMenu>
-    {/if}
-
-    {#if isEditor}
-      <IconButton
+  {#if Actions}
+    {#if Actions.Share.$if?.() ?? true}
+      <Button
+        leadingIcon={Actions.Share.icon}
         variant="ghost"
-        shape="round"
+        size="small"
         color="secondary"
-        aria-label={$t('add_photos')}
-        onclick={startAddPhotos}
-        icon={mdiImagePlusOutline}
-      />
+        onclick={(event: MouseEvent) => Actions.Share.onAction({ event, action: Actions.Share })}
+        aria-label={$t('share')}
+      >
+        <span class="ws-action-label">{$t('share')}</span>
+      </Button>
     {/if}
-
-    {#if config.map.enabled}
-      <AlbumMap {album} filters={albumFilters} />
-    {/if}
-
-    <ActionButton action={Actions.Download} />
-  {/if}
-
-  <!-- Local Omarchy layer: there for every album but To do, Villa and QR, since any other can be pinned to the
-       sidebar (stores/pinned-albums) -->
-  {#if isOwned || album.albumUsers.length > 1 || narrowBar.current || Actions.Pin.$if?.()}
-    <ButtonContextMenu icon={mdiDotsVertical} title={$t('album_options')} color="secondary" offset={{ x: 175, y: 25 }}>
-      {#if narrowBar.current}
-        {#if isEditor}
-          <MenuOption icon={mdiImagePlusOutline} text={$t('add_photos')} onClick={startAddPhotos} />
-        {/if}
-        {#if album.assetCount > 0}
+    {#if !narrowBar.current}
+      <!-- Local Omarchy layer: one Play with its ways of showing the album on a screen (DESIGN.md, Album page): a
+           slideshow here, Room across the room (never for To do, Villa or QR, which keep their photos out of sight) and
+           Cast when a cast target is around. They stood side by side as three screen icons; Cast is in the View menu too -->
+      {#if album.assetCount > 0}
+        <ButtonContextMenu
+          icon={mdiPlayOutline}
+          title={$t('play')}
+          color="secondary"
+          offset={{ x: 175, y: 25 }}
+          data-testid="album-play"
+        >
           <MenuOption icon={mdiPresentationPlay} text={$t('slideshow')} onClick={handleStartSlideshow} />
           {#if !special}
             <MenuOption
               icon={mdiTelevisionPlay}
-              text={$t('room_play')}
+              text={$t('room')}
               onClick={() => goto(Route.room({ album: album.id }))}
               testId="album-room"
             />
           {/if}
-        {/if}
-        <ActionMenuItem action={Actions.Download} />
+          {#if Cast.$if?.() ?? true}
+            <MenuOption
+              icon={Cast.icon}
+              text={$t('cast')}
+              onClick={(event) => Cast.onAction({ action: Cast, event })}
+            />
+          {/if}
+        </ButtonContextMenu>
       {/if}
-      {#if containsEditors}
-        <MenuOption
-          icon={showAlbumUsers ? mdiAccountEye : mdiAccountEyeOutline}
-          text={showAlbumUsers ? $t('hide_asset_owners') : $t('view_asset_owners')}
-          onClick={() => timelineManager.toggleShowAssetOwners()}
-        />
-      {/if}
-      <AlbumStackMenuOptions />
-      <ActionMenuItem action={Actions.Options} />
-      {#if isOwned && album.assetCount > 0}
-        <MenuOption
-          icon={mdiImageOutline}
-          text={$t('select_album_cover')}
-          onClick={() => (viewMode = AlbumPageViewMode.SELECT_THUMBNAIL)}
+
+      {#if isEditor}
+        <IconButton
+          variant="ghost"
+          shape="round"
+          color="secondary"
+          aria-label={$t('add_photos')}
+          onclick={startAddPhotos}
+          icon={mdiImagePlusOutline}
         />
       {/if}
 
-      <!-- Local Omarchy layer: a vault's Gallery links nothing to a Space (gallery/edition) -->
-      {#if !vaultEdition()}
-        <LinkAlbumToSpaceMenuOption {album} onLinked={refreshAlbum} />
+      {#if config.map.enabled}
+        <AlbumMap {album} filters={albumFilters} />
       {/if}
-      <ActionMenuItem action={Actions.Pin} />
-      <ActionMenuItem action={Actions.PinAlbum} />
-      <ActionMenuItem action={Actions.MoveToFolder} />
-      <ActionMenuItem action={Actions.Merge} />
-      <ActionMenuItem action={Actions.ToggleTimeline} />
-      <ActionMenuItem action={Actions.MakeBook} />
-      <!-- Local Omarchy layer: A memory a day from this album, on a smart album, for Curator's owner (gallery/series) -->
-      <ActionMenuItem action={Actions.MemoryADay} />
-      <ActionMenuItem action={Actions.Delete} />
-      <ActionMenuItem action={Actions.Leave} />
-    </ButtonContextMenu>
+
+      <ActionButton action={Actions.Download} />
+    {/if}
+
+    <!-- Local Omarchy layer: there for every album but To do, Villa and QR, since any other can be pinned to the
+         sidebar (stores/pinned-albums) -->
+    {#if isOwned || album.albumUsers.length > 1 || narrowBar.current || Actions.Pin.$if?.()}
+      <ButtonContextMenu
+        icon={mdiDotsVertical}
+        title={$t('album_options')}
+        color="secondary"
+        offset={{ x: 175, y: 25 }}
+      >
+        {#if narrowBar.current}
+          {#if isEditor}
+            <MenuOption icon={mdiImagePlusOutline} text={$t('add_photos')} onClick={startAddPhotos} />
+          {/if}
+          {#if album.assetCount > 0}
+            <MenuOption icon={mdiPresentationPlay} text={$t('slideshow')} onClick={handleStartSlideshow} />
+            {#if !special}
+              <MenuOption
+                icon={mdiTelevisionPlay}
+                text={$t('room_play')}
+                onClick={() => goto(Route.room({ album: album.id }))}
+                testId="album-room"
+              />
+            {/if}
+          {/if}
+          <ActionMenuItem action={Actions.Download} />
+        {/if}
+        {#if containsEditors}
+          <MenuOption
+            icon={showAlbumUsers ? mdiAccountEye : mdiAccountEyeOutline}
+            text={showAlbumUsers ? $t('hide_asset_owners') : $t('view_asset_owners')}
+            onClick={() => timelineManager.toggleShowAssetOwners()}
+          />
+        {/if}
+        <AlbumStackMenuOptions />
+        <ActionMenuItem action={Actions.Options} />
+        {#if isOwned && album.assetCount > 0}
+          <MenuOption
+            icon={mdiImageOutline}
+            text={$t('select_album_cover')}
+            onClick={() => (viewMode = AlbumPageViewMode.SELECT_THUMBNAIL)}
+          />
+        {/if}
+
+        <!-- Local Omarchy layer: a vault's Gallery links nothing to a Space (gallery/edition) -->
+        {#if !vaultEdition()}
+          <LinkAlbumToSpaceMenuOption {album} onLinked={refreshAlbum} />
+        {/if}
+        <ActionMenuItem action={Actions.Pin} />
+        <ActionMenuItem action={Actions.PinAlbum} />
+        <ActionMenuItem action={Actions.MoveToFolder} />
+        <ActionMenuItem action={Actions.Merge} />
+        <ActionMenuItem action={Actions.ToggleTimeline} />
+        <ActionMenuItem action={Actions.MakeBook} />
+        <!-- Local Omarchy layer: A memory a day from this album, on a smart album, for Curator's owner (gallery/series) -->
+        <ActionMenuItem action={Actions.MemoryADay} />
+        <ActionMenuItem action={Actions.Delete} />
+        <ActionMenuItem action={Actions.Leave} />
+      </ButtonContextMenu>
+    {/if}
   {/if}
 {/snippet}
 
@@ -1232,11 +1253,11 @@
                         <button
                           type="button"
                           class="ws-album-shared"
-                          onclick={(event) => Actions.Share.onAction({ event, action: Actions.Share })}
+                          onclick={(event) => Actions?.Share.onAction({ event, action: Actions.Share })}
                         >
                           <span>{$t('shared_with')}</span>
                           <span class="ws-album-shared-people">
-                            {#each album.albumUsers.filter(({ user }) => user.id !== authManager.user.id) as { user } (user.id)}
+                            {#each album.albumUsers.filter(({ user }) => user.id !== authUser()?.id) as { user } (user.id)}
                               <UserAvatar {user} size="sm" />
                             {/each}
                           </span>

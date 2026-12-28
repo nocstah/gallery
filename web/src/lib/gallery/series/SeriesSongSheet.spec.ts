@@ -135,4 +135,19 @@ describe('SeriesSongSheet', () => {
     expect(onClose).toHaveBeenCalledWith();
     expect(asked.every(({ method }) => method === 'GET')).toBe(true);
   });
+
+  it('rounds song durations cleanly across minute boundaries', async () => {
+    suggested = [
+      { ...song('s-round-1', 'Boundary one'), duration: 59.7 },
+      { ...song('s-round-2', 'Boundary two'), duration: 119.8 },
+      { ...song('s-under', 'Just under'), duration: 59.4 },
+      { ...song('s-zero', 'Zero length'), duration: 0 },
+    ];
+    open();
+    expect(await screen.findByRole('button', { name: /^Boundary one/ })).toBeInTheDocument();
+    expect(within(pick(/^Boundary one/)).getByText('1:00')).toBeInTheDocument();
+    expect(within(pick(/^Boundary two/)).getByText('2:00')).toBeInTheDocument();
+    expect(within(pick(/^Just under/)).getByText('0:59')).toBeInTheDocument();
+    expect(within(pick(/^Zero length/)).getByText('0:00')).toBeInTheDocument();
+  });
 });

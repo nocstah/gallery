@@ -1,6 +1,7 @@
 <script lang="ts">
   import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
   import LoadingSpinner from '#lib/components/shared-components/LoadingSpinner.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { placeFaces } from '#lib/managers/place-faces.svelte.ts';
   import { placeStats } from '#lib/managers/place-stats.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
@@ -14,7 +15,8 @@
   import PlacesList from './PlacesList.svelte';
 
   const query = createPreloadedQuery(getAssetsByCityQuery);
-  const items = $derived(query.data);
+  const keptItems = keepRouteData(() => query.data, Array.isArray);
+  const items = $derived(keptItems.current);
 
   type AssetWithCity = AssetResponseDto & {
     exifInfo: {
@@ -37,18 +39,24 @@
   let order = $state<string[]>();
   onMount(() => {
     const list = cities;
+    const controller = new AbortController();
     void placeStats
       .settle(
         list.map((item) => keyOf(item)),
         PATIENCE_MS,
+        controller.signal,
       )
       .then(() => {
+        if (controller.signal.aborted) {
+          return;
+        }
         const ranked = rankPlaces(list, keyOf, (place) => placeStats.get(place), $locale);
         order = ranked.map(({ id }) => id);
         // Local Omarchy layer: the first screen's faces asked for first, the places with the most photos first
         // (managers/place-faces); each tile asks for its own as it comes near the view
         placeFaces.request(ranked.slice(0, placeFaces.firstScreen()).map((item) => keyOf(item)));
       });
+    return () => controller.abort();
   });
   let places = $derived.by(() => {
     if (!order) {

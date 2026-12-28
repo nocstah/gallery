@@ -82,7 +82,12 @@ const settleLimited = async <T, R>(items: T[], run: (item: T) => Promise<R>) => 
 
 const rejected = (results: PromiseSettledResult<unknown>[]) =>
   results.filter(({ status }) => status === 'rejected').length;
-const time = (iso?: string | null) => (iso ? Date.parse(iso) : 0);
+const time = (iso?: string | null) => {
+  const ms = iso ? Date.parse(iso) : 0;
+  return Number.isFinite(ms) ? ms : 0;
+};
+const oldestOf = ({ activities }: SpaceFeed) =>
+  activities.length > 0 ? Math.min(...activities.map(({ createdAt }) => time(createdAt))) : Infinity;
 
 export class SharedFeed {
   /** the first look is still on its way */
@@ -123,9 +128,7 @@ export class SharedFeed {
   #horizon = $derived(
     Math.max(
       -Infinity,
-      ...this.#feeds
-        .filter(({ hasMore, failed }) => hasMore && !failed)
-        .map(({ activities }) => Math.min(...activities.map(({ createdAt }) => time(createdAt)))),
+      ...this.#feeds.filter(({ hasMore, failed }) => hasMore && !failed).map((feed) => oldestOf(feed)),
     ),
   );
   #ready = $derived(this.#all.filter(({ at }) => time(at) >= this.#horizon));
@@ -174,7 +177,15 @@ export class SharedFeed {
         if (pending.length === 0) {
           break;
         }
-        this.failures += await this.#readMore(pending);
+        // Only fetch Spaces whose unread tail actually holds back the next page of items:
+        // when `#all` already reaches `#shown`, any Space older than the `#shown`-th item
+        // cannot advance `#ready`; otherwise advance only the Space(s) pinning `#horizon`.
+        const target = this.#all[this.#shown - 1];
+        const blocking = target
+          ? pending.filter((feed) => oldestOf(feed) > time(target.at))
+          : pending.filter((feed) => oldestOf(feed) >= this.#horizon);
+        const batch = blocking.length > 0 ? blocking : pending;
+        this.failures += await this.#readMore(batch);
       }
     } finally {
       this.#reading = false;

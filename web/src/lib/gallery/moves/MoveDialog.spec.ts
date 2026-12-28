@@ -275,4 +275,44 @@ describe('MoveDialog', () => {
     render(MoveDialog, { request: selection(), destination: secondLibrary, onClose: vi.fn() });
     expect(screen.getByText('moves_source_shares_dialog')).toBeInTheDocument();
   });
+
+  it('ignores stale person stats from an earlier person when request switches mid-flight', async () => {
+    let resolveSlow!: (value: { assets: number; faces: number }) => void;
+    let resolveSlowArchived!: (value: { total: number }) => void;
+    mocks.getPersonStatistics
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSlow = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ assets: 5, faces: 5 });
+    mocks.searchAssetStatistics
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSlowArchived = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ total: 0 });
+
+    const { rerender } = open({ kind: 'person', person: { id: 'p-old', name: 'Old' } });
+    await rerender({
+      request: { kind: 'person', person: { id: 'p-new', name: 'New' } },
+      destination: mainLibrary,
+      onClose: vi.fn(),
+    });
+
+    await waitFor(() => expect(screen.getByText('moves_dialog_count_person')).toBeInTheDocument());
+    expect(screen.queryByTestId('move-archived')).not.toBeInTheDocument();
+
+    // Now resolve the stale first person's responses: must NOT re-show archived checkbox or >50k warning.
+    resolveSlow({ assets: 60_000, faces: 60_000 });
+    resolveSlowArchived({ total: 99 });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(screen.queryByTestId('move-archived')).not.toBeInTheDocument();
+    expect(screen.queryByText('moves_person_rest')).not.toBeInTheDocument();
+  });
 });

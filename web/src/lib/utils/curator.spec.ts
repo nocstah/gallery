@@ -138,17 +138,85 @@ describe('waitForJob', () => {
     resetAuth();
   });
 
-  it("asks nothing about the owner's job while another account is signed in, and follows it once the owner is back", async () => {
+  it('exits immediately without fetching when another account is signed in or nobody is signed in', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json([done])));
     signIn(false);
-    const waiting = waitForJob(7, undefined, 100);
-    await vi.advanceTimersByTimeAsync(500);
+    await expect(waitForJob(7, undefined, 100)).resolves.toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
 
+    resetAuth();
+    await expect(waitForJob(7, undefined, 100)).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('polls until the job finishes when signed in as the owner and calls onProgress', async () => {
+    const running: JobRow = { ...done, status: 'running', progress: { done: 1, total: 2 } };
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json([running]))
+      .mockResolvedValueOnce(Response.json([done]));
     signIn(true);
+    const onProgress = vi.fn();
+
+    const waiting = waitForJob(7, onProgress, 100);
     await vi.advanceTimersByTimeAsync(100);
     await expect(waiting).resolves.toEqual(done);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onProgress).toHaveBeenNthCalledWith(1, running);
+    expect(onProgress).toHaveBeenNthCalledWith(2, done);
+  });
+
+  it('stops polling immediately after logout instead of spinning indefinitely', async () => {
+    const running: JobRow = { ...done, status: 'running' };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json([running])));
+    signIn(true);
+
+    const waiting = waitForJob(7, undefined, 100);
+    await vi.advanceTimersByTimeAsync(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resetAuth();
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(waiting).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts cleanly via AbortSignal before polling, during sleep, and mid-fetch', async () => {
+    const running: JobRow = { ...done, status: 'running' };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(Response.json([running])));
+    signIn(true);
+
+    // pre-aborted signal exits immediately without fetching
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(waitForJob(7, undefined, 100, preAborted.signal)).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // aborting during the sleep interval wakes immediately and clears the timer
+    const timersBefore = vi.getTimerCount();
+    const sleepController = new AbortController();
+    const sleeping = waitForJob(7, undefined, 10_000, sleepController.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(timersBefore + 1);
+    sleepController.abort();
+    await expect(sleeping).resolves.toBeUndefined();
+    expect(vi.getTimerCount()).toBe(timersBefore);
+
+    // aborting mid-fetch returns undefined instead of throwing CuratorError
+    fetchMock.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          (init as RequestInit | undefined)?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        }),
+    );
+    const fetchController = new AbortController();
+    const fetching = waitForJob(7, undefined, 100, fetchController.signal);
+    fetchController.abort();
+    await expect(fetching).resolves.toBeUndefined();
   });
 });
 

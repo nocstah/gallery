@@ -110,6 +110,9 @@
       .some((child) => child.scrollWidth > child.clientWidth + 1);
   let pageFit = $state(0);
   let pageFitting = false;
+  let pageRefitPending = false;
+  let pageFitDestroyed = false;
+  const MAX_REFIT_PASSES = 8;
   // how many controls the page's own buttons show, counted while they stand in the bar, and the room they take there
   // at the step before the fold (rem)
   let pageControls = $state(0);
@@ -133,26 +136,57 @@
   let pageToolsBox = $state<HTMLElement>();
   let pageActionsBox = $state<HTMLElement>();
   const refitPage = async () => {
-    if (!pageBarBox || pageFitting) {
+    if (!pageBarBox || pageFitDestroyed) {
+      return;
+    }
+    if (pageFitting) {
+      pageRefitPending = true;
       return;
     }
     pageFitting = true;
     try {
-      pageFit = 0;
-      await tick();
-      pageControls = pageActionsBox ? countPageControls(pageActionsBox) : 0;
-      segmentedTitle = !!pageTitleBox?.querySelector('.ws-seg');
-      await tick();
-      while (tightensFurther(pageFit, crowded(pageBarBox) || crowded(pageTitleBox) || squeezed(pageTitleBox))) {
-        if (pageFit === PAGE_TIGHTEST - 1 && pageActionsBox) {
-          const rem = Number(getComputedStyle(document.documentElement).fontSize.replace('px', '')) || 16;
-          pageActionsWidth = pageActionsBox.getBoundingClientRect().width / rem;
+      let passes = 0;
+      do {
+        pageRefitPending = false;
+        passes++;
+        if (!pageBarBox || pageFitDestroyed) {
+          break;
         }
-        pageFit++;
-        await tick();
-      }
+        if (pageFit !== 0) {
+          pageFit = 0;
+          await tick();
+          if (!pageBarBox || pageFitDestroyed) {
+            break;
+          }
+        }
+        const nextControls = pageActionsBox ? countPageControls(pageActionsBox) : 0;
+        const nextSegmented = !!pageTitleBox?.querySelector('.ws-seg');
+        const layoutChanged = nextControls !== pageControls || nextSegmented !== segmentedTitle;
+        pageControls = nextControls;
+        segmentedTitle = nextSegmented;
+        if (layoutChanged) {
+          await tick();
+          if (!pageBarBox || pageFitDestroyed) {
+            break;
+          }
+        }
+        while (tightensFurther(pageFit, crowded(pageBarBox) || crowded(pageTitleBox) || squeezed(pageTitleBox))) {
+          if (pageFit === PAGE_TIGHTEST - 1 && pageActionsBox) {
+            const rem = Number(getComputedStyle(document.documentElement).fontSize.replace('px', '')) || 16;
+            pageActionsWidth = pageActionsBox.getBoundingClientRect().width / rem;
+          }
+          pageFit++;
+          await tick();
+          if (!pageBarBox || pageFitDestroyed) {
+            break;
+          }
+        }
+      } while (pageRefitPending && passes < MAX_REFIT_PASSES && pageBarBox && !pageFitDestroyed);
     } finally {
       pageFitting = false;
+    }
+    if (!pageBarBox || pageFitDestroyed) {
+      return;
     }
     if (!folded) {
       sheetOpen = false;
@@ -168,6 +202,7 @@
     if (!pageBarBox) {
       return;
     }
+    pageFitDestroyed = false;
     const resized = new ResizeObserver(() => void untrack(refitPage));
     resized.observe(pageBarBox);
     const changed = new MutationObserver(() => void untrack(refitPage));
@@ -176,6 +211,8 @@
     }
     void untrack(refitPage);
     return () => {
+      pageFitDestroyed = true;
+      pageRefitPending = false;
       resized.disconnect();
       changed.disconnect();
     };

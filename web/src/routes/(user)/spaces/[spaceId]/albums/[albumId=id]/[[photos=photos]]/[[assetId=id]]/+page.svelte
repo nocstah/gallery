@@ -30,8 +30,8 @@
   import AlbumStackEvents from '#lib/gallery/stack/AlbumStackEvents.svelte';
   import AlbumStackMenuOptions from '#lib/gallery/stack/AlbumStackMenuOptions.svelte';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import { authPreferences, authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type {
@@ -112,13 +112,11 @@
 
   // Local Omarchy layer: the next page's data arrives a moment before this page unmounts (see the Space layout), so
   // the title in the bar keeps reading this Space's data meanwhile.
-  let kept: PageData | undefined;
-  const current = $derived.by(() => {
-    if (data.space) {
-      kept = data;
-    }
-    return kept ?? data;
-  });
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && !!next.album && Array.isArray(next.members),
+  );
+  const current = $derived(routeData.current);
   const space: SharedSpaceResponseDto = $derived(current.space);
   const members: SharedSpaceMemberResponseDto[] = $derived(current.members);
   // $state.raw: the album is only ever replaced, never mutated, and the query sync below compares
@@ -198,14 +196,13 @@
   consumeTypedSearchNamesInto(page.url.pathname + page.url.search, browsePersonNames, browseTagNames);
   const pickerPersonNames = new SvelteMap<string, string>();
   const pickerTagNames = new SvelteMap<string, string>();
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isSpaceEditor = $derived(
     currentMember?.role === SharedSpaceRole.Owner || currentMember?.role === SharedSpaceRole.Editor,
   );
   const isAlbumEditor = $derived(
     album.albumUsers.some(
-      (au) =>
-        au.user.id === authManager.user.id && (au.role === AlbumUserRole.Owner || au.role === AlbumUserRole.Editor),
+      (au) => au.user.id === authUser()?.id && (au.role === AlbumUserRole.Owner || au.role === AlbumUserRole.Editor),
     ),
   );
   const canManage = $derived(isSpaceEditor || isAlbumEditor);
@@ -373,7 +370,7 @@
   */
   const browseOrder = $derived.by(() => {
     if (!getSearchablePageState(page.url).hasExplicitSort) {
-      return album.order ?? authManager.preferences.albums.defaultAssetOrder;
+      return album.order ?? authPreferences()?.albums.defaultAssetOrder ?? AssetOrder.Desc;
     }
     return browseFilters.sortOrder === 'asc' ? AssetOrder.Asc : AssetOrder.Desc;
   });
@@ -705,7 +702,7 @@
       shape="round"
       color="secondary"
       aria-label={$t('back')}
-      onclick={() => void goto(Route.viewSpaceAlbums({ id: space.id, folderId: data.folderId }))}
+      onclick={() => void goto(Route.viewSpaceAlbums({ id: space.id, folderId: current.folderId }))}
       icon={mdiArrowLeft}
     />
   {/snippet}

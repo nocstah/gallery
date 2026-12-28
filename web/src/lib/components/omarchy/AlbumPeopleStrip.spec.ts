@@ -9,11 +9,14 @@ import { tick } from 'svelte';
 const mocks = vi.hoisted(() => ({
   mediaQueryManager: { isPhone: false },
   people: [] as { id: string; name: string; thumbnailUrl?: string }[],
+  provider: undefined as (() => Promise<{ people: { id: string; name: string; thumbnailUrl?: string }[] }>) | undefined,
 }));
 
 vi.mock('#lib/stores/media-query-manager.svelte.ts', () => ({ mediaQueryManager: mocks.mediaQueryManager }));
 vi.mock('#lib/utils/album-filter-config.ts', () => ({
-  buildAlbumDetailFilterConfig: () => ({ baselineProvider: () => Promise.resolve({ people: mocks.people }) }),
+  buildAlbumDetailFilterConfig: () => ({
+    baselineProvider: () => (mocks.provider ? mocks.provider() : Promise.resolve({ people: mocks.people })),
+  }),
 }));
 
 const person = (index: number) => ({ id: `person:${index}`, name: `Person ${index}`, thumbnailUrl: `/face/${index}` });
@@ -30,6 +33,7 @@ describe('AlbumPeopleStrip', () => {
   beforeEach(() => {
     mocks.mediaQueryManager.isPhone = false;
     mocks.people = [person(1), person(2), person(3)];
+    mocks.provider = undefined;
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -174,5 +178,30 @@ describe('AlbumPeopleStrip', () => {
     await tick();
     expect(screen.queryByTestId('album-person-label')).not.toBeInTheDocument();
     expect(screen.getByText('Person 1')).toBeInTheDocument();
+  });
+
+  it('clears the previous album faces immediately when switching albums so stale faces never flash', async () => {
+    let resolveNext!: (value: { people: { id: string; name: string; thumbnailUrl?: string }[] }) => void;
+
+    const { rerender } = render(AlbumPeopleStrip, {
+      albumId: 'album-1',
+      selected: [],
+      onToggle: vi.fn(),
+    });
+    expect(await screen.findByRole('button', { name: 'Person 1' })).toBeInTheDocument();
+
+    const nextPeople = [person(99)];
+    mocks.provider = () =>
+      new Promise((resolve) => {
+        resolveNext = resolve;
+      });
+
+    // Swap albumId while the next album's faces are still in flight: old faces must clear immediately.
+    await rerender({ albumId: 'album-2', selected: [], onToggle: vi.fn() });
+    await tick();
+    expect(screen.queryByRole('button', { name: 'Person 1' })).not.toBeInTheDocument();
+
+    resolveNext({ people: nextPeople });
+    expect(await screen.findByRole('button', { name: 'Person 99' })).toBeInTheDocument();
   });
 });

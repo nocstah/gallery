@@ -17,7 +17,7 @@
   import { getAllSpacesQuery } from '#lib/gallery/spaces/space.query.ts';
   import { PeopleFilterBy, PeopleSortBy, peopleViewSettings } from '#lib/gallery/stores/preferences.store.ts';
   import { clearQueryParam } from '#lib/gallery/utils/clear-query-param.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { personSpans } from '#lib/managers/person-spans.svelte.ts';
   import PersonMergeSuggestionModal from '#lib/modals/PersonMergeSuggestionModal.svelte';
@@ -74,11 +74,15 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.people,
+  );
 
   let searchName = $state('');
   let newName = $state('');
   let currentPage = $state(1);
-  let nextPage = $state(data.people.hasNextPage ? 2 : null);
+  let nextPage = $state(data?.people?.hasNextPage ? 2 : null);
   let personMerge1 = $state<PersonResponseDto>();
   let personMerge2 = $state<PersonResponseDto>();
   let potentialMergePeople: PersonResponseDto[] = $state([]);
@@ -260,11 +264,11 @@
     await clearQueryParam(QueryParameter.SEARCHED_PEOPLE, new URL(page.url.href));
   };
 
-  let people = $derived(data.people.people);
+  let people = $derived(routeData.current.people.people);
 
   let visiblePeople = $derived(people.filter((people) => !people.isHidden));
-  let overviewStatistics = $derived(data.peopleStatistics);
-  let peopleCountStatistics = $derived(listTotals ?? overviewStatistics ?? data.people);
+  let overviewStatistics = $derived(routeData.current.peopleStatistics);
+  let peopleCountStatistics = $derived(listTotals ?? overviewStatistics ?? routeData.current.people);
   let hasUnsupportedStatsFilter = $derived(
     !!page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE) || !!searchName.trim(),
   );
@@ -295,7 +299,7 @@
   let showFaceStatisticsInfo = $derived(
     peopleStatisticsEnabled && !!overviewStatistics && !hasUnsupportedStatsFilter && !!headerDescription,
   );
-  let globalFaceStatisticsCacheKey = $derived(`user:${authManager.user.id}:global:people:withSharedSpaces=true`);
+  let globalFaceStatisticsCacheKey = $derived(`user:${authUser()?.id ?? ''}:global:people:withSharedSpaces=true`);
   const loadGlobalFaceStatistics = () => getPeopleFaceStatistics({ withSharedSpaces: true });
   const peopleSortOptions = [PeopleSortBy.PhotoCount, PeopleSortBy.Name];
   const peopleSortIcons: Record<PeopleSortBy, string> = {
@@ -452,12 +456,13 @@
   // Space-person renames need the owner/editor role, read from the spaces list; rows stay editable
   // until it says otherwise (the server enforces the role regardless).
   const spacesQuery = createQuery(
-    () => ({ ...getAllSpacesQuery(), enabled: people.some((person) => isSpacePrimary(person)) }),
+    () => ({ ...getAllSpacesQuery(), enabled: !!authUser() && people.some((person) => isSpacePrimary(person)) }),
     () => queryClient,
   );
   const canEditSpacePerson = (person: PersonResponseDto) => {
     const spaceId = person.primaryProfile?.type === 'space-person' ? person.primaryProfile.spaceId : undefined;
-    return !spaceId || isSpaceEditor(spacesQuery.data, spaceId, authManager.user.id);
+    const userId = authUser()?.id;
+    return !spaceId || (!!userId && isSpaceEditor(spacesQuery.data, spaceId, userId));
   };
   const canEditName = (person: PersonResponseDto) =>
     isPersonalPrimary(person) || (isSpacePrimary(person) && canEditSpacePerson(person));

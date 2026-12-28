@@ -127,4 +127,38 @@ describe(cutRows.name, () => {
       expect(rows.every((row) => row.every((part) => part.from === 0))).toBe(true);
     });
   });
+
+  describe('degenerate ratios and narrow widths', () => {
+    it('sanitizes zero, negative, NaN, and Infinity aspect ratios without collapsing the month', () => {
+      const days = [day(0, NaN, -1, Infinity, 1.33, 0.75, 1.33, 1.33)];
+      expect(fitsOneLine([0, NaN], DELL)).toBe(true);
+
+      const rows = cutRows(days, DELL);
+
+      expect(rows.length).toBeGreaterThan(1);
+      expect(photosOf(rows)).toEqual(allPhotos(days));
+    });
+
+    it('splits photos cleanly instead of collapsing when width <= fixed or width is zero', () => {
+      const days = [day(1.33, 0.75, 1.33, 1.33)];
+
+      for (const width of [0, 5, 10, 20]) {
+        const rows = cutRows(days, { ...DELL, width });
+        expect(rows).toHaveLength(4);
+        expect(photosOf(rows)).toEqual(allPhotos(days));
+      }
+      expect(fitsOneLine(days[0].ratios, { ...DELL, width: 0 })).toBe(false);
+    });
+
+    it('keeps a wide whole day on its own row without collapsing following days when width <= fixed', () => {
+      const wholeDay: CutDay = { ratios: [1, 1, 1, 1, 1], whole: true };
+      const days = [wholeDay, day(1, 1)];
+
+      // fixed = (5 - 1) * 10 = 40 >= width (30), so scale <= 0 for the whole day
+      const rows = cutRows(days, { ...DELL, width: 30 });
+
+      expect(rows).toEqual([[{ day: 0, from: 0, to: 5 }], [{ day: 1, from: 0, to: 1 }], [{ day: 1, from: 1, to: 2 }]]);
+      expect(photosOf(rows)).toEqual(allPhotos(days));
+    });
+  });
 });

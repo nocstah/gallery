@@ -7,7 +7,7 @@
   // while Curator works, the result waits in the AI inbox.
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
   import { getAssetMediaUrl, getAssetPlaybackUrl } from '#lib/utils.ts';
-  import { curator, restoredUrl, type JobRow, type Suggestion } from '#lib/utils/curator.ts';
+  import { curator, restoredUrl, waitForJob, type Suggestion } from '#lib/utils/curator.ts';
   import { AssetMediaSize, getAssetInfo, getStack, type AssetResponseDto } from '@immich/sdk';
   import { Icon, toastManager } from '@immich/ui';
   import { mdiAnimationPlayOutline, mdiClose } from '@mdi/js';
@@ -40,6 +40,7 @@
   let video = $state<HTMLVideoElement>();
   let duration = $state(0);
   let at = $state(0);
+  let followController: AbortController | undefined;
   let gone = false;
 
   const clipSrc = $derived(
@@ -71,56 +72,77 @@
     job = undefined;
   };
 
-  const follow = async (id: number) => {
-    while (!gone && job === id) {
-      let rows: JobRow[];
-      try {
-        rows = await curator.jobs(50);
-      } catch (error) {
+  const follow = async (id: number, signal: AbortSignal) => {
+    let mine;
+    try {
+      mine = await waitForJob(id, undefined, POLL_MS, signal);
+    } catch (error) {
+      if (!gone && !signal.aborted && job === id) {
         fail(error);
+      }
+      return;
+    }
+    if (gone || signal.aborted || job !== id) {
+      return;
+    }
+    if (!mine || mine.status === 'cancelled') {
+      phase = 'choose';
+      job = undefined;
+      return;
+    }
+    if (mine.status === 'failed') {
+      fail((mine.error ?? '').split('\n', 1)[0]);
+      return;
+    }
+    if (mine.status === 'done') {
+      const made = mine.result?.suggestion_id;
+      if (typeof made !== 'number') {
+        fail($t('remove_objects_no_result'));
         return;
       }
-      if (gone || job !== id) {
-        return;
-      }
-      const mine = rows.find((row) => row.id === id);
-      if (!mine || mine.status === 'cancelled') {
-        phase = 'choose';
-        job = undefined;
-        return;
-      }
-      if (mine.status === 'failed') {
-        fail((mine.error ?? '').split('\n', 1)[0]);
-        return;
-      }
-      if (mine.status === 'done') {
-        const made = mine.result?.suggestion_id;
-        if (typeof made !== 'number') {
-          fail($t('remove_objects_no_result'));
+      try {
+        const found = await curator.suggestion(made, signal);
+        if (gone || signal.aborted || job !== id) {
           return;
         }
-        try {
-          suggestion = await curator.suggestion(made);
-          phase = 'result';
-        } catch (error) {
+        suggestion = found;
+        phase = 'result';
+      } catch (error) {
+        if (!gone && !signal.aborted && job === id) {
           fail(error);
         }
-        return;
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
   };
 
   const make = async (chosen: Effect) => {
+    if (phase === 'working' || gone) {
+      return;
+    }
+    followController?.abort();
+    const controller = new AbortController();
+    followController = controller;
     effect = chosen;
     message = undefined;
     phase = 'working';
     try {
       const { job: id } = await curator.liveEffect(asset.id, chosen, chosen === 'key-photo' ? at : 0);
+      if (gone || controller.signal.aborted) {
+        if (controller.signal.aborted && !gone) {
+          await curator.cancelJob(id).catch(() => undefined);
+        }
+        return;
+      }
       job = id;
-      void follow(id);
+      await follow(id, controller.signal);
     } catch (error) {
-      fail(error);
+      if (!gone && !controller.signal.aborted) {
+        fail(error);
+      }
+    } finally {
+      if (followController === controller) {
+        followController = undefined;
+      }
     }
   };
 
@@ -145,6 +167,9 @@
   };
 
   const backToChoice = () => {
+    followController?.abort();
+    followController = undefined;
+    job = undefined;
     phase = 'choose';
     void video?.play().catch(() => undefined);
   };
@@ -161,46 +186,66 @@
   };
 
   const keep = async () => {
-    if (!suggestion || deciding) {
+    const current = suggestion;
+    if (!current || deciding || gone) {
       return;
     }
     deciding = true;
     message = undefined;
     try {
-      const result = await curator.decide([suggestion.id], 'accept');
-      if (!(result.applied ?? []).includes(suggestion.id)) {
+      const result = await curator.decide([current.id], 'accept');
+      if (gone) {
+        return;
+      }
+      if (!(result.applied ?? []).includes(current.id)) {
         message = $t('ai_inbox_some_failed', { values: { count: 1 } });
         return;
       }
       toastManager.primary($t('live_effects_kept'));
       await refreshStack();
-      close();
+      if (!gone) {
+        close();
+      }
     } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+      if (!gone) {
+        message = error instanceof Error ? error.message : String(error);
+      }
     } finally {
-      deciding = false;
+      if (!gone) {
+        deciding = false;
+      }
     }
   };
 
   const discard = async () => {
-    if (!suggestion || deciding) {
+    const current = suggestion;
+    if (!current || deciding || gone) {
       return;
     }
     deciding = true;
     try {
-      await curator.decide([suggestion.id], 'reject');
+      await curator.decide([current.id], 'reject');
+      if (gone) {
+        return;
+      }
       suggestion = undefined;
       job = undefined;
       backToChoice();
     } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+      if (!gone) {
+        message = error instanceof Error ? error.message : String(error);
+      }
     } finally {
-      deciding = false;
+      if (!gone) {
+        deciding = false;
+      }
     }
   };
 
   const close = () => {
     gone = true;
+    followController?.abort();
+    followController = undefined;
     onClose();
   };
 
@@ -217,10 +262,12 @@
 
   onDestroy(() => {
     gone = true;
+    followController?.abort();
+    followController = undefined;
   });
 </script>
 
-<svelte:window onkeydowncapture={onKeydown} />
+<svelte:window onkeydowncapture={onKeydown} onblur={() => (original = false)} />
 
 <div class="live dark" role="dialog" aria-modal="true" aria-label={$t('live_effects')}>
   <header class="live-head">
@@ -275,6 +322,7 @@
           onpointerdown={() => (original = true)}
           onpointerup={() => (original = false)}
           onpointerleave={() => (original = false)}
+          onpointercancel={() => (original = false)}
         >
           {$t('live_effects_original')}
         </button>

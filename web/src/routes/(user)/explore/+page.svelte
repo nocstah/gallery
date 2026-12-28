@@ -8,6 +8,7 @@
   import SingleGridRow from '#lib/components/shared-components/SingleGridRow.svelte';
   import Portal from '#lib/elements/Portal.svelte';
   import { peopleSortManager } from '#lib/gallery/managers/people-sort-manager.svelte.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { workspaceGap } from '#lib/managers/VirtualScrollManager/VirtualScrollManager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -41,12 +42,18 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => Array.isArray(next.cities) && Array.isArray(next.week),
+  );
 
   const queries = {
     explore: createPreloadedQuery(getExploreDataQuery),
     people: createPreloadedQuery(() => getAllPeopleQuery({ withHidden: false, withSharedSpaces: true })),
   };
-  const explore = $derived(queries.explore.data);
+  const keptExplore = keepRouteData(() => queries.explore.data, Array.isArray);
+  const explore = $derived(keptExplore.current);
+  const keptPeople = keepRouteData(() => queries.people.data, Boolean);
 
   const getFieldItems = (field: string) => {
     const targetField = explore.find((item) => item.fieldName === field);
@@ -62,36 +69,44 @@
   // made them, one card per rule and day.
 
   // the people as the People page orders them (its saved sort: favourites first, then the most photos by default)
-  const people = $derived(queries.people.data.people);
+  const people = $derived(keptPeople.current.people);
   const sortedPeople = $derived(peopleSortManager.sort(people));
 
   // the places that hold the most photos, as the Places page orders them (managers/place-stats, which the two share):
   // the row waits for the counts (a moment at most) and keeps the order it first took
   type City = AssetResponseDto & { exifInfo: { city: string } };
   const PLACES_PATIENCE_MS = 2000;
-  const cities = $derived(data.cities.filter((item): item is City => !!item.exifInfo?.city));
+  const cities = $derived(routeData.current.cities.filter((item): item is City => !!item.exifInfo?.city));
   const keyOf = (item: City): PlaceKey => ({ city: item.exifInfo.city, country: item.exifInfo.country });
   let places = $state<City[]>();
   onMount(() => {
     const items = cities;
+    const controller = new AbortController();
     void placeStats
       .settle(
         items.map((item) => keyOf(item)),
         PLACES_PATIENCE_MS,
+        controller.signal,
       )
       .then(() => {
+        if (controller.signal.aborted) {
+          return;
+        }
         places = rankPlaces(items, keyOf, (place) => placeStats.get(place), $locale).filter(
           (item) => placeStats.get(keyOf(item))?.count !== 0,
         );
       });
+    return () => controller.abort();
   });
 
   // the memories as the Memories page shows them (cardsByFacts): those that read the same as one card, today's
   // first, each with its kind; the upcoming ones wait for their day. The cards wait for Curator's facts (a moment at
   // most), which title them, pick their covers and tell which read the same.
-  const memories = $derived(data.memories ?? []);
+  const memories = $derived(routeData.current.memories ?? []);
   $effect(() => {
-    memoryFacts.request(memories.map(({ id }) => id));
+    if (authUser()) {
+      memoryFacts.request(memories.map(({ id }) => id));
+    }
   });
   const memoriesReady = $derived(memoryFacts.settledAll(memories.map(({ id }) => id)));
   const cards = $derived(memoriesReady ? cardsByFacts(memories).filter(({ section }) => section !== 'upcoming') : []);
@@ -100,11 +115,12 @@
   // years ago, the oldest, and between), and All N years at the heading's end opens them all (utils/week-across-years)
   let weekSlots = $state(1);
   let weekOpen = $state(false);
-  const weekShown = $derived(weekOpen ? data.week : weekSpread(data.week, weekSlots, new Date().getFullYear()));
+  const week = $derived(routeData.current.week);
+  const weekShown = $derived(weekOpen ? week : weekSpread(week, weekSlots, new Date().getFullYear()));
   // where years without photos this week lie between two of the row, a dotted break in the gap before the older, as the
   // year strip draws one, and a screen reader hears the run with that year ("2005–2009, no photos"); it had been told by
   // the numerals alone (2026-10-23)
-  const weekGapOf = $derived(weekGaps(weekShown, data.week));
+  const weekGapOf = $derived(weekGaps(weekShown, week));
   const weekSpan = ({ from, to }: { from: number; to: number }) => (from === to ? String(from) : `${from}–${to}`);
 
   // recently added: square tiles of at least 9rem (the Places tiles'), as many as fit one row; fewer than it holds are
@@ -115,7 +131,7 @@
     return tileRowColumns(recentWidth, recents.length, { min: 9 * rem, gap: workspaceGap() });
   });
 
-  const hasPeople = $derived(queries.people.data.total > 0);
+  const hasPeople = $derived(keptPeople.current.total > 0);
 
   // Local Omarchy layer: a screen with room to spare under the rows (the portrait Dell, where the page ended at 60% of
   // its height) gives People, Places, Memories and Recently added a second line each, in that order, while each still
@@ -204,15 +220,15 @@
   const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
 </script>
 
-<UserPageLayout title={data.meta.title}>
+<UserPageLayout title={routeData.current.meta?.title ?? ''}>
   <div class="ws-sharing ws-explore" bind:this={exploreElement}>
-    {#if data.week.length > 0}
+    {#if week.length > 0}
       <!-- this week in every past year with photos in it, newest first, each year's numeral in the display face over
            the photo of its day nearest today's (utils/week-across-years); a year opens Photos at that photo -->
       <section class="ws-sharing-section" aria-labelledby="explore-week">
         <h2 class="ws-sharing-heading" id="explore-week">
           {$t('explore_week_across_years')}
-          {#if weekOpen || data.week.length > weekSlots}
+          {#if weekOpen || week.length > weekSlots}
             <button
               type="button"
               class="ws-sharing-heading-action"
@@ -220,7 +236,7 @@
               aria-controls="explore-week-years"
               onclick={() => (weekOpen = !weekOpen)}
             >
-              {weekOpen ? $t('show_less') : $t('explore_week_all_years', { values: { count: data.week.length } })}
+              {weekOpen ? $t('show_less') : $t('explore_week_all_years', { values: { count: week.length } })}
             </button>
           {/if}
         </h2>

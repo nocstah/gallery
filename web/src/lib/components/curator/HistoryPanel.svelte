@@ -4,7 +4,7 @@
   import { getAssetMediaUrl } from '#lib/utils.ts';
   import { curator, type HistoryEntry } from '#lib/utils/curator.ts';
   import { AssetMediaSize } from '@immich/sdk';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { locale, t } from 'svelte-i18n';
 
   interface Props {
@@ -15,23 +15,62 @@
 
   let entries = $state<HistoryEntry[]>();
   let message = $state<string>();
+  let undoingId = $state<number | null>(null);
+  let destroyed = false;
+  let loadRun = 0;
+  let loadController: AbortController | undefined;
 
   const load = async () => {
-    entries = await curator.history(200);
+    const run = ++loadRun;
+    loadController?.abort();
+    const controller = new AbortController();
+    loadController = controller;
+    try {
+      const next = await curator.history(200, controller.signal);
+      if (destroyed || run !== loadRun || controller.signal.aborted) {
+        return;
+      }
+      entries = next;
+    } catch (error) {
+      if (destroyed || run !== loadRun || controller.signal.aborted) {
+        return;
+      }
+      message = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (loadController === controller) {
+        loadController = undefined;
+      }
+    }
   };
 
   const undo = async (entry: HistoryEntry) => {
-    if (entry.suggestion_id === null) {
+    if (entry.suggestion_id === null || undoingId !== null || destroyed) {
       return;
     }
+    undoingId = entry.id;
     message = undefined;
-    const result = await curator.undo([entry.suggestion_id]);
-    const problem = result.conflicts[0] ?? result.failed?.[0];
-    if (problem) {
-      message = $t('ai_inbox_conflict', { values: { reason: problem.reason } });
+    try {
+      const result = await curator.undo([entry.suggestion_id]);
+      if (destroyed) {
+        return;
+      }
+      const problem = result.conflicts[0] ?? result.failed?.[0];
+      if (problem) {
+        message = $t('ai_inbox_conflict', { values: { reason: problem.reason } });
+      }
+      await load();
+      if (!destroyed) {
+        onChange();
+      }
+    } catch (error) {
+      if (!destroyed) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+    } finally {
+      if (!destroyed) {
+        undoingId = null;
+      }
     }
-    await load();
-    onChange();
   };
 
   const when = (iso: string) =>
@@ -39,6 +78,13 @@
 
   onMount(() => {
     void load();
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    loadRun += 1;
+    loadController?.abort();
+    loadController = undefined;
   });
 </script>
 
@@ -74,7 +120,9 @@
           {#if entry.undone_at}
             <span class="ws-inbox-meta">{$t('ai_inbox_undone')}</span>
           {:else if entry.suggestion_id !== null}
-            <button type="button" class="ws-btn-quiet" onclick={() => undo(entry)}>{$t('undo')}</button>
+            <button type="button" class="ws-btn-quiet" disabled={undoingId !== null} onclick={() => undo(entry)}>
+              {$t('undo')}
+            </button>
           {/if}
         </div>
       </li>

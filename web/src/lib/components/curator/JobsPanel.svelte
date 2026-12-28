@@ -4,7 +4,7 @@
   // a game, low disk). The runs that failed in the last week come first (#failed, where the command center's and the
   // Health tab's count of them lead), since the routine runs push them out of the recent list within hours. The list
   // refreshes itself while anything is queued or running.
-  import { curator, type Health, type JobKind, type JobRow } from '#lib/utils/curator.ts';
+  import { curator, curatorIsMine, type Health, type JobKind, type JobRow } from '#lib/utils/curator.ts';
   import { relativeTime } from '#lib/utils/relative-time.ts';
   import { onDestroy, onMount, tick } from 'svelte';
   import { locale, t, type Translations } from 'svelte-i18n';
@@ -27,29 +27,92 @@
   let kinds = $state<JobKind[]>([]);
   let jobs = $state<JobRow[]>([]);
   let failures = $state<JobRow[]>([]);
+  let error = $state<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let destroyed = false;
+  let loadController: AbortController | undefined;
+  const mountController = new AbortController();
 
   const titleOf = (kind: string) => kinds.find((entry) => entry.kind === kind)?.title ?? kind;
   const live = $derived(jobs.some((job) => job.status === 'queued' || job.status === 'running'));
 
-  const load = async () => {
-    jobs = await curator.jobs(30);
+  const schedule = () => {
     clearTimeout(timer);
-    if (jobs.some((job) => job.status === 'queued' || job.status === 'running')) {
-      timer = setTimeout(() => void load(), 2000);
-    } else {
-      onChange();
+    timer = undefined;
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = undefined;
+      void load();
+    }, 2000);
+  };
+
+  const load = async () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
+    loadController?.abort();
+    const controller = new AbortController();
+    loadController = controller;
+    try {
+      const next = await curator.jobs(30, controller.signal);
+      if (destroyed || controller.signal.aborted || !curatorIsMine()) {
+        return;
+      }
+      jobs = next;
+      error = undefined;
+      if (jobs.some((job) => job.status === 'queued' || job.status === 'running')) {
+        schedule();
+      } else {
+        onChange();
+      }
+    } catch (error_) {
+      if (destroyed || controller.signal.aborted || !curatorIsMine()) {
+        return;
+      }
+      error = error_ instanceof Error ? error_.message : String(error_);
+    } finally {
+      if (loadController === controller) {
+        loadController = undefined;
+      }
     }
   };
 
   const run = async (kind: string) => {
-    await curator.startJob(kind);
-    await load();
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
+    error = undefined;
+    try {
+      await curator.startJob(kind);
+      if (!destroyed && curatorIsMine()) {
+        await load();
+      }
+    } catch (error_) {
+      if (!destroyed) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
+    }
   };
 
   const cancel = async (id: number) => {
-    await curator.cancelJob(id);
-    await load();
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
+    error = undefined;
+    try {
+      await curator.cancelJob(id);
+      if (!destroyed && curatorIsMine()) {
+        await load();
+      }
+    } catch (error_) {
+      if (!destroyed) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
+    }
   };
 
   const when = (iso: string | null) =>
@@ -79,16 +142,48 @@
   });
 
   onMount(async () => {
-    kinds = await curator.kinds();
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
+    try {
+      const nextKinds = await curator.kinds(mountController.signal);
+      if (destroyed || mountController.signal.aborted || !curatorIsMine()) {
+        return;
+      }
+      kinds = nextKinds;
+    } catch (error_) {
+      if (!destroyed && !mountController.signal.aborted) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
+    }
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
     await load();
-    failures = await curator.failedJobs(7).catch(() => []);
+    if (destroyed || !curatorIsMine()) {
+      return;
+    }
+    const nextFailures = await curator.failedJobs(7, 50, mountController.signal).catch(() => []);
+    if (destroyed || mountController.signal.aborted) {
+      return;
+    }
+    failures = nextFailures;
     if (location.hash === '#failed') {
       await tick();
-      document.querySelector('#failed')?.scrollIntoView({ block: 'start' });
+      if (!destroyed) {
+        document.querySelector('#failed')?.scrollIntoView({ block: 'start' });
+      }
     }
   });
 
-  onDestroy(() => clearTimeout(timer));
+  onDestroy(() => {
+    destroyed = true;
+    clearTimeout(timer);
+    timer = undefined;
+    loadController?.abort();
+    loadController = undefined;
+    mountController.abort();
+  });
 </script>
 
 <div class="jobs-health ws-inbox-meta">
@@ -102,6 +197,9 @@
   <p class="jobs-warning" role="alert">
     {$t('ai_inbox_schema_drift', { values: { names: health.schema_drift.join(', ') } })}
   </p>
+{/if}
+{#if error}
+  <p class="jobs-warning" role="alert">{error}</p>
 {/if}
 
 {#if failures.length > 0}

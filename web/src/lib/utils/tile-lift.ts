@@ -76,21 +76,79 @@ export const liftBox = (photo: Box, area: Box) => {
   };
 };
 
-/** The nearest ancestor that clips its overflow (the timeline's scroll area), within the window. */
-const clipBox = (element: Element): Box => {
-  let box: Box = { left: 0, top: 0, right: innerWidth, bottom: innerHeight, width: innerWidth, height: innerHeight };
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const { overflowX, overflowY } = getComputedStyle(parent);
-    if (/auto|scroll|hidden|clip/.test(overflowX + overflowY) && !parent.matches('[data-image-grid]')) {
-      const rect = parent.getBoundingClientRect();
-      const left = Math.max(box.left, rect.left);
-      const top = Math.max(box.top, rect.top);
-      const right = Math.min(box.right, rect.right);
-      const bottom = Math.min(box.bottom, rect.bottom);
-      box = { left, top, right, bottom, width: right - left, height: bottom - top };
+let clipAncestorCache = new WeakMap<Element, Element | null>();
+let clipBoxCache = new WeakMap<Element, Box>();
+let clipCacheFrame = 0;
+
+const invalidateClipCache = () => {
+  clipAncestorCache = new WeakMap();
+  clipBoxCache = new WeakMap();
+  if (clipCacheFrame) {
+    cancelAnimationFrame(clipCacheFrame);
+    clipCacheFrame = 0;
+  }
+};
+
+const scheduleClipCacheReset = () => {
+  if (!clipCacheFrame && typeof requestAnimationFrame === 'function') {
+    clipCacheFrame = requestAnimationFrame(() => {
+      clipCacheFrame = 0;
+      clipAncestorCache = new WeakMap();
+      clipBoxCache = new WeakMap();
+    });
+  }
+};
+
+const findClipAncestor = (element: Element): Element | null => {
+  const parent = element.parentElement;
+  if (!parent) {
+    return null;
+  }
+  if (clipAncestorCache.has(parent)) {
+    const cached = clipAncestorCache.get(parent) ?? null;
+    if (!cached || cached.isConnected) {
+      return cached;
+    }
+  }
+  let found: Element | null = null;
+  for (let cursor: Element | null = parent; cursor; cursor = cursor.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(cursor);
+    if (/auto|scroll|hidden|clip/.test(overflowX + overflowY) && !cursor.matches('[data-image-grid]')) {
+      found = cursor;
       break;
     }
   }
+  clipAncestorCache.set(parent, found);
+  scheduleClipCacheReset();
+  return found;
+};
+
+/** The nearest ancestor that clips its overflow (the timeline's scroll area), within the window. */
+const clipBox = (element: Element): Box => {
+  const viewport: Box = {
+    left: 0,
+    top: 0,
+    right: innerWidth,
+    bottom: innerHeight,
+    width: innerWidth,
+    height: innerHeight,
+  };
+  const ancestor = findClipAncestor(element);
+  if (!ancestor) {
+    return viewport;
+  }
+  const cached = clipBoxCache.get(ancestor);
+  if (cached) {
+    return cached;
+  }
+  const rect = ancestor.getBoundingClientRect();
+  const left = Math.max(viewport.left, rect.left);
+  const top = Math.max(viewport.top, rect.top);
+  const right = Math.min(viewport.right, rect.right);
+  const bottom = Math.min(viewport.bottom, rect.bottom);
+  const box = { left, top, right, bottom, width: right - left, height: bottom - top };
+  clipBoxCache.set(ancestor, box);
+  scheduleClipCacheReset();
   return box;
 };
 
@@ -100,29 +158,61 @@ const px = (value: number) => `${value.toFixed(1)}px`;
 const crossing = (event: MouseEvent, thumbnail: Element) =>
   !(event.relatedTarget instanceof Node && thumbnail.contains(event.relatedTarget));
 
+const readLift = (thumbnail: HTMLElement) => {
+  // the frame keeps its place and size while its photo grows, so its box is the photo's at rest
+  const rect = thumbnail.getBoundingClientRect();
+  return liftBox(rect, clipBox(thumbnail));
+};
+
+const writeLift = (thumbnail: HTMLElement, lift: { x: number; y: number; scale: number }) => {
+  const { style } = thumbnail;
+  const x = px(lift.x);
+  const y = px(lift.y);
+  const scale = lift.scale.toFixed(4);
+  if (style.getPropertyValue('--ws-lift-x') !== x) {
+    style.setProperty('--ws-lift-x', x);
+  }
+  if (style.getPropertyValue('--ws-lift-y') !== y) {
+    style.setProperty('--ws-lift-y', y);
+  }
+  if (style.getPropertyValue('--ws-lift-s') !== scale) {
+    style.setProperty('--ws-lift-s', scale);
+  }
+  const big = lift.scale >= LIFT_BIG_FROM;
+  if (thumbnail.hasAttribute(LIFT_ATTR) !== big) {
+    thumbnail.toggleAttribute(LIFT_ATTR, big);
+  }
+};
+
+let preparedFor: HTMLElement | null = null;
+let preparedClearPending = false;
+
 const onMouseOver = (event: MouseEvent) => {
   const thumbnail = event.target instanceof Element ? event.target.closest<HTMLElement>(THUMBNAIL) : null;
   if (!thumbnail || !crossing(event, thumbnail)) {
     return;
   }
-  // the frame keeps its place and size while its photo grows, so its box is the photo's at rest
-  const rect = thumbnail.getBoundingClientRect();
-  const lift = liftBox(rect, clipBox(thumbnail));
-  const { style } = thumbnail;
-  style.setProperty('--ws-lift-x', px(lift.x));
-  style.setProperty('--ws-lift-y', px(lift.y));
-  style.setProperty('--ws-lift-s', lift.scale.toFixed(4));
-  thumbnail.toggleAttribute(LIFT_ATTR, lift.scale >= LIFT_BIG_FROM);
+  if (preparedFor === thumbnail) {
+    preparedFor = null;
+    return;
+  }
+  preparedFor = null;
+  writeLift(thumbnail, readLift(thumbnail));
 };
 
 const timers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 
 /** Gallery's stacking rules keep a photo raised while it shrinks back, for as long as SETTLING_ATTR is on it. */
 const onMouseOut = (event: MouseEvent) => {
-  const thumbnail = event.target instanceof Element ? event.target.closest(THUMBNAIL) : null;
+  const thumbnail = event.target instanceof Element ? event.target.closest<HTMLElement>(THUMBNAIL) : null;
   if (!thumbnail || !crossing(event, thumbnail)) {
     return;
   }
+  // When crossing directly onto another tile, read its geometry BEFORE mutating SETTLING_ATTR on
+  // the leaving tile so all layout reads finish before any DOM writes (no forced reflow).
+  const next = event.relatedTarget instanceof Element ? event.relatedTarget.closest<HTMLElement>(THUMBNAIL) : null;
+  const nextLift = next && next !== thumbnail ? readLift(next) : undefined;
+
   clearTimeout(timers.get(thumbnail));
   thumbnail.setAttribute(SETTLING_ATTR, '');
   timers.set(
@@ -132,14 +222,30 @@ const onMouseOut = (event: MouseEvent) => {
       timers.delete(thumbnail);
     }, SETTLE_MS),
   );
+
+  if (next && nextLift) {
+    writeLift(next, nextLift);
+    preparedFor = next;
+    if (!preparedClearPending) {
+      preparedClearPending = true;
+      queueMicrotask(() => {
+        preparedClearPending = false;
+        preparedFor = null;
+      });
+    }
+  }
 };
 
 /** Installs the document listeners. Returns the uninstaller. */
 export const installTileLift = (target: Document = document): (() => void) => {
   target.addEventListener('mouseover', onMouseOver, { passive: true });
   target.addEventListener('mouseout', onMouseOut, { passive: true });
+  window.addEventListener('resize', invalidateClipCache, { passive: true });
   return () => {
     target.removeEventListener('mouseover', onMouseOver);
     target.removeEventListener('mouseout', onMouseOut);
+    window.removeEventListener('resize', invalidateClipCache);
+    invalidateClipCache();
+    preparedFor = null;
   };
 };

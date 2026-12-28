@@ -1,4 +1,5 @@
 import PeoplePickerModal from '#lib/gallery/asset-viewer/PeoplePickerModal.svelte';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
   albumSource,
   comingDays,
@@ -15,7 +16,7 @@ import SeriesSwapSheet from './SeriesSwapSheet.svelte';
 import { seen } from './memory-film.test-seen';
 import type { Coming, SeriesCard } from './series-api';
 import { seriesDate } from './series-days';
-import { POLL_MS } from './series-state.svelte';
+import { PLAY_CONCURRENCY, POLL_MS } from './series-state.svelte';
 
 // Local Omarchy layer: one series of "From the beginning" against a stand-in Curator (gallery/series): its head (what
 // it is made from, its span, the way back), a series that is gone, the coming days as the family will see them, the
@@ -345,6 +346,93 @@ describe('SeriesPage, the coming days', () => {
     const [first] = await rows();
     await fireEvent.click(within(first).getByRole('button', { name: 'memory_series_play' }));
     expect(await screen.findByTestId('series-message')).toHaveTextContent('memory_series_play_failed');
+    expect(screen.queryByTestId('memory-film')).not.toBeInTheDocument();
+  });
+
+  it('pools concurrent getAssetInfo calls while preserving film photo order', async () => {
+    const photos = Array.from({ length: PLAY_CONCURRENCY * 2 + 2 }, (_, index) => ({
+      id: `photo-${index + 1}`,
+      video: false,
+      favourite: false,
+      cover: index === 0,
+    }));
+    coming = comingDays({ memories: [comingMemory({ photos })] });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const pending: { id: string; resolve: () => void }[] = [];
+    mocks.getAssetInfo.mockImplementation(({ id }: { id: string }) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) => {
+        pending.push({
+          id,
+          resolve: () => {
+            inFlight--;
+            resolve({ id, type: 'IMAGE' });
+          },
+        });
+      });
+    });
+
+    show();
+    const [first] = await rows();
+    await fireEvent.click(within(first).getByRole('button', { name: 'memory_series_play' }));
+
+    await waitFor(() => expect(pending).toHaveLength(PLAY_CONCURRENCY));
+    expect(maxInFlight).toBe(PLAY_CONCURRENCY);
+
+    // Drain in reverse order per wave so out-of-order responses still produce original film order.
+    while (pending.length > 0) {
+      const wave = pending.splice(0).reverse();
+      for (const item of wave) {
+        item.resolve();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    await screen.findByTestId('memory-film');
+    expect(maxInFlight).toBe(PLAY_CONCURRENCY);
+    expect((seen.props as { memory: { assets: { id: string }[] } }).memory.assets.map(({ id }) => id)).toEqual(
+      photos.map(({ id }) => id),
+    );
+  });
+
+  it('aborts in-flight film photo loads on AuthLogout and ignores stale completions', async () => {
+    const photos = Array.from({ length: PLAY_CONCURRENCY + 4 }, (_, index) => ({
+      id: `photo-${index + 1}`,
+      video: false,
+      favourite: false,
+      cover: index === 0,
+    }));
+    coming = comingDays({ memories: [comingMemory({ photos })] });
+
+    const signals: AbortSignal[] = [];
+    const resolvers: (() => void)[] = [];
+    mocks.getAssetInfo.mockImplementation(({ id }: { id: string }, opts?: { signal?: AbortSignal }) => {
+      if (opts?.signal) {
+        signals.push(opts.signal);
+      }
+      return new Promise((resolve) => {
+        resolvers.push(() => resolve({ id, type: 'IMAGE' }));
+      });
+    });
+
+    show();
+    const [first] = await rows();
+    await fireEvent.click(within(first).getByRole('button', { name: 'memory_series_play' }));
+    await waitFor(() => expect(signals).toHaveLength(PLAY_CONCURRENCY));
+
+    eventManager.emit('AuthLogout');
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+
+    for (const resolve of resolvers) {
+      resolve();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // No remaining photos beyond the initial batch were requested and no film opened.
+    expect(mocks.getAssetInfo).toHaveBeenCalledTimes(PLAY_CONCURRENCY);
     expect(screen.queryByTestId('memory-film')).not.toBeInTheDocument();
   });
 

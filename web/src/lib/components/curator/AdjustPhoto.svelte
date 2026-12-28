@@ -70,6 +70,7 @@
   let job = $state<number>();
   let confirming = false;
   let gone = false;
+  let saveController: AbortController | undefined;
   let preview: AdjustPreview | undefined;
   let source: HTMLCanvasElement | undefined;
   let small: ImageData | undefined;
@@ -188,10 +189,24 @@
     }
     ratio = image.naturalWidth / image.naturalHeight;
     try {
-      preview = new AdjustPreview(canvas);
+      preview = new AdjustPreview(canvas, {
+        onContextLost: () => {
+          if (gone) {
+            return;
+          }
+          cancelAnimationFrame(frameRequest);
+          frameRequest = 0;
+          clearTimeout(resting);
+          preview?.destroy();
+          preview = undefined;
+          original = false;
+          live = 'off';
+        },
+      });
       source = inSrgb(image, preview.maxSize);
       preview.photo(source);
     } catch {
+      preview?.destroy();
       preview = undefined;
       live = 'off';
       return;
@@ -263,6 +278,23 @@
 
   // ---- keeping ----
 
+  const sleep = (signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, POLL_MS);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
   const fail = (error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     message = $t('adjust_failed', { values: { reason } });
@@ -271,7 +303,7 @@
   };
 
   /** the stack the new version heads now, told to the viewer and the timeline; the version once Gallery drew it */
-  const newVersion = async () => {
+  const newVersion = async (signal: AbortSignal) => {
     try {
       const updated = await getAssetInfo({ id: asset.id });
       if (!updated.stack) {
@@ -280,27 +312,32 @@
       const stack = await getStack({ id: updated.stack.id });
       eventManager.emit('StackCreate', stack);
       const until = Date.now() + DRAWN_MS;
-      while (!gone && Date.now() < until) {
+      while (!gone && !signal.aborted && Date.now() < until) {
         const version = await getAssetInfo({ id: stack.primaryAssetId });
         if (version.thumbhash) {
           return version;
         }
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        await sleep(signal);
       }
     } catch {
       // the stack shows on the next visit anyway
     }
   };
 
-  const accept = async (suggestionId: number) => {
-    const result = await curator.decide([suggestionId], 'accept');
-    if (!(result.applied ?? []).includes(suggestionId)) {
-      message = $t('ai_inbox_some_failed', { values: { count: 1 } });
-      saving = false;
-      job = undefined;
+  const accept = async (suggestionId: number, signal: AbortSignal) => {
+    if (gone || signal.aborted) {
       return;
     }
-    const version = await newVersion();
+    const result = await curator.decide([suggestionId], 'accept');
+    if (!(result.applied ?? []).includes(suggestionId)) {
+      if (!gone && !signal.aborted) {
+        message = $t('ai_inbox_some_failed', { values: { count: 1 } });
+        saving = false;
+        job = undefined;
+      }
+      return;
+    }
+    const version = await newVersion(signal);
     const label = $t('adjust_kept');
     const entry = undoManager.record(
       label,
@@ -316,23 +353,27 @@
       $t('adjust_undo_failed'),
     );
     toastUndoable(label, entry);
-    if (version && !gone) {
-      onKept?.(version);
+    if (!gone && !signal.aborted) {
+      if (version) {
+        onKept?.(version);
+      }
+      close();
     }
-    close();
   };
 
   /** the job's state until it is done, then its suggestion accepted */
-  const follow = async (id: number) => {
-    while (!gone && job === id) {
+  const follow = async (id: number, signal: AbortSignal) => {
+    while (!gone && !signal.aborted && job === id) {
       let rows: JobRow[];
       try {
-        rows = await curator.jobs(50);
+        rows = await curator.jobs(50, signal);
       } catch (error) {
-        fail(error);
+        if (!gone && !signal.aborted && job === id) {
+          fail(error);
+        }
         return;
       }
-      if (gone || job !== id) {
+      if (gone || signal.aborted || job !== id) {
         return;
       }
       const mine = rows.find((row) => row.id === id);
@@ -352,13 +393,15 @@
           return;
         }
         try {
-          await accept(made);
+          await accept(made, signal);
         } catch (error) {
-          fail(error);
+          if (!gone && !signal.aborted && job === id) {
+            fail(error);
+          }
         }
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      await sleep(signal);
     }
   };
 
@@ -366,20 +409,37 @@
     if (!dirty || saving) {
       return;
     }
+    saveController?.abort();
+    const controller = new AbortController();
+    saveController = controller;
     saving = true;
     message = undefined;
     try {
       const { job: id } = await curator.adjust(asset.id, $state.snapshot(settings));
+      if (gone || controller.signal.aborted) {
+        if (controller.signal.aborted && !gone) {
+          await curator.cancelJob(id).catch(() => undefined);
+        }
+        return;
+      }
       job = id;
-      await follow(id);
+      await follow(id, controller.signal);
     } catch (error) {
-      fail(error);
+      if (!gone && !controller.signal.aborted) {
+        fail(error);
+      }
+    } finally {
+      if (saveController === controller) {
+        saveController = undefined;
+      }
     }
   };
 
   /** back to the sliders; the render stops */
   const stopSaving = async () => {
     const id = job;
+    saveController?.abort();
+    saveController = undefined;
     job = undefined;
     saving = false;
     if (id) {
@@ -389,11 +449,16 @@
 
   const close = () => {
     gone = true;
+    saveController?.abort();
+    saveController = undefined;
     onClose();
   };
 
   /** Cancel, Escape and the close button: changes made are lost, so they ask first, as Gallery's own editor does */
   const leave = async () => {
+    if (confirming) {
+      return;
+    }
     if (saving) {
       // the render goes on and its result waits in the AI inbox
       close();
@@ -401,12 +466,16 @@
     }
     if (dirty) {
       confirming = true;
-      const discard = await modalManager.showDialog({
-        title: $t('editor_discard_edits_title'),
-        prompt: $t('editor_discard_edits_prompt'),
-        confirmText: $t('editor_discard_edits_confirm'),
-      });
-      confirming = false;
+      let discard = false;
+      try {
+        discard = await modalManager.showDialog({
+          title: $t('editor_discard_edits_title'),
+          prompt: $t('editor_discard_edits_prompt'),
+          confirmText: $t('editor_discard_edits_confirm'),
+        });
+      } finally {
+        confirming = false;
+      }
       if (!discard) {
         return;
       }
@@ -448,6 +517,8 @@
 
   onDestroy(() => {
     gone = true;
+    saveController?.abort();
+    saveController = undefined;
     cancelAnimationFrame(frameRequest);
     clearTimeout(resting);
     clearTimeout(thumbTimer);
@@ -613,6 +684,7 @@
         onpointerdown={() => (original = true)}
         onpointerup={() => (original = false)}
         onpointerleave={() => (original = false)}
+        onpointercancel={() => (original = false)}
       >
         {$t('live_effects_original')}
       </button>

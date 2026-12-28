@@ -29,22 +29,32 @@
     draft = question;
     if (!question) {
       result = undefined;
+      failure = undefined;
+      busy = false;
       return;
     }
+    const controller = new AbortController();
     busy = true;
     failure = undefined;
     const asked = question;
     curator
-      .ask(asked, 120)
+      .ask(asked, 120, controller.signal)
       .then((answer) => {
-        if (asked === question) {
+        if (!controller.signal.aborted && asked === question) {
           result = answer;
         }
       })
       .catch((error: unknown) => {
-        failure = error instanceof CuratorError ? error : new CuratorError(String(error), 0);
+        if (!controller.signal.aborted && asked === question) {
+          failure = error instanceof CuratorError ? error : new CuratorError(String(error), 0);
+        }
       })
-      .finally(() => (busy = false));
+      .finally(() => {
+        if (!controller.signal.aborted && asked === question) {
+          busy = false;
+        }
+      });
+    return () => controller.abort();
   });
 
   // the language model loads while the question is typed (Curator skips this while the GPU is busy)
@@ -146,7 +156,7 @@
       {/if}
       {#if searched.length > 0}
         <ul class="ask-chips" aria-label={$t('ask_searched')}>
-          {#each searched as chip (chip)}
+          {#each searched as chip, index (`${index}:${chip}`)}
             <li>{chip}</li>
           {/each}
         </ul>

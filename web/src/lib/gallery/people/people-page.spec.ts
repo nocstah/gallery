@@ -1290,4 +1290,17 @@ describe('Global people page', () => {
       'Carol',
     ]);
   });
+
+  it('survives route teardown data and logout without throwing', async () => {
+    const { rerender } = renderPage([makePerson({ id: 'p1', name: 'Alice' })]);
+    expect(screen.getByDisplayValue('Alice')).toBeInTheDocument();
+
+    await rerender({ data: { meta: { title: 'Photos' } } as never });
+    expect(screen.getByDisplayValue('Alice')).toBeInTheDocument();
+
+    // Simulate logout clearing user + preferences from queryClient
+    queryClient.clear();
+    flushSync();
+    expect(screen.getByDisplayValue('Alice')).toBeInTheDocument();
+  });
 });

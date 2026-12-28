@@ -23,7 +23,10 @@ class PlaceStatsManager {
   #running = 0;
   #listening = false;
   #epoch = 0;
-  // who waits for answers (settle): woken as each place comes in, and on sign-out
+  // per-place caller signals keeping queued/in-flight requests alive (null = uncancelled caller)
+  #demands = new Map<string, Set<AbortSignal | null>>();
+  #inFlight = new Map<string, AbortController>();
+  // who waits for answers (settle): woken as each place comes in, on abort, and on sign-out
   #waiters = new Set<() => void>();
 
   /** A place's count and years once they are in; undefined before, null when its timeline could not be read. */
@@ -42,41 +45,102 @@ class PlaceStatsManager {
   }
 
   /** Ask for these places' counts and years: once each, a few at a time, in the order given. */
-  request(places: Iterable<PlaceKey>) {
-    if (!authManager.authenticated) {
+  request(places: Iterable<PlaceKey>, signal?: AbortSignal) {
+    if (!authManager.authenticated || signal?.aborted) {
       return;
     }
     if (!this.#listening) {
       this.#listening = true;
       eventManager.on({ AuthLogout: () => this.#clear() });
     }
+    const keys: string[] = [];
     for (const place of places) {
       const key = placeKey(place);
+      if (this.#stats.has(key)) {
+        continue;
+      }
+      keys.push(key);
+      let signals = this.#demands.get(key);
+      if (!signals) {
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal non-reactive demand set
+        signals = new Set();
+        this.#demands.set(key, signals);
+      }
+      signals.add(signal ?? null);
       if (this.#asked.has(key)) {
         continue;
       }
       this.#asked.add(key);
       this.#queue.push(place);
     }
+    if (signal && keys.length > 0) {
+      const epoch = this.#epoch;
+      signal.addEventListener('abort', () => this.#release(keys, signal, epoch), { once: true });
+    }
     this.#pump();
   }
 
   /** Ask for these places and wait until they are all in, or `patience` milliseconds are up. */
-  async settle(places: PlaceKey[], patience: number): Promise<void> {
-    this.request(places);
+  async settle(places: PlaceKey[], patience: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      return;
+    }
+    this.request(places, signal);
     const epoch = this.#epoch;
     const deadline = Date.now() + patience;
-    while (!this.settledAll(places) && Date.now() < deadline && authManager.authenticated && epoch === this.#epoch) {
+    while (
+      !this.settledAll(places) &&
+      Date.now() < deadline &&
+      authManager.authenticated &&
+      epoch === this.#epoch &&
+      !signal?.aborted
+    ) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', wake);
           this.#waiters.delete(wake);
           resolve();
         };
         const timer = setTimeout(wake, Math.max(0, deadline - Date.now()));
+        signal?.addEventListener('abort', wake, { once: true });
         this.#waiters.add(wake);
       });
     }
+  }
+
+  #release(keys: string[], signal: AbortSignal, epoch: number) {
+    if (epoch !== this.#epoch) {
+      return;
+    }
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup for cancelled keys
+    const cancelled = new Set<string>();
+    for (const key of keys) {
+      const signals = this.#demands.get(key);
+      if (!signals) {
+        continue;
+      }
+      signals.delete(signal);
+      if (signals.size > 0) {
+        continue;
+      }
+      this.#demands.delete(key);
+      if (this.#stats.has(key)) {
+        continue;
+      }
+      this.#asked.delete(key);
+      cancelled.add(key);
+      const controller = this.#inFlight.get(key);
+      if (!controller) {
+        continue;
+      }
+      this.#inFlight.delete(key);
+      controller.abort();
+    }
+    if (cancelled.size > 0) {
+      this.#queue = this.#queue.filter((place) => !cancelled.has(placeKey(place)));
+    }
+    this.#wake();
   }
 
   #pump() {
@@ -100,19 +164,30 @@ class PlaceStatsManager {
     if (!userId || epoch !== this.#epoch) {
       return;
     }
+    const controller = new AbortController();
+    this.#inFlight.set(key, controller);
     try {
       const options = buildPhotosTimelineOptions(
         { ...createFilterState(), city: place.city, country: place.country ?? undefined },
         userId,
       );
-      const buckets = await getTimeBuckets({ ...authManager.params, ...options, bucketSize: TimeBucketSize.Year });
-      if (epoch !== this.#epoch) {
+      const buckets = await getTimeBuckets(
+        { ...authManager.params, ...options, bucketSize: TimeBucketSize.Year },
+        { signal: controller.signal },
+      );
+      if (epoch !== this.#epoch || controller.signal.aborted) {
         return;
       }
       this.#stats.set(key, placeStatsOf(buckets));
+      this.#demands.delete(key);
     } catch {
-      if (epoch === this.#epoch) {
+      if (epoch === this.#epoch && !controller.signal.aborted) {
         this.#stats.set(key, null);
+        this.#demands.delete(key);
+      }
+    } finally {
+      if (this.#inFlight.get(key) === controller) {
+        this.#inFlight.delete(key);
       }
     }
   }
@@ -127,6 +202,11 @@ class PlaceStatsManager {
 
   #clear() {
     this.#epoch++;
+    for (const controller of this.#inFlight.values()) {
+      controller.abort();
+    }
+    this.#inFlight.clear();
+    this.#demands.clear();
     this.#stats.clear();
     this.#asked.clear();
     this.#queue = [];

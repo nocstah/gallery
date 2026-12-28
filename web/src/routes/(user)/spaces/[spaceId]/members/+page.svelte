@@ -2,7 +2,7 @@
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
   import SpaceMemberPermissionSettings from '#lib/gallery/components/spaces/space-member-permission-settings.svelte';
   import { showAddSpaceMembersModal } from '#lib/gallery/spaces/add-space-members.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { getAssetMediaUrl } from '#lib/utils.ts';
   import { handleError } from '#lib/utils/handle-error.ts';
   import { relativeTime } from '#lib/utils/relative-time.ts';
@@ -22,9 +22,13 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
-  const space = $derived(data.space);
-  const members = $derived(data.members);
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && Array.isArray(next.members),
+  );
+  const space = $derived(routeData.current.space);
+  const members = $derived(routeData.current.members);
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isOwner = $derived(currentMember?.role === SharedSpaceRole.Owner);
 
   // An absent memberManagement block (older server) falls back to today's rule: owners only, no owner controls.

@@ -1336,4 +1336,48 @@ describe('Spaces page search URL state', () => {
       expect(target).not.toContain('albumId');
     });
   });
+
+  describe('H14/H17: reactive space/members updates and route teardown', () => {
+    it('reactively updates space and members when data refreshes on the same space and survives route teardown', async () => {
+      const initialSpace = makeSpace();
+      const { rerender } = renderPage({
+        space: initialSpace,
+        members: [makeMember({ userId: 'user-1', name: 'Owner', role: SharedSpaceRole.Viewer })],
+      });
+
+      const [getSpace, getMembers] = mockRegisterSpaceContext.mock.calls.at(-1) as [
+        () => SharedSpaceResponseDto,
+        () => SharedSpaceMemberResponseDto[],
+      ];
+      expect(getSpace().name).toBe('Test Space');
+      expect(getMembers()[0].role).toBe(SharedSpaceRole.Viewer);
+
+      // Simulate invalidateAll() updating space metadata and promoting the member on the same space id
+      await rerender({
+        component: SpacesPage,
+        componentProps: {
+          data: {
+            space: { ...initialSpace, name: 'Renamed Space', assetCount: 9 },
+            members: [makeMember({ userId: 'user-1', name: 'Owner', role: SharedSpaceRole.Editor })],
+            meta: { title: 'Renamed Space' },
+          },
+        },
+      });
+
+      expect(getSpace().name).toBe('Renamed Space');
+      expect(getSpace().assetCount).toBe(9);
+      expect(getMembers()[0].role).toBe(SharedSpaceRole.Editor);
+
+      // Simulate SvelteKit 3 route teardown passing the next route's data (no space/members)
+      await rerender({
+        component: SpacesPage,
+        componentProps: {
+          data: { meta: { title: 'Photos' } } as never,
+        },
+      });
+
+      expect(getSpace().id).toBe('space-1');
+      expect(getMembers()[0].role).toBe(SharedSpaceRole.Editor);
+    });
+  });
 });

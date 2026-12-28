@@ -308,6 +308,50 @@ describe('UserPageLayout fold', () => {
     expect(bar()).not.toHaveAttribute('data-capped');
     expect(bar()).not.toHaveAttribute('data-fold');
   });
+
+  it('re-runs refit when a resize arrives while a refit pass is already in progress', async () => {
+    const observers: ResizeObserverCallback[] = [];
+    const OriginalRO = ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observers.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    let crowdedUntil = 4;
+    let midResizeFired = false;
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!isBar(this)) {
+          return 0;
+        }
+        const fit = Number(this.dataset.fit ?? 0);
+        // Simulate the window widening mid-refit (at step 2) while refitPage is awaiting ticks.
+        if (!midResizeFired && fit === 2) {
+          midResizeFired = true;
+          crowdedUntil = 1;
+          for (const cb of observers) {
+            cb([], {} as ResizeObserver);
+          }
+        }
+        return fit < crowdedUntil ? 500 : 200;
+      },
+    });
+
+    try {
+      render(UserPageLayoutFoldTestWrapper, { props: { count: 2 } });
+      await waitFor(() => expect(bar()).toHaveAttribute('data-fit', '1'));
+      expect(bar()).not.toHaveAttribute('data-fold');
+    } finally {
+      vi.stubGlobal('ResizeObserver', OriginalRO);
+    }
+  });
 });
 
 describe('UserPageLayout bar isolation', () => {

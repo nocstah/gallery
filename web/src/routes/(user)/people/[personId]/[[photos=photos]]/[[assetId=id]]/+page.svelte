@@ -30,9 +30,9 @@
   } from '#lib/gallery/people/person.service.ts';
   import TimelinePhotoMenu from '#lib/gallery/photo-menu/TimelinePhotoMenu.svelte';
   import { getAllSpacesQuery } from '#lib/gallery/spaces/space.query.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
-  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
   import { thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
@@ -78,8 +78,12 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.person && !!next.statistics,
+  );
 
-  let person = $derived(data.person);
+  let person = $derived(routeData.current.person);
   let thumbnailData = $derived(getScopedThumbnailUrl(person));
 
   onResourceDelete(
@@ -90,17 +94,19 @@
   let timelineManager = $state<TimelineManager>() as TimelineManager;
   const timelineGrouping = timelineGroupingProps(() => timelineManager);
   let totalMatchingAssets = $derived(
-    timelineManager?.isInitialized ? timelineManager.ungroupedAssetCount : data.statistics.assets,
+    timelineManager?.isInitialized ? timelineManager.ungroupedAssetCount : routeData.current.statistics.assets,
   );
   // Local Omarchy layer: the bar counts the photos it shows, a folded stack as its one photo (utils/person-photo-count)
-  let shownAssets = $derived(timelineManager?.isInitialized ? timelineManager.assetCount : data.statistics.assets);
+  let shownAssets = $derived(
+    timelineManager?.isInitialized ? timelineManager.assetCount : routeData.current.statistics.assets,
+  );
   const groupPersonStacks = $derived(curatorIsMine() && !thumbnailZoomManager.expandStacks);
 
   const handleAddAllToCollection = () => {
     void modalManager.show(SearchAddAllToCollectionModal, {
       terms: {
         visibility: AssetVisibility.Timeline,
-        personIds: [data.person.filterId ?? data.person.id],
+        personIds: [person.filterId ?? person.id],
         withSharedSpaces: true,
       },
       total: totalMatchingAssets,
@@ -110,7 +116,7 @@
   };
   const baseTimelineOptions = $derived({
     visibility: AssetVisibility.Timeline,
-    personIds: [data.person.filterId ?? data.person.id],
+    personIds: [person.filterId ?? person.id],
     isPersonPage: true,
     withPartners: true,
     withSharedSpaces: true,
@@ -170,7 +176,9 @@
   const personBarDescription = $derived(
     [
       ...personPhotoCount($t, shownAssets, totalMatchingAssets),
-      featureFlagsManager.value.peopleStatistics ? $t('faces_count', { values: { count: data.statistics.faces } }) : '',
+      featureFlagsManager.value.peopleStatistics
+        ? $t('faces_count', { values: { count: routeData.current.statistics.faces } })
+        : '',
       person.birthDate ? $t('person_birthdate', { values: { date: birthday(person.birthDate) } }) : '',
     ]
       .filter(Boolean)
@@ -341,12 +349,16 @@
     person?.primaryProfile?.type === 'space-person' ? person.primaryProfile.spaceId : undefined,
   );
   const spacesQuery = createQuery(
-    () => ({ ...getAllSpacesQuery(), enabled: !!personSpaceId }),
+    () => ({ ...getAllSpacesQuery(), enabled: !!personSpaceId && !!authUser() }),
     () => queryClient,
   );
-  const canEditSpacePerson = $derived(
-    !personSpaceId || isSpaceEditor(spacesQuery.data, personSpaceId, authManager.user.id),
-  );
+  const canEditSpacePerson = $derived.by(() => {
+    if (!personSpaceId) {
+      return true;
+    }
+    const userId = authUser()?.id;
+    return !!userId && isSpaceEditor(spacesQuery.data, personSpaceId, userId);
+  });
 
   const handleSetVisibility = (assetIds: string[]) => {
     timelineManager.removeAssets(assetIds);

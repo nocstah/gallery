@@ -34,6 +34,10 @@
   $effect(() => {
     const config = buildAlbumDetailFilterConfig(albumId);
     let current = true;
+    // Clear the previous album's people and phone tooltip immediately so switching albums never flashes stale faces.
+    everyone = [];
+    endPress();
+    hideLabel();
     // the faces wait for the order (2 s at most), so none moves once they show
     void Promise.all([config.baselineProvider?.(), peopleRanking.load()])
       .then(([result]) => {

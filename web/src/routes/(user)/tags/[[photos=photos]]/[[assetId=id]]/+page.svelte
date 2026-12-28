@@ -16,6 +16,7 @@
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
   import TimelinePhotoMenu from '#lib/gallery/photo-menu/TimelinePhotoMenu.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { registerSelectionContext } from '#lib/managers/command-context-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
@@ -35,10 +36,16 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => typeof next.path === 'string',
+  );
 
   const query = createPreloadedQuery(getAllTagsQuery);
-  const tree = $derived(TreeNode.fromTags(query.data));
-  const tag = $derived(tree.traverse(data.path));
+  const keptTags = keepRouteData(() => query.data, Array.isArray);
+  const tags = $derived(keptTags.current);
+  const tree = $derived(TreeNode.fromTags(tags));
+  const tag = $derived(tree.traverse(routeData.current.path));
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
   const timelineGrouping = timelineGroupingProps(() => timelineManager, { hideWhenEmpty: false });
@@ -56,13 +63,13 @@
 
   // Local Omarchy layer: the tag on screen titles the one bar, as an album does, with an arrow up a level and its
   // full path in data type when it sits inside another; the top level says how many tags there are
-  const barTitle = $derived(tag.path ? tag.value : data.meta.title);
+  const barTitle = $derived(tag.path ? tag.value : (routeData.current.meta?.title ?? ''));
   const barDescription = $derived(
     tag.path
       ? tag.parents.length > 0
         ? tag.path
         : undefined
-      : $t('cmdk_count_tags', { values: { count: query.data.length } }),
+      : $t('cmdk_count_tags', { values: { count: tags.length } }),
   );
   const tagsIn = (node: TreeNode) =>
     node.size > 0 ? $t('cmdk_count_tags', { values: { count: node.size } }) : undefined;

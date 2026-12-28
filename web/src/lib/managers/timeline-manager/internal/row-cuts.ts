@@ -47,9 +47,22 @@ export type CutOptions = {
 /** One day's photos `from` to `to` (not included) on a row. */
 export type RowPart = { day: number; from: number; to: number };
 
+const isFinitePositive = (value: number) => Number.isFinite(value) && value > 0;
+const safeRatio = (ratio: number) => (isFinitePositive(ratio) ? ratio : 1);
+
 /** Whether a day's photos fit on one line at the smallest height. */
-export const fitsOneLine = (ratios: number[], { width, rowHeight, spacing }: Omit<CutOptions, 'gap' | 'share'>) =>
-  ratios.reduce((sum, ratio) => sum + ratio, 0) * rowHeight * MIN_SCALE + (ratios.length - 1) * spacing <= width;
+export const fitsOneLine = (ratios: number[], { width, rowHeight, spacing }: Omit<CutOptions, 'gap' | 'share'>) => {
+  if (ratios.length === 0) {
+    return true;
+  }
+  if (!isFinitePositive(width) || !isFinitePositive(rowHeight)) {
+    return false;
+  }
+  return (
+    ratios.reduce((sum, ratio) => sum + safeRatio(ratio), 0) * rowHeight * MIN_SCALE + (ratios.length - 1) * spacing <=
+    width
+  );
+};
 
 /** Whether `row` is justified to the edge whatever its height: with day labels, a row of a day too wide for one
 line. */
@@ -76,7 +89,7 @@ export const cutRows = (days: CutDay[], options: CutOptions): RowPart[][] => {
     firstOf.push(at);
     for (const ratio of day.ratios) {
       dayOf[at] = index;
-      prefix[at + 1] = prefix[at] + ratio;
+      prefix[at + 1] = prefix[at] + safeRatio(ratio);
       at++;
     }
   }
@@ -109,10 +122,15 @@ export const cutRows = (days: CutDay[], options: CutOptions): RowPart[][] => {
       const tiles = end - start;
       const dayCount = last - first + 1;
       const fixed = (tiles - dayCount) * spacing + (dayCount - 1) * gap;
-      const scale = (width - fixed) / (prefix[end] - prefix[start]) / rowHeight;
+      const available = width - fixed;
+      const scale =
+        isFinitePositive(available) && isFinitePositive(rowHeight)
+          ? available / (prefix[end] - prefix[start]) / rowHeight
+          : 0;
+      const validScale = isFinitePositive(scale);
       const justified = !share && first === last && wide[first];
       // more photos only squeeze the row further; one photo always has a row of its own, and so does a whole day
-      const squeezed = tiles > 1 && scale < (justified ? JUSTIFIED_FLOOR : MIN_SCALE);
+      const squeezed = tiles > 1 && (!validScale || scale < (justified ? JUSTIFIED_FLOOR : MIN_SCALE));
       if (squeezed && !(days[first].whole && first === last)) {
         break;
       }
@@ -123,13 +141,13 @@ export const cutRows = (days: CutDay[], options: CutOptions): RowPart[][] => {
         continue;
       }
       const startsInside = start > 0 && dayOf[start - 1] === first;
-      const short = scale > MAX_SCALE && !justified;
+      const short = validScale && scale > MAX_SCALE && !justified;
       let cost = best[start];
       if (short && end === total && handOn !== undefined && !startsInside) {
         // whole days that go on to the next month's first row, where they are laid out
         cost += handOn;
       } else {
-        cost += Math.log(scale) ** 2 + (short ? SHORT_ROW_COST : 0);
+        cost += validScale ? Math.log(scale) ** 2 + (short ? SHORT_ROW_COST : 0) : SHORT_ROW_COST;
       }
       if (endsInside && !wide[last]) {
         cost += SPLIT_COST;
@@ -161,7 +179,8 @@ export const cutRows = (days: CutDay[], options: CutOptions): RowPart[][] => {
       parts.push({ day, from: from - firstOf[day], to: to - firstOf[day] });
       from = to;
     }
-    rows.unshift(parts);
+    rows.push(parts);
   }
+  rows.reverse();
   return rows;
 };

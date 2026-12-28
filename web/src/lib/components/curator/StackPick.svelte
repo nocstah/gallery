@@ -28,17 +28,44 @@
   let deciding = $state(false);
   let done = $state(false);
   let gone = false;
+  let runController: AbortController | undefined;
+  let runId = 0;
 
   const thumb = (id: string) => getAssetMediaUrl({ id, size: AssetMediaSize.Thumbnail });
 
-  const run = async () => {
+  const sleep = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+  const run = async (targetStackId: string, id: number, signal: AbortSignal) => {
+    const stale = () => gone || signal.aborted || id !== runId;
     try {
-      const { job } = await curator.pickBest(stackId);
-      while (!gone) {
-        const rows: JobRow[] = await curator.jobs(50);
+      const { job } = await curator.pickBest(targetStackId);
+      if (stale()) {
+        return;
+      }
+      while (!stale()) {
+        const rows: JobRow[] = await curator.jobs(50, signal);
+        if (stale()) {
+          return;
+        }
         const mine = rows.find((row) => row.id === job);
         if (!mine || mine.status === 'cancelled') {
-          return onClose();
+          onClose();
+          return;
         }
         if (mine.status === 'failed') {
           error = (mine.error ?? '').split('\n', 1)[0];
@@ -49,42 +76,81 @@
           return;
         }
         status = mine.progress?.note ?? '';
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        await sleep(POLL_MS, signal);
       }
     } catch (error_) {
-      error = error_ instanceof Error ? error_.message : String(error_);
+      if (!stale()) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
     }
   };
 
   $effect(() => {
-    void run();
+    const targetStackId = stackId;
+    runController?.abort();
+    const controller = new AbortController();
+    runController = controller;
+    const id = ++runId;
+    pick = undefined;
+    status = '';
+    error = undefined;
+    done = false;
+    deciding = false;
+    void run(targetStackId, id, controller.signal);
+    return () => {
+      controller.abort();
+      if (runController === controller) {
+        runController = undefined;
+      }
+    };
   });
 
   onDestroy(() => {
     gone = true;
+    runId += 1;
+    runController?.abort();
+    runController = undefined;
   });
 
   const decide = async (accept: boolean) => {
-    if (!pick?.suggestion_id || deciding) {
+    const suggestionId = pick?.suggestion_id;
+    const targetStackId = stackId;
+    const id = runId;
+    if (!suggestionId || deciding || gone) {
       return;
     }
     deciding = true;
+    error = undefined;
     try {
-      const result = await curator.decide([pick.suggestion_id], accept ? 'accept' : 'reject');
-      if (accept && !(result.applied ?? []).includes(pick.suggestion_id)) {
+      const result = await curator.decide([suggestionId], accept ? 'accept' : 'reject');
+      if (gone || id !== runId) {
+        return;
+      }
+      if (accept && !(result.applied ?? []).includes(suggestionId)) {
         error = $t('ai_inbox_some_failed', { values: { count: 1 } });
         return;
       }
       if (accept) {
-        eventManager.emit('StackCreate', await getStack({ id: stackId }));
+        try {
+          eventManager.emit('StackCreate', await getStack({ id: targetStackId }));
+        } catch {
+          // the stack shows on the next visit anyway
+        }
         toastManager.primary($t('stack_pick_made_cover'));
+      }
+      if (gone || id !== runId) {
+        return;
       }
       done = true;
       onClose();
     } catch (error_) {
-      error = error_ instanceof Error ? error_.message : String(error_);
+      if (!gone && id === runId) {
+        error = error_ instanceof Error ? error_.message : String(error_);
+      }
     } finally {
-      deciding = false;
+      if (!gone && id === runId) {
+        deciding = false;
+      }
     }
   };
 

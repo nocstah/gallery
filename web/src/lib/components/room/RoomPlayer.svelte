@@ -84,6 +84,8 @@
   let fullScreen = $state(typeof document !== 'undefined' && !!document.fullscreenElement);
   let cameFromApp = false;
   let destroyed = false;
+  let sessionEpoch = 0;
+  let sessionController = new AbortController();
 
   const canFullScreen =
     typeof document !== 'undefined' &&
@@ -92,43 +94,128 @@
 
   // ---- the chain ----
 
+  const waitUpTo = (promise: Promise<unknown>, ms: number, signal: AbortSignal) => {
+    if (signal.aborted) {
+      return Promise.resolve();
+    }
+    let patience: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    return Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        onAbort = () => resolve();
+        signal.addEventListener('abort', onAbort, { once: true });
+        patience = setTimeout(resolve, ms);
+      }),
+    ])
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(patience);
+        if (onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      });
+  };
+
   const holdOf = (reel: RoomReel): Held | undefined =>
     reel.kind === 'memory' ? { assets: reel.memory.assets } : held.get(reel.key);
 
-  const read = async (reel: RoomReel) => {
-    if (reel.kind === 'memory' || held.has(reel.key) || reading.has(reel.key)) {
+  const isRetainedKey = (key: string) => {
+    const now = reels[index];
+    if (!now) {
+      return false;
+    }
+    if (now.key === key) {
+      return true;
+    }
+    return reels.length > 1 && reels[(index + 1) % reels.length]?.key === key;
+  };
+
+  const pruneHeld = () => {
+    for (const key of held.keys()) {
+      if (!isRetainedKey(key)) {
+        held.delete(key);
+      }
+    }
+  };
+
+  const abortSession = () => {
+    sessionEpoch++;
+    sessionController.abort();
+    held.clear();
+    reading.clear();
+    stories.clear();
+    songs.clear();
+    asked.clear();
+    openings.clear();
+    openingAsked.clear();
+    openingFails.clear();
+    infos.clear();
+    infoAsked.clear();
+  };
+
+  const read = async (target: RoomReel) => {
+    if (target.kind === 'memory' || held.has(target.key) || reading.has(target.key) || destroyed) {
       return;
     }
-    reading.add(reel.key);
+    const epoch = sessionEpoch;
+    const { signal } = sessionController;
+    reading.add(target.key);
     try {
-      if (reel.kind === 'album') {
-        held.set(reel.key, { assets: await loadAlbumAssets(reel.album.id) });
-      } else {
-        const year = await loadYear(reel.year, authManager.user.id);
-        held.set(reel.key, { assets: year.assets, year });
+      const loaded: Held =
+        target.kind === 'album'
+          ? { assets: await loadAlbumAssets(target.album.id) }
+          : await loadYear(target.year, authManager.user.id).then((year) => ({ assets: year.assets, year }));
+      if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+        return;
+      }
+      if (isRetainedKey(target.key)) {
+        held.set(target.key, loaded);
+        pruneHeld();
       }
     } catch {
+      if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+        return;
+      }
       // a film that cannot be read is left out of the chain, as an empty one is
-      held.set(reel.key, { assets: [] });
+      if (isRetainedKey(target.key)) {
+        held.set(target.key, { assets: [] });
+      }
     } finally {
-      reading.delete(reel.key);
+      if (epoch === sessionEpoch) {
+        reading.delete(target.key);
+      }
     }
   };
 
   const start = async () => {
+    abortSession();
+    if (destroyed) {
+      return;
+    }
+    sessionController = new AbortController();
+    const { signal } = sessionController;
+    const epoch = sessionEpoch;
     status = 'loading';
-    held.clear();
+    reels = [];
+    index = 0;
+    round = 0;
+    filmAsset = undefined;
+    storyLine = undefined;
     let found: RoomReel[];
     try {
       if (request.kind === 'today') {
         found = await loadToday({ memories: authManager.preferences.memories.enabled, today: DateTime.now() });
+        if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+          return;
+        }
         memoryFacts.request(
           found.filter((reel): reel is MemoryReel => reel.kind === 'memory').map((reel) => reel.memory.id),
         );
-        found = await brightFirst(found);
+        found = await brightFirst(found, epoch, signal);
       } else if (request.kind === 'album') {
         const albumId = request.albumId;
-        const album = await getAlbumInfo({ id: albumId }).catch((error: unknown) => {
+        const album = await getAlbumInfo({ id: albumId }, { signal }).catch((error: unknown) => {
           if (isHttpError(error) && [400, 403, 404].includes(error.status)) {
             return undefined;
           }
@@ -139,12 +226,12 @@
         found = [yearReel(request.year)];
       }
     } catch {
-      if (!destroyed) {
+      if (!destroyed && epoch === sessionEpoch && !signal.aborted) {
         status = 'error';
       }
       return;
     }
-    if (destroyed) {
+    if (destroyed || epoch !== sessionEpoch || signal.aborted) {
       return;
     }
     reels = found;
@@ -161,14 +248,16 @@
   // the film on screen is read when it comes up, and the next one while it plays
   $effect(() => {
     const now = reel;
+    const playingCurrent = !!filmReel;
     if (!now) {
       return;
     }
     untrack(() => {
+      pruneHeld();
       void read(now);
       askCurator(now);
       const after = reels.length > 1 ? reels[(index + 1) % reels.length] : undefined;
-      if (after && filmReel) {
+      if (after && playingCurrent) {
         void read(after);
         askCurator(after);
       }
@@ -183,6 +272,13 @@
       return;
     }
     untrack(() => {
+      held.delete(now.key);
+      stories.delete(now.key);
+      songs.delete(now.key);
+      asked.delete(now.key);
+      openings.delete(now.key);
+      openingAsked.delete(now.key);
+      openingFails.delete(now.key);
       reels = reels.filter(({ key }) => key !== now.key);
       if (reels.length === 0) {
         status = 'empty';
@@ -214,20 +310,37 @@
   const asked = new SvelteSet<string>();
 
   const askCurator = (target: RoomReel) => {
-    if (!toldByCurator || asked.has(target.key) || target.kind === 'year') {
+    if (!toldByCurator || asked.has(target.key) || target.kind === 'year' || destroyed) {
       return;
     }
+    const epoch = sessionEpoch;
     asked.add(target.key);
     const subject = target.kind === 'memory' ? { memory: target.memory.id } : { album: target.album.id };
     curator
       .story(subject)
-      .then((answer) => stories.set(target.key, answer.story ?? null))
-      .catch(() => stories.set(target.key, null));
+      .then((answer) => {
+        if (!destroyed && epoch === sessionEpoch) {
+          stories.set(target.key, answer.story ?? null);
+        }
+      })
+      .catch(() => {
+        if (!destroyed && epoch === sessionEpoch) {
+          stories.set(target.key, null);
+        }
+      });
     if (target.kind === 'memory') {
       curator
         .memoryMusic(target.memory.id, 3)
-        .then((answer) => songs.set(target.key, Array.isArray(answer.tracks) ? answer.tracks : []))
-        .catch(() => songs.set(target.key, []));
+        .then((answer) => {
+          if (!destroyed && epoch === sessionEpoch) {
+            songs.set(target.key, Array.isArray(answer.tracks) ? answer.tracks : []);
+          }
+        })
+        .catch(() => {
+          if (!destroyed && epoch === sessionEpoch) {
+            songs.set(target.key, []);
+          }
+        });
     }
   };
 
@@ -255,8 +368,13 @@
   const openings = new SvelteMap<string, string | null>();
   const openingAsked = new SvelteSet<string>();
 
-  const chooseOpening = async (target: RoomReel, assets: AssetResponseDto[]) => {
-    if (openingAsked.has(target.key)) {
+  const chooseOpening = async (
+    target: RoomReel,
+    assets: AssetResponseDto[],
+    epoch = sessionEpoch,
+    signal = sessionController.signal,
+  ) => {
+    if (openingAsked.has(target.key) || destroyed || epoch !== sessionEpoch || signal.aborted) {
       return;
     }
     openingAsked.add(target.key);
@@ -267,27 +385,31 @@
     const camera =
       asked.length === 0
         ? Promise.resolve(new Set<string>())
-        : searchAssets({
-            metadataSearchDto: {
-              // the photos of my own, my partners' and the Spaces on my timeline, as Room plays them
-              withSharedSpaces: true,
-              filter: { or: asked.map((id) => ({ id: { eq: id } })), make: { ne: null } },
-              size: asked.length,
+        : searchAssets(
+            {
+              metadataSearchDto: {
+                // the photos of my own, my partners' and the Spaces on my timeline, as Room plays them
+                withSharedSpaces: true,
+                filter: { or: asked.map((id) => ({ id: { eq: id } })), make: { ne: null } },
+                size: asked.length,
+              },
             },
-          })
+            { signal },
+          )
             .then(({ assets: found }) => new Set(found.items.map(({ id }) => id)))
             // without it, the favourites and Live Photos still pass the gate
             .catch(() => new Set<string>());
     if (target.kind === 'memory' && toldByCurator) {
-      let patience: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        memoryFacts.settle([target.memory.id]),
-        new Promise<void>((resolve) => (patience = setTimeout(resolve, COVER_PATIENCE_MS))),
-      ]);
-      clearTimeout(patience);
+      await waitUpTo(memoryFacts.settle([target.memory.id]), COVER_PATIENCE_MS, signal);
+    }
+    if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+      return;
     }
     const cover = target.kind === 'memory' ? memoryFacts.get(target.memory.id)?.cover : undefined;
     const known = await camera;
+    if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+      return;
+    }
     const opening = roomOpening(assets, { cover, camera: known, aspect: innerWidth / Math.max(1, innerHeight) });
     const picture = assets.find(({ id }) => id === opening);
     openingFails.set(target.key, !picture || !passesGate(picture, known));
@@ -302,17 +424,19 @@
   const ORDER_PATIENCE_MS = 1500;
   const openingFails = new SvelteMap<string, boolean>();
 
-  const brightFirst = async (chain: RoomReel[]) => {
+  const brightFirst = async (chain: RoomReel[], epoch: number, signal: AbortSignal) => {
     const memories = chain.filter((reel): reel is MemoryReel => reel.kind === 'memory');
     if (chain.length < 2 || memories.length === 0) {
       return chain;
     }
-    let patience: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      Promise.all(memories.map((reel) => chooseOpening(reel, reel.memory.assets))),
-      new Promise<void>((resolve) => (patience = setTimeout(resolve, ORDER_PATIENCE_MS))),
-    ]);
-    clearTimeout(patience);
+    await waitUpTo(
+      Promise.all(memories.map((reel) => chooseOpening(reel, reel.memory.assets, epoch, signal))),
+      ORDER_PATIENCE_MS,
+      signal,
+    );
+    if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+      return chain;
+    }
     return dimFilmsLast(chain, (reel) => openingFails.get(reel.key) === true);
   };
 
@@ -391,12 +515,17 @@
   const infoAsked = new SvelteSet<string>();
 
   const askInfo = (id: string) => {
-    if (infoAsked.has(id)) {
+    if (infoAsked.has(id) || destroyed) {
       return;
     }
+    const epoch = sessionEpoch;
+    const { signal } = sessionController;
     infoAsked.add(id);
-    getAssetInfo({ ...authManager.params, id })
+    getAssetInfo({ ...authManager.params, id }, { signal })
       .then((asset) => {
+        if (destroyed || epoch !== sessionEpoch || signal.aborted) {
+          return;
+        }
         infos.set(id, asset);
         // keep the last few dozen: Room runs for hours
         for (const old of infos.keys()) {
@@ -407,7 +536,11 @@
           infoAsked.delete(old);
         }
       })
-      .catch(() => infoAsked.delete(id));
+      .catch(() => {
+        if (epoch === sessionEpoch) {
+          infoAsked.delete(id);
+        }
+      });
   };
 
   $effect(() => {
@@ -598,17 +731,41 @@
 
   // the first choice takes the focus, so a remote's OK presses it
   const focusFirst = (node: HTMLElement) => {
-    void tick().then(() => node.querySelector<HTMLElement>('.room-choice')?.focus({ preventScroll: true }));
+    let active = true;
+    void tick().then(() => {
+      if (active && !destroyed) {
+        node.querySelector<HTMLElement>('.room-choice')?.focus({ preventScroll: true });
+      }
+    });
+    return {
+      destroy: () => {
+        active = false;
+      },
+    };
   };
 
   // a year is a name here, not a number to group ("2,025")
   const lastYear = String(DateTime.now().year - 1);
 
+  const requestKey = $derived(
+    request.kind === 'album' ? `album:${request.albumId}` : request.kind === 'year' ? `year:${request.year}` : 'today',
+  );
+
+  $effect(() => {
+    void requestKey;
+    untrack(() => {
+      void start();
+    });
+    return () => {
+      abortSession();
+    };
+  });
+
   onMount(() => {
-    void start();
     void enterFullScreen();
     return () => {
       destroyed = true;
+      abortSession();
       awake.destroy();
     };
   });

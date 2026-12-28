@@ -214,3 +214,81 @@ describe('marqueeSelect carrying photos to the sidebar', () => {
     action.destroy();
   });
 });
+
+describe('marqueeSelect marquee frame batching', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    if (!globalThis.CSS?.escape) {
+      vi.stubGlobal('CSS', { escape: (value: string) => value });
+    }
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    document.body.replaceChildren();
+  });
+
+  it('completes all tile layout reads before writing marquee box styles and skips idle frames', () => {
+    const grid = document.createElement('div');
+    document.body.append(grid);
+    grid.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 400, height: 400 });
+
+    const events: string[] = [];
+    const t1 = tile(grid, 'a');
+    const t2 = tile(grid, 'b');
+    let box: HTMLDivElement | null = null;
+    t1.getBoundingClientRect = () => {
+      events.push(`read:a:boxLeft=${box?.style.left ?? ''}`);
+      return DOMRect.fromRect({ x: 20, y: 20, width: 50, height: 50 });
+    };
+    t2.getBoundingClientRect = () => {
+      events.push(`read:b:boxLeft=${box?.style.left ?? ''}`);
+      return DOMRect.fromRect({ x: 200, y: 200, width: 50, height: 50 });
+    };
+
+    const selected = new Set<string>();
+    const action = marqueeSelect(grid, {
+      assetInteraction: {
+        assets: [],
+        clear: () => selected.clear(),
+        hasSelectedAsset: (id: string) => selected.has(id),
+        selectAsset: (asset: TimelineAsset) => {
+          events.push(`select:${asset.id}:boxLeft=${box?.style.left ?? ''}`);
+          selected.add(asset.id);
+        },
+        removeAssetFromMultiselectGroup: (id: string) => selected.delete(id),
+        setAssetSelectionStart: vi.fn(),
+      } as unknown as AssetMultiSelectManager,
+      enabled: true,
+      assetFor: (id) => ({ id }) as TimelineAsset,
+    });
+
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    pointer(grid, 'pointerdown', 10, 10);
+    pointer(globalThis, 'pointermove', 80, 80);
+
+    box = document.querySelector<HTMLDivElement>('.ws-marquee');
+    expect(box).not.toBeNull();
+
+    // Run first rAF frame: all reads must happen before box style writes and selection mutations
+    frames.shift()!(16);
+    expect(events).toEqual(['read:a:boxLeft=', 'read:b:boxLeft=', 'select:a:boxLeft=10px']);
+    expect(box!.style.width).toBe('70px');
+    expect(box!.style.height).toBe('70px');
+
+    // Run an idle rAF frame (pointer has not moved, no scroll): zero reads or writes
+    events.length = 0;
+    frames.shift()!(32);
+    expect(events).toEqual([]);
+
+    pointer(globalThis, 'pointerup', 80, 80);
+    action.destroy();
+  });
+});

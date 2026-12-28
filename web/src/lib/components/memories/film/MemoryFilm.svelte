@@ -251,6 +251,8 @@
 
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  const decodeTimers: ReturnType<typeof setTimeout>[] = [];
   // a film in a chain, fading to black before the next one takes over: 'cut' when a person moved on, 'breath' when the
   // film ended by itself (film-breath.ts), which fades more slowly and holds the black a moment
   let leaving = $state<'cut' | 'breath' | false>(false);
@@ -529,10 +531,27 @@
 
   const mediaOf = (slot: number) => layerEls[slot]?.querySelector<HTMLImageElement | HTMLVideoElement>('.film-media');
 
-  const withTimeout = (promise: Promise<unknown>, ms: number) =>
-    Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms))])
+  const withTimeout = (promise: Promise<unknown>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+        decodeTimers.push(timer);
+      }),
+    ])
       .then(() => undefined)
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          const index = decodeTimers.indexOf(timer);
+          if (index !== -1) {
+            decodeTimers.splice(index, 1);
+          }
+        }
+      });
+  };
 
   const videoReady = (video: HTMLVideoElement) =>
     video.readyState >= 2
@@ -666,13 +685,17 @@
       clockStop();
       clearTimeout(wakeTimer);
     }
-    const slow = setTimeout(() => {
-      if (token === turn) {
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      if (token === turn && !destroyed) {
         photoLate = true;
       }
     }, LOADING_SHOWN_MS);
     await ready;
-    clearTimeout(slow);
+    if (token === turn) {
+      clearTimeout(slowTimer);
+      slowTimer = undefined;
+    }
     if (token !== turn || destroyed) {
       return;
     }
@@ -688,7 +711,8 @@
 
   const schedule = () => {
     clearTimeout(wakeTimer);
-    if (!plan || !clockRunning) {
+    wakeTimer = undefined;
+    if (!plan || !clockRunning || destroyed) {
       return;
     }
     const now = clockTime();
@@ -718,8 +742,9 @@
       finish(true);
       return;
     }
-    if (moment.shot !== shotIndex) {
-      void goTo(moment.shot, plan.shots[moment.shot].fade);
+    const nextShot = plan.shots.at(moment.shot);
+    if (moment.shot !== shotIndex && nextShot) {
+      void goTo(moment.shot, nextShot.fade);
     }
     schedule();
   };
@@ -750,7 +775,7 @@
   takes over. Local Omarchy layer: a film that ended by itself breathes first (film-breath.ts), a slower fade and a
   moment of black; a person moving on is answered as fast as before. */
   const handOn = (to: (() => void) | undefined, byItself = false) => {
-    if (!to || leaving) {
+    if (!to || leaving || destroyed) {
       return;
     }
     const timing = handOnTiming(byItself, reducedMotion);
@@ -803,7 +828,7 @@
   };
 
   const resume = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     if (ended) {
@@ -821,7 +846,7 @@
   };
 
   const seek = (index: number) => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     const target = Math.min(Math.max(0, index), plan.shots.length - 1);
@@ -841,7 +866,7 @@
   };
 
   const next = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     if (ended) {
@@ -855,7 +880,7 @@
   };
 
   const previous = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     if (ended) {
@@ -866,7 +891,7 @@
   };
 
   const replay = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     ended = false;
@@ -962,7 +987,14 @@
 
   const hideLater = () => {
     clearTimeout(idleTimer);
+    idleTimer = undefined;
+    if (destroyed) {
+      return;
+    }
     idleTimer = setTimeout(() => {
+      if (destroyed) {
+        return;
+      }
       if (!playing || ended || overControls || menuOpen() || focusedByKeys()) {
         hideLater();
         return;
@@ -1059,7 +1091,14 @@
 
   const restPointer = () => {
     clearTimeout(pointerTimer);
+    pointerTimer = undefined;
+    if (destroyed) {
+      return;
+    }
     pointerTimer = setTimeout(() => {
+      if (destroyed) {
+        return;
+      }
       if (overControls) {
         restPointer();
         return;
@@ -1095,6 +1134,10 @@
     beatBpm = music?.available ? (music.track?.bpm ?? null) : null;
     frozen = { cover, focus, photoSeconds };
     plan = makePlan(aspect);
+    if (plan.shots.length === 0) {
+      finish();
+      return;
+    }
     const index = startIndex();
     clockSet(plan.shots[index]?.start ?? 0);
     const moment = filmMomentAt(plan, clockTime());
@@ -1113,15 +1156,30 @@
   };
 
   onMount(() => {
-    const timer = setTimeout(() => (waited = true), WAIT_MS);
+    const timer = setTimeout(() => {
+      if (!destroyed) {
+        waited = true;
+      }
+    }, WAIT_MS);
     return () => {
       destroyed = true;
       clearTimeout(timer);
       clearTimeout(wakeTimer);
+      wakeTimer = undefined;
       clearTimeout(idleTimer);
+      idleTimer = undefined;
       clearTimeout(reshapeTimer);
+      reshapeTimer = undefined;
       clearTimeout(handOnTimer);
+      handOnTimer = undefined;
       clearTimeout(pointerTimer);
+      pointerTimer = undefined;
+      clearTimeout(slowTimer);
+      slowTimer = undefined;
+      for (const decodeTimer of decodeTimers) {
+        clearTimeout(decodeTimer);
+      }
+      decodeTimers.length = 0;
       stopLayer(0);
       stopLayer(1);
       music?.destroy();
@@ -1179,7 +1237,8 @@
     const now = aspect;
     untrack(() => {
       clearTimeout(reshapeTimer);
-      if (!plan || now <= 0 || Math.abs(now - plan.aspect) < 0.01) {
+      reshapeTimer = undefined;
+      if (!plan || destroyed || now <= 0 || Math.abs(now - plan.aspect) < 0.01) {
         return;
       }
       reshapeTimer = setTimeout(() => {
@@ -1208,6 +1267,18 @@
       plannedKey = key;
       const onScreen = current;
       plan = makePlan(plan.aspect);
+      if (plan.shots.length === 0) {
+        turn++;
+        shotIndex = 0;
+        current = undefined;
+        photoLate = false;
+        stopLayer(0);
+        stopLayer(1);
+        layers[0] = { shot: null, key: '', z: layers[0].z, ...NO_LOOK };
+        layers[1] = { shot: null, key: '', z: layers[1].z, ...NO_LOOK };
+        finish();
+        return;
+      }
       const index = onScreen ? shotOfAsset(plan, onScreen) : -1;
       seek(index === -1 ? Math.min(shotIndex, plan.shots.length - 1) : index);
     });

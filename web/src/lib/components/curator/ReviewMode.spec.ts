@@ -150,4 +150,16 @@ describe('ReviewMode', () => {
     await waitFor(() => expect(screen.getByText('IMG_5400.MOV')).toBeInTheDocument());
     expect(fetchAsset.mock.calls.map(([id]) => id)).toEqual(['asset-1', 'asset-2', 'asset-3']);
   });
+
+  it('shows an error alert instead of an unhandled rejection when loading the queue fails', async () => {
+    waitingInMock.mockRejectedValueOnce(new Error('Curator is not answering'));
+    render(ReviewMode, {
+      keys: ['asset.archive:short:2026-10-11'],
+      title: 'Very short clips',
+      action: kindAction('asset.archive:short', 'asset.archive'),
+      onClose: vi.fn(),
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Curator is not answering');
+  });
 });

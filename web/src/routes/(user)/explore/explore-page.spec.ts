@@ -13,7 +13,7 @@ import ExplorePage from './+page.svelte';
 // Local Omarchy layer: the places row ranks every place by its photos (managers/place-stats); here nothing is counted,
 // so the places keep the order they came in
 vi.mock('#lib/managers/place-stats.svelte.ts', () => ({
-  placeStats: { settle: () => Promise.resolve(), get: () => undefined },
+  placeStats: { settle: vi.fn(() => Promise.resolve()), get: () => undefined },
 }));
 
 vi.mock('#lib/components/layouts/UserPageLayout.svelte', async () => {
@@ -171,5 +171,28 @@ describe('Explore page', () => {
     renderPage([], [], [assetFactory.build({ id: 'asset-1', exifInfo: { city: 'Cape Town', country: null } })]);
 
     expect(await screen.findByRole('link', { name: /Cape Town/ })).toHaveAttribute('href', '/photos?city=Cape%20Town');
+  });
+
+  it('aborts city-stats settlement on unmount and survives route teardown data without throwing', async () => {
+    const { placeStats } = await import('#lib/managers/place-stats.svelte.ts');
+    vi.mocked(placeStats.settle).mockClear();
+    const { rerender, unmount } = renderPage(
+      [makePerson()],
+      [],
+      [assetFactory.build({ id: 'asset-1', exifInfo: { city: 'Cape Town', country: 'South Africa' } })],
+    );
+
+    const signal = vi.mocked(placeStats.settle).mock.calls[0]?.[2];
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal?.aborted).toBe(false);
+
+    await rerender({
+      component: ExplorePage,
+      componentProps: { data: { meta: { title: 'Photos' } } as never },
+    });
+    expect(screen.getByRole('link', { name: 'Alice' })).toBeInTheDocument();
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
   });
 });

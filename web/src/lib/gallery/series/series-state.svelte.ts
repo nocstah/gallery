@@ -64,6 +64,9 @@ const isMissing = (error: unknown) => error instanceof CuratorError && error.sta
 /** how often the coming days are asked for while Curator prepares them */
 export const POLL_MS = 3000;
 
+/** maximum concurrent photo metadata lookups when starting a film preview */
+export const PLAY_CONCURRENCY = 6;
+
 /** a memory's film preview: its photos and clips as Gallery gives them to the owner, in film order */
 export type SeriesFilmShow = { memory: ComingMemory; assets: AssetResponseDto[] };
 
@@ -101,6 +104,10 @@ export class SeriesPageState {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #asked = 0;
   #closed = false;
+  #epoch = 0;
+  #playTurn = 0;
+  #playController: AbortController | undefined;
+  #unsubAuth: (() => void) | undefined;
   // the link Gallery was last asked for, and the count of memories out when Curator last listed them
   #linkAsked: string | null = null;
   #sentFor = -1;
@@ -109,9 +116,13 @@ export class SeriesPageState {
   /** `id`: the series' Curator id, as the page's address names it; null where it names none, a series that is gone */
   constructor(id: number | null) {
     this.#id = id;
+    this.#unsubAuth = eventManager.on({ AuthLogout: () => this.#onLogout() });
   }
 
   load = async () => {
+    if (this.#closed) {
+      return;
+    }
     this.failure = undefined;
     this.message = undefined;
     if (this.#id === null) {
@@ -131,16 +142,17 @@ export class SeriesPageState {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     const asked = ++this.#asked;
+    const epoch = this.#epoch;
     try {
       const coming = await seriesApi.coming(id);
-      if (asked !== this.#asked || this.#closed) {
+      if (asked !== this.#asked || epoch !== this.#epoch || this.#closed) {
         return;
       }
       this.coming = coming;
       this.series = coming.series;
       await this.#follow(coming);
     } catch (error) {
-      if (asked !== this.#asked || this.#closed) {
+      if (asked !== this.#asked || epoch !== this.#epoch || this.#closed) {
         return;
       }
       if (isMissing(error)) {
@@ -156,25 +168,29 @@ export class SeriesPageState {
         this.message = seriesFailure(error);
       }
     }
-    if (this.coming?.preparing) {
+    if (!this.#closed && asked === this.#asked && epoch === this.#epoch && this.coming?.preparing) {
       this.#timer = setTimeout(() => void this.refresh(true), POLL_MS);
     }
   };
 
   #act = async (key: string, run: (id: number) => Promise<{ job?: number | null }>) => {
     const series = this.series;
-    if (!series || this.busy.has(key)) {
+    if (!series || this.busy.has(key) || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     this.busy.add(key);
     this.message = undefined;
     try {
       const { job } = await run(series.id);
+      if (this.#closed || epoch !== this.#epoch) {
+        return;
+      }
       if (job !== undefined && job !== null) {
         await this.refresh();
       }
     } catch (error) {
-      if (!this.#closed) {
+      if (!this.#closed && epoch === this.#epoch) {
         this.message = seriesFailure(error);
       }
     } finally {
@@ -199,14 +215,15 @@ export class SeriesPageState {
   /** who the series leaves out: Gallery person ids */
   setPeopleWithout = async (ids: string[]) => {
     const series = this.series;
-    if (!series || this.savingPeople) {
+    if (!series || this.savingPeople || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     this.savingPeople = true;
     this.message = undefined;
     try {
       const { series: saved, job } = await seriesApi.update(series.id, { people_without: ids });
-      if (this.#closed) {
+      if (this.#closed || epoch !== this.#epoch) {
         return;
       }
       this.#saved(saved);
@@ -214,7 +231,7 @@ export class SeriesPageState {
         await this.refresh();
       }
     } catch (error) {
-      if (!this.#closed) {
+      if (!this.#closed && epoch === this.#epoch) {
         this.message = seriesFailure(error);
       }
     } finally {
@@ -227,14 +244,15 @@ export class SeriesPageState {
   is typed. */
   saveTitle = async (name: string): Promise<boolean> => {
     const series = this.series;
-    if (!series || this.savingTitle) {
+    if (!series || this.savingTitle || this.#closed) {
       return false;
     }
+    const epoch = this.#epoch;
     this.savingTitle = true;
     this.titleRefused = undefined;
     try {
       const { series: saved, job } = await seriesApi.update(series.id, { name: name.trim() });
-      if (this.#closed) {
+      if (this.#closed || epoch !== this.#epoch) {
         return false;
       }
       this.#saved(saved);
@@ -243,7 +261,7 @@ export class SeriesPageState {
       }
       return true;
     } catch (error) {
-      if (!this.#closed) {
+      if (!this.#closed && epoch === this.#epoch) {
         this.titleRefused = titleRefusal(error);
       }
       return false;
@@ -257,13 +275,17 @@ export class SeriesPageState {
   the series go, with its coming days and its pages' files. Nothing more is asked once it is gone. */
   remove = async (): Promise<SeriesDeleted | undefined> => {
     const id = this.#id;
-    if (id === null || !this.series || this.deleting) {
+    if (id === null || !this.series || this.deleting || this.#closed) {
       return undefined;
     }
+    const epoch = this.#epoch;
     this.deleting = true;
     this.message = undefined;
     try {
       const { series } = await seriesApi.one(id);
+      if (this.#closed || epoch !== this.#epoch) {
+        return undefined;
+      }
       for (const link of linksOf(series)) {
         try {
           await this.#remove(link, this.familyLink?.id === link ? this.familyLink : undefined);
@@ -294,28 +316,60 @@ export class SeriesPageState {
 
   /** the film of a memory as the family will see it: its photos from Gallery, then the film full screen */
   play = async (memory: ComingMemory) => {
-    if (this.busy.has(memory.key)) {
+    if (this.busy.has(memory.key) || this.#closed) {
       return;
     }
+    this.#playController?.abort();
+    const controller = new AbortController();
+    this.#playController = controller;
+    const { signal } = controller;
+    const epoch = this.#epoch;
+    const playTurn = ++this.#playTurn;
     this.busy.add(memory.key);
     this.message = undefined;
     try {
-      const found = await Promise.allSettled(memory.photos.map(({ id }) => getAssetInfo({ id })));
-      const assets = found.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
-      if (this.#closed) {
+      const results = Array.from<AssetResponseDto | undefined>({ length: memory.photos.length });
+      let cursor = 0;
+      const workerCount = Math.min(PLAY_CONCURRENCY, memory.photos.length);
+      const worker = async () => {
+        while (!this.#closed && epoch === this.#epoch && playTurn === this.#playTurn && !signal.aborted) {
+          const index = cursor++;
+          if (index >= memory.photos.length) {
+            return;
+          }
+          try {
+            const asset = await getAssetInfo({ id: memory.photos[index].id }, { signal });
+            if (this.#closed || epoch !== this.#epoch || playTurn !== this.#playTurn || signal.aborted) {
+              return;
+            }
+            results[index] = asset;
+          } catch {
+            // a photo Gallery cannot give is left out
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      if (this.#closed || epoch !== this.#epoch || playTurn !== this.#playTurn || signal.aborted) {
         return;
       }
+      const assets = results.filter((asset): asset is AssetResponseDto => asset !== undefined);
       if (assets.length === 0) {
         this.message = get(t)('memory_series_play_failed');
         return;
       }
       this.film = { memory, assets };
     } finally {
+      if (this.#playController === controller) {
+        this.#playController = undefined;
+      }
       this.busy.delete(memory.key);
     }
   };
 
   stopFilm = () => {
+    this.#playTurn++;
+    this.#playController?.abort();
+    this.#playController = undefined;
     this.film = undefined;
   };
 
@@ -324,20 +378,25 @@ export class SeriesPageState {
   /** day 1, 'YYYY-MM-DD' */
   setDayOne = async (day: string) => {
     const series = this.series;
-    if (!series || this.linking || !day) {
+    if (!series || this.linking || !day || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     this.linking = 'day1';
     this.message = undefined;
     try {
       const { series: saved } = await seriesApi.dayOne(series.id, day);
-      this.#saved(saved);
+      if (!this.#closed && epoch === this.#epoch) {
+        this.#saved(saved);
+      }
     } catch (error) {
       this.#failed(error);
     } finally {
       this.linking = undefined;
     }
-    await this.refresh();
+    if (!this.#closed && epoch === this.#epoch) {
+      await this.refresh();
+    }
   };
 
   /** The family link, the first or again (after a turn-off, or where Gallery no longer has it), with day 1 set first
@@ -352,23 +411,32 @@ export class SeriesPageState {
   turnOff = async () => {
     const series = this.series;
     const id = this.coming?.link_id;
-    if (!series || !id || this.linking) {
+    if (!series || !id || this.linking || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     this.linking = 'off';
     this.message = undefined;
     try {
-      if (await this.#retire(series.id, id, this.familyLink?.id === id ? this.familyLink : undefined)) {
+      if (
+        (await this.#retire(series.id, id, this.familyLink?.id === id ? this.familyLink : undefined)) &&
+        !this.#closed &&
+        epoch === this.#epoch
+      ) {
         this.turnedOff = true;
       }
     } catch (error) {
       // Gallery deleted it, so the page is off, whatever Curator answered
-      this.turnedOff = true;
+      if (!this.#closed && epoch === this.#epoch) {
+        this.turnedOff = true;
+      }
       this.#failed(error);
     } finally {
       this.linking = undefined;
     }
-    await this.refresh();
+    if (!this.#closed && epoch === this.#epoch) {
+      await this.refresh();
+    }
   };
 
   /** a memory that went out, off the page and out of its link at once; and back on */
@@ -377,9 +445,10 @@ export class SeriesPageState {
 
   #onPage = async (key: string, run: (id: number) => Promise<unknown>) => {
     const series = this.series;
-    if (!series || this.busy.has(key)) {
+    if (!series || this.busy.has(key) || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     this.busy.add(key);
     this.message = undefined;
     try {
@@ -389,6 +458,9 @@ export class SeriesPageState {
     } finally {
       this.busy.delete(key);
     }
+    if (this.#closed || epoch !== this.#epoch) {
+      return;
+    }
     // the list of what went out is asked for again with the days, whatever its count says
     this.#sentFor = -1;
     await this.refresh();
@@ -396,9 +468,10 @@ export class SeriesPageState {
 
   #link = async (kind: 'make' | 'new', password: string | undefined, dayOne?: string) => {
     const series = this.series;
-    if (!series || this.linking) {
+    if (!series || this.linking || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     this.linking = kind;
     this.message = undefined;
     try {
@@ -408,7 +481,9 @@ export class SeriesPageState {
     } finally {
       this.linking = undefined;
     }
-    await this.refresh();
+    if (!this.#closed && epoch === this.#epoch) {
+      await this.refresh();
+    }
   };
 
   // Curator's steps fail with its own words (thrown); Gallery's say which step it was and its reason
@@ -516,17 +591,18 @@ export class SeriesPageState {
   #readLink = async (id: string | null) => {
     this.#linkAsked = id;
     this.familyLink = undefined;
-    if (!id) {
+    if (!id || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     try {
       const links = await getAllSharedLinks({ id });
-      if (!this.#closed && this.#linkAsked === id) {
+      if (!this.#closed && epoch === this.#epoch && this.#linkAsked === id) {
         this.familyLink = links.find((link) => link.id === id) ?? null;
       }
     } catch {
       // not known now: asked again with Curator's next answer
-      if (this.#linkAsked === id) {
+      if (!this.#closed && epoch === this.#epoch && this.#linkAsked === id) {
         this.#linkAsked = null;
       }
     }
@@ -537,15 +613,16 @@ export class SeriesPageState {
     if (!series || this.#closed) {
       return;
     }
+    const epoch = this.#epoch;
     const turn = ++this.#sentTurn;
     try {
       const { memories } = await seriesApi.sent(series.id);
-      if (!this.#closed && turn === this.#sentTurn) {
+      if (!this.#closed && epoch === this.#epoch && turn === this.#sentTurn) {
         this.sent = memories;
         this.#sentFor = count;
       }
     } catch (error) {
-      if (turn === this.#sentTurn) {
+      if (!this.#closed && epoch === this.#epoch && turn === this.#sentTurn) {
         this.#failed(error);
       }
     }
@@ -581,10 +658,30 @@ export class SeriesPageState {
     }
   };
 
-  /** the page has closed: nothing more is asked */
+  #onLogout = () => {
+    this.close();
+    this.series = undefined;
+    this.coming = undefined;
+    this.sent = undefined;
+    this.familyLink = undefined;
+    this.failure = undefined;
+    this.message = undefined;
+    this.busy.clear();
+  };
+
+  /** the page has closed: nothing more is asked and in-flight preview loads abort */
   close = () => {
     this.#closed = true;
+    this.#epoch++;
+    this.#asked++;
+    this.#sentTurn++;
+    this.#playTurn++;
+    this.#playController?.abort();
+    this.#playController = undefined;
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.film = undefined;
+    this.#unsubAuth?.();
+    this.#unsubAuth = undefined;
   };
 }

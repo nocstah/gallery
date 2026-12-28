@@ -20,27 +20,49 @@
   let editing = $state(false);
   let draft = $state('');
   let field = $state<HTMLInputElement>();
+  let editingAlbumId: string | undefined;
+
+  // Reset edit state whenever the route switches to another album (or editor permission is revoked)
+  // so an unfinished draft never lingers or saves onto the newly opened album.
+  $effect.pre(() => {
+    const id = album.id;
+    if (editing && (editingAlbumId !== id || !isEditor)) {
+      editing = false;
+      draft = '';
+      editingAlbumId = undefined;
+    }
+  });
 
   const edit = async () => {
+    editingAlbumId = album.id;
     draft = album.albumName;
     editing = true;
     await tick();
-    field?.select();
+    if (editing && editingAlbumId === album.id) {
+      field?.select();
+    }
   };
 
   const save = async () => {
     if (!editing) {
       return;
     }
+    const targetAlbumId = editingAlbumId;
     editing = false;
+    editingAlbumId = undefined;
+    if (targetAlbumId !== album.id) {
+      return;
+    }
     const albumName = draft.replaceAll('\n', ' ').trim();
     if (!albumName || albumName === album.albumName) {
       return;
     }
     try {
-      const response = await updateAlbumInfo({ id: album.id, updateAlbumDto: { albumName } });
+      const response = await updateAlbumInfo({ id: targetAlbumId, updateAlbumDto: { albumName } });
       eventManager.emit('AlbumUpdate', response);
-      onUpdate(response.albumName);
+      if (album.id === targetAlbumId) {
+        onUpdate(response.albumName);
+      }
     } catch (error) {
       handleError(error, $t('errors.unable_to_save_album'));
     }
@@ -54,6 +76,7 @@
       event.preventDefault();
       event.stopPropagation();
       editing = false;
+      editingAlbumId = undefined;
     }
   };
 </script>

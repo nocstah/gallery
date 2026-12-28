@@ -12,7 +12,6 @@ import {
 import type { PersonStackIndex } from './person-stacks';
 import type { TimelineGrouping } from './types';
 
-const prefixLength = (grouping: TimelineGrouping) => (grouping === 'year' ? 4 : grouping === 'month' ? 7 : 10);
 const bucketName = (date: string, grouping: TimelineGrouping) =>
   grouping === 'year'
     ? `${date.slice(0, 4)}-01-01`
@@ -26,6 +25,8 @@ from Photos; search keeps those matches, as the People list's counts do. Gallery
 the signed-in viewer's access, identity, visibility and shared-space rules.
 */
 export class PersonPhotos {
+  private readonly bucketIndex = new Map<TimelineGrouping, Map<string, AssetResponseDto[]>>();
+
   constructor(private readonly photos: AssetResponseDto[]) {}
 
   static async load(personId: string, signal: AbortSignal): Promise<PersonPhotos> {
@@ -75,18 +76,31 @@ export class PersonPhotos {
     );
   }
 
-  buckets(grouping: TimelineGrouping): TimeBucketsResponseDto[] {
-    const counts = new Map<string, number>();
+  private indexFor(grouping: TimelineGrouping): Map<string, AssetResponseDto[]> {
+    let index = this.bucketIndex.get(grouping);
+    if (index) {
+      return index;
+    }
+    index = new Map<string, AssetResponseDto[]>();
     for (const photo of this.photos) {
       const key = bucketName(photo.localDateTime, grouping);
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      const bucket = index.get(key);
+      if (bucket) {
+        bucket.push(photo);
+      } else {
+        index.set(key, [photo]);
+      }
     }
-    return [...counts].map(([timeBucket, count]) => ({ timeBucket, count }));
+    this.bucketIndex.set(grouping, index);
+    return index;
+  }
+
+  buckets(grouping: TimelineGrouping): TimeBucketsResponseDto[] {
+    return [...this.indexFor(grouping)].map(([timeBucket, photos]) => ({ timeBucket, count: photos.length }));
   }
 
   private inBucket(timeBucket: string, grouping: TimelineGrouping) {
-    const prefix = timeBucket.slice(0, prefixLength(grouping));
-    return this.photos.filter((photo) => photo.localDateTime.startsWith(prefix));
+    return this.indexFor(grouping).get(bucketName(timeBucket, grouping)) ?? [];
   }
 
   covers(timeBuckets: string[], grouping: TimelineGrouping, stacks?: PersonStackIndex) {

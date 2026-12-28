@@ -9,8 +9,14 @@ import { decodeThumbhash } from './film-media';
 
 const SATURATION = 1.5;
 const BRIGHTNESS = 0.62;
+/** Maximum cached backdrop data URLs retained across a session (LRU evicted). */
+export const BACKDROP_CACHE_LIMIT = 64;
 
 const made = new Map<string, string | null>();
+
+export const clearBackdropCache = () => {
+  made.clear();
+};
 
 /** The thumbhash's colours, richer and dimmed, in place (RGBA). */
 export const deepen = (rgba: Uint8Array) => {
@@ -28,8 +34,10 @@ export const thumbhashBackdrop = (thumbhash: string | null | undefined): string 
   if (!thumbhash) {
     return undefined;
   }
-  const known = made.get(thumbhash);
-  if (known !== undefined) {
+  if (made.has(thumbhash)) {
+    const known = made.get(thumbhash) ?? null;
+    made.delete(thumbhash);
+    made.set(thumbhash, known);
     return known ?? undefined;
   }
   let url: string | null = null;
@@ -47,6 +55,12 @@ export const thumbhashBackdrop = (thumbhash: string | null | undefined): string 
     }
   } catch {
     // no canvas: the photo lies on black
+  }
+  if (made.size >= BACKDROP_CACHE_LIMIT) {
+    const oldest = made.keys().next().value;
+    if (oldest !== undefined) {
+      made.delete(oldest);
+    }
   }
   made.set(thumbhash, url);
   return url ?? undefined;
