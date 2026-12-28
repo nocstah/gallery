@@ -120,6 +120,7 @@ vi.mock('#lib/managers/timeline-manager/timeline-manager.svelte.js', () => ({
     visibleWindow = { top: 0, bottom: 600 };
     isInitialized = true;
     assetCount = testState.assetCount;
+    hiddenLoadedCount = 0;
     topSectionHeight = 0;
     bodySectionHeight = 296;
     bottomSectionHeight = 0;
@@ -174,6 +175,7 @@ vi.mock('#lib/managers/timeline-manager/timeline-manager.svelte.js', () => ({
       }
     });
     setLayoutOptions = vi.fn();
+    setHiddenAssets = vi.fn();
     updateSlidingWindow = vi.fn();
     scrollTo = vi.fn((top: number) => {
       testState.scrollCalls.push(top);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { marqueeSelect } from '#lib/actions/marquee-select.ts';
+  import { isMarqueeActive, marqueeSelect } from '#lib/actions/marquee-select.ts';
   import AssetViewerEvents from '#lib/components/AssetViewerEvents.svelte';
   import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
   import Month from '#lib/components/timeline/Month.svelte';
@@ -103,6 +103,10 @@
     /** Local Omarchy layer: the timeline ends where it begins (TimelineBeginning: Photos', an album's, a person's, a
     Space's own, unfiltered) */
     beginning?: boolean;
+    /** Local Omarchy layer: asset ids rendered above the grid (e.g. album pinned strip) and omitted below */
+    leadingAssetIds?: string[];
+    /** Local Omarchy layer: resolves tiles rendered in the top slot (e.g. pinned photos) not yet loaded in months */
+    fallbackAssetFor?: (id: string) => TimelineAsset | undefined;
     children?: Snippet;
     empty?: Snippet;
     customThumbnailLayout?: Snippet<[TimelineAsset]>;
@@ -146,6 +150,8 @@
     onViewportMonthChange,
     barHeading = true,
     beginning = false,
+    leadingAssetIds,
+    fallbackAssetFor,
     children,
     empty,
     customThumbnailLayout,
@@ -155,6 +161,9 @@
   const timelineManager = new TimelineManager();
   boundTimelineManager = timelineManager;
   onDestroy(() => timelineManager.destroy());
+  $effect.pre(() => {
+    timelineManager.setHiddenAssets?.(leadingAssetIds ?? []);
+  });
   $effect(() => options && void timelineManager.updateOptions(options));
 
   const onAssetReturn = async (asset: AssetResponseDto) => {
@@ -399,6 +408,10 @@
   };
 
   const scrollToAsset = (asset: TimelineAsset) => {
+    if (leadingAssetIds?.includes(asset.id)) {
+      timelineManager.scrollTo(0);
+      return true;
+    }
     const timelineMonth = timelineManager.getTimelineMonthByAssetId(asset.id);
     if (!timelineMonth) {
       return false;
@@ -420,8 +433,11 @@
     const scrollTarget = assetViewerManager.gridScrollTarget?.at;
     // Local Omarchy layer: Show in Photos (utils/reveal) came here to select a photo
     const reveal = takeReveal(scrollTarget);
-    const scrolled = scrollTarget ? await scrollAndLoadAsset(scrollTarget) : false;
-    if (!scrolled && !temporalAnchor) {
+    const isLeadingTarget = !!scrollTarget && !!leadingAssetIds?.includes(scrollTarget);
+    const scrolled = scrollTarget ? (isLeadingTarget ? true : await scrollAndLoadAsset(scrollTarget)) : false;
+    if (isLeadingTarget) {
+      timelineManager.scrollTo(0);
+    } else if (!scrolled && !temporalAnchor) {
       // Gallery (#625): a pending temporal anchor owns the scroll position; running this fallback while it is pending
       // lands the user at lastVisibleScrollTop (0 on a fresh mount) before the anchor resolves.
       timelineManager.scrollTo(scrollTarget ? lastVisibleScrollTop : 0);
@@ -664,7 +680,8 @@
       }
     }
 
-    assetInteraction.selectAll = timelineManager.assetCount === assetInteraction.assets.length;
+    assetInteraction.selectAll =
+      timelineManager.assetCount + (timelineManager.hiddenLoadedCount ?? 0) === assetInteraction.assets.length;
   };
 
   const onSelectAssets = async (asset: TimelineAsset) => {
@@ -743,7 +760,7 @@
   };
 
   const selectAssetCandidates = async (endAsset: TimelineAsset) => {
-    if (!keyboardManager.shift) {
+    if (!keyboardManager.shift || isMarqueeActive()) {
       return;
     }
 
@@ -769,7 +786,7 @@
   });
 
   $effect(() => {
-    if (keyboardManager.shift && lastAssetMouseEvent) {
+    if (keyboardManager.shift && lastAssetMouseEvent && !isMarqueeActive()) {
       void selectAssetCandidates(lastAssetMouseEvent);
     }
   });
@@ -803,7 +820,8 @@
       assetInteraction.removeGroupFromMultiselectGroup(groupTitle);
     }
 
-    assetInteraction.selectAll = timelineManager.assetCount === assetInteraction.assets.length;
+    assetInteraction.selectAll =
+      timelineManager.assetCount + (timelineManager.hiddenLoadedCount ?? 0) === assetInteraction.assets.length;
   };
 
   const _onClick = (
@@ -817,7 +835,7 @@
       void navigate({ targetRoute: 'current', assetId: asset.id });
       return;
     }
-    if (isSelectionMode || assetInteraction.selectionActive) {
+    if (isSelectionMode || assetInteraction.selectionActive || (!singleSelect && keyboardManager.shift)) {
       assetSelectHandler(timelineManager, asset, assets, groupTitle);
       return;
     }
@@ -851,6 +869,8 @@
   {onEscape}
   {album}
   {isSelectionMode}
+  {leadingAssetIds}
+  {fallbackAssetFor}
   grouping={activeGrouping}
   onGrouping={onGroupingChange}
 />
@@ -881,7 +901,8 @@
   use:marqueeSelect={{
     assetInteraction,
     enabled: !singleSelect && !assetViewerManager.isViewing,
-    assetFor: (id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }),
+    draggable: !isSelectionMode,
+    assetFor: (id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) ?? fallbackAssetFor?.(id),
     locked: (id) => timelineManager.albumAssets.has(id),
     onSidebarDrop: ({ archived }) => {
       if (archived.length > 0) {
@@ -1054,7 +1075,17 @@
 
 <Portal target="body">
   {#if assetViewerManager.isViewing}
-    <TimelineAssetViewer bind:invisible {timelineManager} {withStacked} {isShared} {album} {person} {spaceId} {space} />
+    <TimelineAssetViewer
+      bind:invisible
+      {timelineManager}
+      {withStacked}
+      {isShared}
+      {album}
+      {person}
+      {spaceId}
+      {space}
+      {leadingAssetIds}
+    />
   {/if}
 </Portal>
 

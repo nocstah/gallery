@@ -1,18 +1,19 @@
-// Local Omarchy layer: Mac-Photos-style marquee selection and drag-to-stack on the timeline, and the same selection
-// box on every other photo grid (search results, folders: GalleryViewer). One rule decides what a press on the grid
-// does, and it depends only on timing, never on what is already selected:
+// Local Omarchy layer: direct photo dragging and Shift+drag (or empty-space drag) marquee selection on the timeline
+// and every other photo grid (search results, folders: GalleryViewer).
 //
-//   press and move right away   a selection box. Every tile it touches is selected live, and tiles it leaves
-//                               again are released. Shift or Ctrl/Cmd adds to the selection instead of replacing it.
-//   press and hold on a photo   the photo lifts out of the grid (with the rest of the selection, when it is part
-//                               of one). Move to carry it: drop it on another photo to stack them there (the timeline
-//                               only: the drop target becomes the cover, and stacks either side already heads fold
-//                               in), or on the sidebar, into an album, To do, Villa, QR, a Space or a new album
-//                               (managers/sidebar-drop). The carried photo says what a drop would do. Esc or an empty
-//                               drop puts it back; releasing without moving toggles its selection, the way Immich's
-//                               long-press does. Where neither can take it (no stacking, no sidebar on screen)
-//                               nothing lifts: releasing toggles the selection and moving draws the box.
-//   click                       still opens the photo.
+//   drag on a photo             lifts the photo right away (with the rest of the selection, when it is part of one).
+//                               Drop it on another photo to stack them there (the timeline only: the drop target
+//                               becomes the cover, and stacks either side already heads fold in), or on the sidebar /
+//                               an on-page drop zone (Villa sub-albums), into an album, To do, Villa, QR, a Space or
+//                               a new album (managers/sidebar-drop). The carried photo says what a drop would do. Esc
+//                               or an empty drop puts it back. Where dragging is off (`draggable: false`, e.g. photo
+//                               pickers) or nowhere can take it (no stacking, no sidebar or drop zone on screen),
+//                               dragging falls back to the selection box.
+//   Shift+drag (or Ctrl/Cmd)    draws a selection box anywhere on the grid, even starting on a photo. Every tile it
+//                               touches is selected live, and tiles it leaves again are released. Adds to any existing
+//                               selection.
+//   drag from empty space       draws a selection box and replaces the current selection.
+//   click                       opens the photo (or toggles selection when a selection is active / Shift is held).
 //
 // Dragging near the top or bottom edge scrolls the grid (or the page or pane it scrolls in: `scroller`), or the
 // sidebar while over it. Only rendered tiles can be hit, so tiles that scroll out of view keep whatever state the box
@@ -22,6 +23,7 @@ import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-m
 import { sidebarDrop, sourceOf, type Offer } from '#lib/managers/sidebar-drop.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import type { DropResult } from '#lib/services/sidebar-drop.service.ts';
+import { clearActiveTileLifts } from '#lib/utils/tile-lift.ts';
 import { t } from 'svelte-i18n';
 import { get } from 'svelte/store';
 
@@ -30,26 +32,34 @@ type Options = {
   enabled: boolean;
   /** the photo a tile shows, by its id; a tile it can't name is left alone */
   assetFor: (id: string) => TimelineAsset | undefined;
-  /** photos a hold may not pick (those already in the album being added to) */
+  /** photos that may not be picked or dragged (those already in the album being added to) */
   locked?: (id: string) => boolean;
-  /** hold and drag a photo onto another to stack them (the timeline, the default); elsewhere photos only go to the
-  sidebar */
+  /** drag a photo onto another to stack them (the timeline, the default); elsewhere photos only go to the sidebar or
+  an on-page drop zone */
   stacking?: boolean;
+  /** whether plain dragging a photo lifts it (true by default; false in photo pickers where plain drag box-selects) */
+  draggable?: boolean;
   /** what scrolls, when it is not the grid itself: the pane the grid sits in, or null for the page */
   scroller?: HTMLElement | null;
   /** a drop on the sidebar is done: the photos To do, Villa or QR took out of view leave the grid */
   onSidebarDrop?: (result: DropResult) => void;
 };
-type Phase = 'idle' | 'pressed' | 'marquee' | 'held' | 'lifted' | 'dragging';
+type Phase = 'idle' | 'pressed' | 'marquee' | 'dragging';
 type Box = { x: number; y: number; w: number; h: number };
 
 const TILE = '[data-thumbnail-focus-container][data-asset]';
+const INTERACTIVE =
+  'button, input, textarea, select, [contenteditable="true"], [role="checkbox"], .ws-stack-badge, [data-drop-zone], [draggable="true"]';
 const THRESHOLD = 6;
-const LIFT_DELAY = 300;
 const EDGE = 56;
 const GHOST_SIZE = 104; // longest side of the carried photo
 const LABEL_ROOM = 60; // what the carried photo says, under it (two lines)
 const SETTLE = 180;
+
+let activeMarqueeCount = 0;
+
+/** True while a marquee selection box is actively being dragged (suppresses Shift-hover range preview). */
+export const isMarqueeActive = () => activeMarqueeCount > 0;
 
 const tileFor = (grid: HTMLElement, id: string) =>
   grid.querySelector<HTMLElement>(`[data-thumbnail-focus-container][data-asset="${CSS.escape(id)}"]`) ?? undefined;
@@ -62,12 +72,14 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
   let press = { x: 0, y: 0 }; // client coordinates
   let pointer = { x: 0, y: 0 }; // client coordinates
   let startTile: HTMLElement | undefined;
-  let liftTimer: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
   // marquee
+  let marqueeModifier = false;
   let additive = false;
+  let marqueeCounted = false;
   let before = new Set<string>();
   let touched = new Set<string>();
+  let lastTouchedAsset: TimelineAsset | undefined;
   let box: HTMLDivElement | undefined;
   let cachedView: DOMRect | undefined;
   let cachedGridRect: DOMRect | undefined;
@@ -121,20 +133,28 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
 
   const beginMarquee = () => {
     phase = 'marquee';
+    if (!marqueeCounted) {
+      activeMarqueeCount++;
+      marqueeCounted = true;
+    }
+    options.assetInteraction.clearCandidates?.();
     if (!additive) {
       options.assetInteraction.clear();
     }
     before = new Set(options.assetInteraction.assets.map((asset) => asset.id));
     touched = new Set();
+    lastTouchedAsset = undefined;
     cachedView = visible();
     cachedGridRect = undefined;
     gridRectDirty = true;
     lastMarqueePointer = undefined;
     window.addEventListener('resize', onResize, { passive: true });
+    addEventListener('keydown', onKey, { capture: true });
     box = document.createElement('div');
     box.className = 'ws-marquee';
     document.body.append(box);
     document.body.classList.add('ws-marquee-active');
+    clearActiveTileLifts();
     frame = requestAnimationFrame(marqueeFrame);
   };
 
@@ -196,9 +216,10 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
       const selected = options.assetInteraction.hasSelectedAsset(tile.id);
       if (hit && !selected) {
         const asset = options.assetFor(tile.id);
-        if (asset) {
+        if (asset && !options.locked?.(tile.id)) {
           options.assetInteraction.selectAsset(asset);
           touched.add(tile.id);
+          lastTouchedAsset = asset;
         }
       } else if (!hit && selected && touched.has(tile.id) && !before.has(tile.id)) {
         options.assetInteraction.removeAssetFromMultiselectGroup(tile.id);
@@ -208,20 +229,22 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     frame = requestAnimationFrame(marqueeFrame);
   };
 
-  // ---- lift and drag to stack ----
+  // ---- lift and drag ----
+
+  const canDragTile = (id: string | undefined): id is string =>
+    !!id &&
+    options.draggable !== false &&
+    !options.locked?.(id) &&
+    (options.stacking !== false || sidebarDrop.available());
 
   const lift = (): boolean => {
-    liftTimer = undefined;
     if (phase !== 'pressed' || !startTile?.isConnected) {
       return false;
     }
-    if (options.stacking === false && !sidebarDrop.available()) {
-      // nothing to carry it to: the hold only selects, and moving on draws the box
-      phase = 'held';
+    const id = startTile.dataset.asset;
+    if (!canDragTile(id)) {
       return false;
     }
-    phase = 'lifted';
-    const id = startTile.dataset.asset!;
     const selected = options.assetInteraction.assets;
     const selection = selected.map((asset) => asset.id);
     // a photo that is part of the selection carries the selection with it; any other photo travels alone
@@ -261,7 +284,6 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     // commit the resting state so the lift animates from it
     void ghost.getBoundingClientRect();
     ghost.classList.add('is-lifted');
-    document.body.classList.add('ws-lifted');
     addEventListener('keydown', onKey, { capture: true });
     return true;
   };
@@ -274,7 +296,8 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
 
   const beginDrag = () => {
     phase = 'dragging';
-    document.body.classList.replace('ws-lifted', 'ws-dragging');
+    document.body.classList.add('ws-dragging');
+    clearActiveTileLifts();
     if (sidebarDrop.available()) {
       sidebarDrop.begin({ ids: [...dragIds], assets: carried, source: sourceOf(location.pathname) });
     }
@@ -336,7 +359,7 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     ghost.classList.toggle('is-up', up);
     place(ghost, { x: back ? pointer.x - 14 - w : pointer.x + 14, y: up ? pointer.y - 14 - h : pointer.y + 14, w, h });
     const stack = document.elementsFromPoint(pointer.x, pointer.y);
-    // over the sidebar the rows take the photos, never a photo behind them
+    // over the sidebar or an on-page drop zone the targets take the photos, never a photo behind them
     const sidebar = sidebarDrop.hover(stack);
     if (sidebar) {
       setDropTarget(undefined);
@@ -386,20 +409,6 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     setTimeout(() => leaving.remove(), reducedMotion() ? 0 : SETTLE);
   };
 
-  const toggleSelection = (id: string) => {
-    const interaction = options.assetInteraction;
-    if (interaction.hasSelectedAsset(id)) {
-      interaction.removeAssetFromMultiselectGroup(id);
-      interaction.setAssetSelectionStart(null);
-      return;
-    }
-    const asset = options.assetFor(id);
-    if (asset && !options.locked?.(id)) {
-      interaction.selectAsset(asset);
-      interaction.setAssetSelectionStart(asset);
-    }
-  };
-
   // ---- gesture lifecycle ----
 
   const swallowNextClick = () => {
@@ -412,13 +421,19 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     setTimeout(() => removeEventListener('click', swallow, { capture: true }), 0);
   };
 
+  const onSelectStart = (event: Event) => {
+    if (phase !== 'idle') {
+      event.preventDefault();
+    }
+  };
+
   const onPointerDown = (event: PointerEvent) => {
     if (!options.enabled || event.button !== 0 || event.pointerType === 'touch') {
       return;
     }
     const target = event.target as Element | null;
-    // badges, checkboxes, links inside overlays and the scrubber keep their own behaviour
-    if (target?.closest('button, input, [role="checkbox"], .ws-stack-badge')) {
+    // badges, checkboxes, links/cards in drop zones, form fields and the scrubber keep their own behaviour
+    if (target?.closest(INTERACTIVE)) {
       return;
     }
     finish();
@@ -427,10 +442,8 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     press = { x: event.clientX, y: event.clientY };
     pointer = press;
     startTile = target?.closest<HTMLElement>(TILE) ?? undefined;
-    additive = event.shiftKey || event.ctrlKey || event.metaKey;
-    if (startTile) {
-      liftTimer = setTimeout(lift, LIFT_DELAY);
-    }
+    marqueeModifier = event.shiftKey || event.ctrlKey || event.metaKey;
+    document.addEventListener('selectstart', onSelectStart);
     addEventListener('pointermove', onPointerMove);
     addEventListener('pointerup', onPointerUp);
     addEventListener('pointercancel', cancel);
@@ -443,49 +456,29 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
   const onPointerMove = (event: PointerEvent) => {
     pointer = { x: event.clientX, y: event.clientY };
     const moved = Math.hypot(pointer.x - press.x, pointer.y - press.y) > THRESHOLD;
-    if (
-      phase === 'pressed' &&
-      moved &&
-      !additive &&
-      startTile?.dataset.asset &&
-      options.assetInteraction.hasSelectedAsset?.(startTile.dataset.asset) &&
-      (options.stacking !== false || sidebarDrop.available())
-    ) {
-      // Dragging an already-selected photo lifts the selection immediately without waiting for LIFT_DELAY
-      clearTimeout(liftTimer);
-      if (lift()) {
+    if (phase === 'pressed' && moved) {
+      const wantsMarquee = marqueeModifier || event.shiftKey || event.ctrlKey || event.metaKey;
+      if (!wantsMarquee && canDragTile(startTile?.dataset.asset) && lift()) {
         beginDrag();
+        return;
       }
-    } else if ((phase === 'pressed' || phase === 'held') && moved) {
-      clearTimeout(liftTimer);
+      additive = wantsMarquee;
       beginMarquee();
-    } else if (phase === 'lifted' && moved) {
-      beginDrag();
     } else if (phase === 'dragging') {
       moveGhost();
     }
   };
 
-  // scrolling before the hold completes means the pointer is no longer on the photo it pressed
   const onScroll = () => {
     gridRectDirty = true;
-    if (phase === 'pressed') {
-      clearTimeout(liftTimer);
-      liftTimer = undefined;
-    }
   };
 
   const onPointerUp = () => {
     switch (phase) {
       case 'marquee': {
-        swallowNextClick();
-        break;
-      }
-      case 'held':
-      case 'lifted': {
-        // held and released in place
-        toggleSelection(startTile!.dataset.asset!);
-        settleGhost(startTile);
+        if (lastTouchedAsset && options.assetInteraction.hasSelectedAsset(lastTouchedAsset.id)) {
+          options.assetInteraction.setAssetSelectionStart?.(lastTouchedAsset);
+        }
         swallowNextClick();
         break;
       }
@@ -527,7 +520,7 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
       }
       case 'idle':
       case 'pressed': {
-        // a plain click goes through and opens the photo
+        // a plain click goes through and opens the photo (or selects it when Shift is held / selection is active)
         break;
       }
     }
@@ -536,22 +529,30 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
 
   /** Esc, pointercancel or losing focus: put a carried photo back, keep whatever a box selected. */
   const cancel = () => {
-    if (phase === 'lifted' || phase === 'dragging') {
+    if (phase === 'dragging') {
       settleGhost(tileFor(grid, startTile?.dataset.asset ?? ''));
     }
     finish();
   };
 
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && (phase === 'lifted' || phase === 'dragging')) {
+    if (event.key === 'Escape' && (phase === 'dragging' || phase === 'marquee')) {
       event.preventDefault();
       event.stopPropagation();
+      if (phase === 'marquee') {
+        for (const id of touched) {
+          if (!before.has(id)) {
+            options.assetInteraction.removeAssetFromMultiselectGroup(id);
+          }
+        }
+      }
       cancel();
     }
   };
 
   /** Back to idle: listeners, timers, box and markers go; a carried photo is settled by the caller. */
   const finish = () => {
+    document.removeEventListener('selectstart', onSelectStart);
     removeEventListener('pointermove', onPointerMove);
     removeEventListener('pointerup', onPointerUp);
     removeEventListener('pointercancel', cancel);
@@ -564,11 +565,13 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     cachedGridRect = undefined;
     gridRectDirty = true;
     lastMarqueePointer = undefined;
-    clearTimeout(liftTimer);
-    liftTimer = undefined;
     cancelAnimationFrame(frame);
     box?.remove();
     box = undefined;
+    if (marqueeCounted) {
+      activeMarqueeCount = Math.max(0, activeMarqueeCount - 1);
+      marqueeCounted = false;
+    }
     settleGhost(undefined);
     for (const tile of grid.querySelectorAll<HTMLElement>('[data-dragging]')) {
       delete tile.dataset.dragging;
@@ -578,19 +581,21 @@ export const marqueeSelect = (grid: HTMLElement, initial: Options) => {
     if (sidebarDrop.carrying) {
       sidebarDrop.end();
     }
-    document.body.classList.remove('ws-marquee-active', 'ws-lifted', 'ws-dragging');
+    document.body.classList.remove('ws-marquee-active', 'ws-dragging');
     phase = 'idle';
     start = undefined;
     startTile = undefined;
+    marqueeModifier = false;
+    lastTouchedAsset = undefined;
     home = undefined;
     dragIds = [];
     carried = [];
     fromSelection = false;
   };
 
-  // native image dragging would hijack the gesture
+  // native image/link dragging would hijack the gesture; keep explicit draggable cards (Villa sub-albums/folders) working
   const onDragStart = (event: DragEvent) => {
-    if (options.enabled) {
+    if (options.enabled && !(event.target as Element | null)?.closest('[draggable="true"]')) {
       event.preventDefault();
     }
   };

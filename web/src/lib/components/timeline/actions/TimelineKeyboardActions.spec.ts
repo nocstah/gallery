@@ -285,20 +285,27 @@ describe('TimelineKeyboardActions: Shift+P, pin to album top', () => {
     album = editableAlbum as AlbumResponseDto | null,
     isSelectionMode = false,
     loadedAssets = [mine, theirs],
+    leadingAssetIds = undefined as string[] | undefined,
+    fallbackAssetFor = undefined as ((id: string) => TimelineAsset | undefined) | undefined,
   } = {}) => {
     const timelineManager = {
       isInitialized: true,
-      months: [{}],
+      months: [{ isLoaded: true, assetsIterator: () => loadedAssets[Symbol.iterator](), timelineDays: [] }],
       getTimelineMonthByAssetId: (id: string) => ({
         findAssetById: () => loadedAssets.find((asset) => asset.id === id),
       }),
       update: vi.fn(),
+      scrollTo: vi.fn(),
     } as unknown as TimelineManager;
     const assetInteraction = {
       selectionActive: selected.length > 0,
       assets: selected,
       getOwnedAssets: () => selected.filter((asset) => asset.ownerId === 'me'),
       clear: vi.fn(),
+      selectAsset: vi.fn(),
+      selectAssets: vi.fn(),
+      addGroupToMultiselectGroup: vi.fn(),
+      selectAll: false,
     } as unknown as AssetMultiSelectManager;
     const rendered = render(TimelineKeyboardActions, {
       timelineManager,
@@ -306,6 +313,8 @@ describe('TimelineKeyboardActions: Shift+P, pin to album top', () => {
       scrollToAsset: () => false,
       album,
       isSelectionMode,
+      leadingAssetIds,
+      fallbackAssetFor,
     });
     return { assetInteraction, unmount: rendered.unmount };
   };
@@ -386,5 +395,29 @@ describe('TimelineKeyboardActions: Shift+P, pin to album top', () => {
     await fireEvent.keyDown(document.body, { key: 'V', shiftKey: true });
     await vi.waitFor(() => expect(openVillaMoveModalMock).toHaveBeenCalledWith([mine], { fromAlbumId: villa.albumId }));
     expect(assetInteraction.clear).toHaveBeenCalled();
+  });
+
+  it('resolves leading pinned tiles via fallbackAssetFor for Ctrl+A and focused Villa shortcuts', async () => {
+    const pinned = { id: 'pinned-1', ownerId: 'me', visibility: 'timeline' } as TimelineAsset;
+    openVillaMoveModalMock.mockResolvedValue({
+      albumId: 'sub-1',
+      albumName: 'Construction',
+      archived: [],
+      removed: ['pinned-1'],
+    });
+    const { assetInteraction } = setup({
+      loadedAssets: [],
+      album: { id: villa.albumId, albumUsers: [] } as unknown as AlbumResponseDto,
+      leadingAssetIds: ['pinned-1'],
+      fallbackAssetFor: (id) => (id === 'pinned-1' ? pinned : undefined),
+    });
+
+    await fireEvent.keyDown(focusTile('pinned-1'), { key: 'V', shiftKey: true });
+    await vi.waitFor(() =>
+      expect(openVillaMoveModalMock).toHaveBeenCalledWith([pinned], { fromAlbumId: villa.albumId }),
+    );
+
+    await fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
+    await vi.waitFor(() => expect(assetInteraction.selectAssets).toHaveBeenCalledWith([pinned]));
   });
 });

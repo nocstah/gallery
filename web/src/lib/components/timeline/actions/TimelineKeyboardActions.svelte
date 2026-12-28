@@ -47,6 +47,10 @@
     album?: AlbumResponseDto | null;
     /** true in asset/cover picker modes (suppresses album pin shortcut) */
     isSelectionMode?: boolean;
+    /** Local Omarchy layer: ordered asset ids displayed above the timeline (e.g. album pinned strip) */
+    leadingAssetIds?: string[];
+    /** Local Omarchy layer: resolves tiles rendered in the top slot (e.g. pinned photos) not in timeline months */
+    fallbackAssetFor?: (id: string) => TimelineAsset | undefined;
     /** Local Omarchy layer: the grouping shown and the page's way to change it, for O (where the page offers the
     Years and Months overviews) */
     grouping?: TimelineGrouping;
@@ -60,9 +64,14 @@
     scrollToAsset,
     album = null,
     isSelectionMode = false,
+    leadingAssetIds,
+    fallbackAssetFor,
     grouping = 'day',
     onGrouping,
   }: Props = $props();
+
+  const resolveAsset = (id: string) =>
+    timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) ?? fallbackAssetFor?.(id);
 
   const trashOrDelete = async (forceRequested?: boolean) => {
     const force = forceRequested || !featureFlagsManager.value.trash;
@@ -96,7 +105,7 @@
     }
     quickTrash(
       event,
-      (id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }),
+      resolveAsset,
       (assetIds) => {
         timelineManager.removeAssets(assetIds);
         for (const id of assetIds) {
@@ -129,7 +138,7 @@
 
   const pointedAsset = () => {
     const id = pointedTile()?.dataset.asset;
-    return id ? timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) : undefined;
+    return id ? resolveAsset(id) : undefined;
   };
 
   const canPinInAlbum = $derived(
@@ -162,7 +171,7 @@
     if (!id) {
       return;
     }
-    const asset = timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id });
+    const asset = resolveAsset(id);
     if (asset) {
       if (asset.ownerId !== authManager.user.id) {
         return;
@@ -257,7 +266,8 @@
     }
   });
 
-  const setFocusTo = setFocusToInit.bind(undefined, scrollToAsset, timelineManager);
+  const setFocusTo = (direction: 'earlier' | 'later', interval: 'day' | 'month' | 'year' | 'asset') =>
+    setFocusToInit(scrollToAsset, timelineManager, direction, interval, leadingAssetIds);
   const setFocusAsset = setFocusAssetInit.bind(undefined, scrollToAsset);
 
   const handleOpenDateModal = async () => {
@@ -359,10 +369,28 @@
       return;
     }
     event.preventDefault();
+    if (end === 'first' && leadingAssetIds && leadingAssetIds.length > 0) {
+      timelineManager.scrollTo(0);
+      await tick();
+      focusAsset(leadingAssetIds[0]);
+      return;
+    }
     for await (const asset of timelineManager.assetsIterator({ direction: end === 'first' ? 'earlier' : 'later' })) {
       await focusAndReveal(asset);
       break;
     }
+  };
+
+  const selectAll = async () => {
+    if (leadingAssetIds && leadingAssetIds.length > 0) {
+      const leading = leadingAssetIds
+        .map((id) => fallbackAssetFor?.(id))
+        .filter((asset): asset is TimelineAsset => !!asset);
+      if (leading.length > 0) {
+        assetInteraction.selectAssets(leading);
+      }
+    }
+    await selectAllAssets(timelineManager, assetInteraction);
   };
 
   const shortcutList = $derived.by(() => {
@@ -372,7 +400,7 @@
 
     const shortcuts: ShortcutOptions[] = [
       { shortcut: { key: '?', shift: true }, onShortcut: handleOpenShortcutModal },
-      { shortcut: { key: 'A', ctrl: true }, onShortcut: () => selectAllAssets(timelineManager, assetInteraction) },
+      { shortcut: { key: 'A', ctrl: true }, onShortcut: () => selectAll() },
       { shortcut: { key: 'ArrowRight' }, onShortcut: () => setFocusTo('earlier', 'asset') },
       { shortcut: { key: 'ArrowLeft' }, onShortcut: () => setFocusTo('later', 'asset') },
       // Local Omarchy layer: by the rows as drawn; left to the page (they scroll) while no photo is focused

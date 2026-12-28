@@ -28,6 +28,8 @@
     person?: PersonResponseDto;
     spaceId?: string;
     space?: ViewerSpace['space'];
+    /** Local Omarchy layer: ordered asset ids displayed above the timeline (e.g. album pinned strip). */
+    leadingAssetIds?: string[];
   }
 
   let {
@@ -39,6 +41,7 @@
     person,
     spaceId,
     space,
+    leadingAssetIds = [],
   }: Props = $props();
   setViewerSpace(() => ({ spaceId, space }));
 
@@ -49,7 +52,22 @@
     );
   };
 
+  const firstTimelineAsset = async () => {
+    for await (const asset of timelineManager.assetsIterator({ direction: 'earlier' })) {
+      return asset;
+    }
+  };
+
   const getNextAsset = async (currentAsset: AssetResponseDto) => {
+    const leadingIndex = leadingAssetIds.indexOf(currentAsset.id);
+    if (leadingIndex !== -1) {
+      const nextLeadingId = leadingAssetIds[leadingIndex + 1];
+      if (nextLeadingId) {
+        return getAsset(nextLeadingId);
+      }
+      const firstBelow = await firstTimelineAsset();
+      return firstBelow ? getAsset(firstBelow.id) : undefined;
+    }
     const earlierTimelineAsset = await timelineManager.getEarlierAsset(currentAsset);
     if (!earlierTimelineAsset) {
       return;
@@ -58,11 +76,17 @@
   };
 
   const getPreviousAsset = async (currentAsset: AssetResponseDto) => {
-    const laterTimelineAsset = await timelineManager.getLaterAsset(currentAsset);
-    if (!laterTimelineAsset) {
-      return;
+    const leadingIndex = leadingAssetIds.indexOf(currentAsset.id);
+    if (leadingIndex !== -1) {
+      const previousLeadingId = leadingIndex > 0 ? leadingAssetIds[leadingIndex - 1] : undefined;
+      return previousLeadingId ? getAsset(previousLeadingId) : undefined;
     }
-    return getAsset(laterTimelineAsset.id);
+    const laterTimelineAsset = await timelineManager.getLaterAsset(currentAsset);
+    if (laterTimelineAsset) {
+      return getAsset(laterTimelineAsset.id);
+    }
+    const lastLeadingId = leadingAssetIds.at(-1);
+    return lastLeadingId ? getAsset(lastLeadingId) : undefined;
   };
 
   let assetCursor = $state<AssetCursor>({
@@ -73,8 +97,9 @@
 
   const loadCloseAssets = async (currentAsset: AssetResponseDto) => {
     const [nextAsset, previousAsset] = await Promise.all([getNextAsset(currentAsset), getPreviousAsset(currentAsset)]);
-    const hasLeftTimeline =
-      assetCursor.current.id === currentAsset.id && !timelineManager.getTimelineMonthByAssetId(currentAsset.id);
+    const isPresent =
+      leadingAssetIds.includes(currentAsset.id) || !!timelineManager.getTimelineMonthByAssetId(currentAsset.id);
+    const hasLeftTimeline = assetCursor.current.id === currentAsset.id && !isPresent;
 
     assetCursor = hasLeftTimeline
       ? { ...assetCursor, current: currentAsset }
@@ -85,6 +110,7 @@
   $effect(() => {
     const asset = assetViewerManager.asset;
     void timelineManager.assetCount;
+    void leadingAssetIds;
     if (asset) {
       untrack(() => handlePromiseError(loadCloseAssets(asset)));
     }
@@ -92,12 +118,15 @@
 
   const handleRandom = async () => {
     const randomAsset = await timelineManager.getRandomAsset();
-    if (!randomAsset) {
+    const chosenId =
+      randomAsset?.id ??
+      (leadingAssetIds.length > 0 ? leadingAssetIds[Math.floor(Math.random() * leadingAssetIds.length)] : undefined);
+    if (!chosenId) {
       return;
     }
 
-    await navigate({ targetRoute: 'current', assetId: randomAsset.id });
-    return { id: randomAsset.id };
+    await navigate({ targetRoute: 'current', assetId: chosenId });
+    return { id: chosenId };
   };
 
   const handleClose = async (assetId: string) => {

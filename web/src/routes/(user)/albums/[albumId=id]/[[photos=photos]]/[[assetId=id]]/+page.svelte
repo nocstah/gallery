@@ -698,7 +698,7 @@
     };
   });
 
-  const totalAssetCount = $derived(timelineManager?.assetCount ?? 0);
+  const totalAssetCount = $derived((timelineManager?.assetCount ?? 0) + (timelineManager?.hiddenLoadedCount ?? 0));
 
   // The bar prints the SEARCH total in its label, so the collect call has to run the same search.
   // Omitting the query sends `collectSearchResultAssetIds` down the metadata branch, which then
@@ -791,6 +791,12 @@
   const villaSubAlbumPath = $derived(
     inVillaSubAlbum ? getFolderPath(villaFolders.folders, villaFolders.folderOf(album.id)) : [],
   );
+  // Local Omarchy layer: show the album's pinned photos in one strip at the top during unfiltered day browsing and
+  // omit those same photos from the chronological grid below so they never appear twice.
+  const showAlbumPinnedStrip = $derived(
+    isBrowseTimeline && activeFilterCount === 0 && !villaFolderId && timelineGrouping === 'day',
+  );
+  const leadingPinnedIds = $derived(showAlbumPinnedStrip ? albumPins.idsFor(album.id) : []);
 
   // Local Omarchy layer: Shift + middle-click on a photo here takes it out of this album only, like Delete in a Mac
   // Photos album (utils/quick-trash); a special album (or Villa sub-album) takes it out its own way, tag and archive
@@ -1221,6 +1227,8 @@
               <Timeline
                 beginning={isBrowseTimeline && activeFilterCount === 0}
                 enableRouting={viewMode === AlbumPageViewMode.SELECT_ASSETS ? false : true}
+                leadingAssetIds={leadingPinnedIds}
+                fallbackAssetFor={(id) => pinnedMenuAssets[id]}
                 {album}
                 {albumUsers}
                 bind:timelineManager
@@ -1336,7 +1344,7 @@
                       {#if isVillaRoot}
                         <VillaSubAlbumsSection albumId={album.id} activeFolderId={villaFolderId} />
                       {/if}
-                      {#if !villaFolderId}
+                      {#if showAlbumPinnedStrip}
                         <AlbumPinnedSection
                           albumId={album.id}
                           assetInteraction={assetMultiSelectManager}

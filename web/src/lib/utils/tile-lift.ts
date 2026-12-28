@@ -238,12 +238,15 @@ const writeLift = (thumbnail: HTMLElement, lift: { x: number; y: number; scale: 
 let preparedFor: HTMLElement | null = null;
 let preparedClearPending = false;
 
+const isGestureActive = () =>
+  document.body.classList.contains('ws-dragging') || document.body.classList.contains('ws-marquee-active');
+
 const onMouseOver = (event: MouseEvent) => {
   const thumbnail = event.target instanceof Element ? event.target.closest<HTMLElement>(THUMBNAIL) : null;
   if (!thumbnail || !crossing(event, thumbnail)) {
     return;
   }
-  if (thumbnailZoomManager.hoverZoom === 'off') {
+  if (thumbnailZoomManager.hoverZoom === 'off' || isGestureActive()) {
     preparedFor = null;
     clearLiftAttrs(thumbnail);
     return;
@@ -264,7 +267,7 @@ const onMouseOut = (event: MouseEvent) => {
   if (!thumbnail || !crossing(event, thumbnail)) {
     return;
   }
-  const enabled = thumbnailZoomManager.hoverZoom !== 'off';
+  const enabled = thumbnailZoomManager.hoverZoom !== 'off' && !isGestureActive();
   const wasLifted = thumbnail.hasAttribute(LIFT_ACTIVE_ATTR);
   // When crossing directly onto another tile, read its geometry BEFORE mutating SETTLING_ATTR on
   // the leaving tile so all layout reads finish before any DOM writes (no forced reflow).

@@ -10,6 +10,7 @@
   import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
   import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
   import { queryClient } from '#lib/queries/client.ts';
+  import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
   import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { navigate } from '#lib/utils/navigation.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
@@ -123,13 +124,15 @@
   const toggleSelect = (asset: TimelineAsset) => {
     if (assetInteraction.hasSelectedAsset(asset.id)) {
       assetInteraction.removeAssetFromMultiselectGroup(asset.id);
+      assetInteraction.setAssetSelectionStart(null);
     } else {
       assetInteraction.selectAsset(asset);
+      assetInteraction.setAssetSelectionStart(asset);
     }
   };
 
   const handleTileClick = (asset: TimelineAsset) => {
-    if (assetInteraction.selectionActive) {
+    if (assetInteraction.selectionActive || keyboardManager.shift) {
       toggleSelect(asset);
       return;
     }

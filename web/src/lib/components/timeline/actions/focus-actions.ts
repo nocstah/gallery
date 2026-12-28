@@ -38,6 +38,7 @@ export const setFocusTo = async (
   store: TimelineManager,
   direction: 'earlier' | 'later',
   interval: 'day' | 'month' | 'year' | 'asset',
+  leadingAssetIds: string[] = [],
 ) => {
   if (tracker.isActive()) {
     // there are unfinished running invocations, so return early
@@ -55,6 +56,40 @@ export const setFocusTo = async (
     return;
   }
 
+  if (interval === 'asset' && leadingAssetIds.length > 0) {
+    const leadingIndex = leadingAssetIds.indexOf(id);
+    if (leadingIndex !== -1) {
+      const targetLeadingId =
+        direction === 'earlier' ? leadingAssetIds[leadingIndex + 1] : leadingAssetIds[leadingIndex - 1];
+      if (targetLeadingId) {
+        focusAsset(targetLeadingId);
+        invocation.endInvocation();
+        return;
+      }
+      if (direction === 'later') {
+        invocation.endInvocation();
+        return;
+      }
+      let firstBelow: TimelineAsset | undefined;
+      for await (const candidate of store.assetsIterator({ direction: 'earlier' })) {
+        firstBelow = candidate;
+        break;
+      }
+      if (!invocation.isStillValid()) {
+        return;
+      }
+      if (firstBelow && scrollToAsset(firstBelow)) {
+        await tick();
+        if (!invocation.isStillValid()) {
+          return;
+        }
+        focusAsset(firstBelow.id);
+      }
+      invocation.endInvocation();
+      return;
+    }
+  }
+
   const asset =
     direction === 'earlier'
       ? await store.getEarlierAsset({ id }, interval)
@@ -65,6 +100,14 @@ export const setFocusTo = async (
   }
 
   if (!asset) {
+    if (interval === 'asset' && direction === 'later' && leadingAssetIds.length > 0) {
+      store.scrollTo(0);
+      await tick();
+      if (!invocation.isStillValid()) {
+        return;
+      }
+      focusAsset(leadingAssetIds.at(-1)!);
+    }
     invocation.endInvocation();
     return;
   }

@@ -2210,9 +2210,9 @@ div.z-70[style*='max-height: 0px']:has(> ul[role='menu']) {
   box-shadow: none;
 }
 
-/* ---- hold to lift, drag to stack (lib/actions/marquee-select.ts) ----
-   A held photo lifts out of the grid in place (scale + shadow + accent ring), glides to the cursor once it
-   moves, and settles into the drop target or back home. Size and position are inline (translate/width/height). */
+/* ---- drag to stack or file (lib/actions/marquee-select.ts) ----
+   A dragged photo lifts out of the grid (scale + shadow + accent ring), glides to the cursor, and settles into the
+   drop target or back home. Size and position are inline (translate/width/height). */
 .ws-drag-ghost {
   position: fixed;
   left: 0;
@@ -2310,11 +2310,6 @@ div.z-70[style*='max-height: 0px']:has(> ul[role='menu']) {
   .ws-drag-ghost {
     transition: none;
   }
-}
-body.ws-lifted,
-body.ws-lifted * {
-  cursor: grab !important;
-  user-select: none;
 }
 body.ws-dragging,
 body.ws-dragging * {

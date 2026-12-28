@@ -197,6 +197,20 @@ describe('installTileLift', () => {
     expect(frame.dataset.wsLift).toBeUndefined();
   });
 
+  it('pauses hover lifting while dragging photos or drawing a marquee box', () => {
+    const { frame, photo } = tile(80, 80);
+    const measure = vi.fn(() => DOMRect.fromRect({ x: 100, y: 100, width: 80, height: 80 }));
+    frame.getBoundingClientRect = measure;
+
+    for (const cls of ['ws-dragging', 'ws-marquee-active']) {
+      document.body.classList.add(cls);
+      photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      expect(measure).not.toHaveBeenCalled();
+      expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(false);
+      document.body.classList.remove(cls);
+    }
+  });
+
   it('reads the incoming tile before writing settling state when crossing directly between tiles', () => {
     const first = tile(80, 80);
     const second = tile(80, 80);

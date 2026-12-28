@@ -632,4 +632,18 @@ describe('GalleryViewer special albums', () => {
 
     expect(specialMove).not.toHaveBeenCalled();
   });
+
+  it('selects a photo on Shift+click even when nothing is selected yet', async () => {
+    renderViewer({
+      assets: [asset('asset-a', '2024-01-02T00:00:00.000Z')],
+      enableGrouping: false,
+    });
+
+    await fireEvent.click(screen.getByTestId('thumbnail-asset-a'), { shiftKey: true });
+
+    expect(mockAssetInteraction.selectAsset).toHaveBeenCalledWith(expect.objectContaining({ id: 'asset-a' }));
+    expect(mockAssetInteraction.setAssetSelectionStart).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'asset-a' }),
+    );
+  });
 });

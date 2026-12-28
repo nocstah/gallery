@@ -78,6 +78,7 @@ export class TimelineMonth {
       () => {
         this.timelineDays = [];
         this.isLoaded = false;
+        this.timelineManager.forgetHiddenAssetsForMonth(this.yearMonth);
       },
       this.#handleLoadError,
     );
@@ -228,6 +229,7 @@ export class TimelineMonth {
 
       timelineAsset = this.timelineManager.decoratePersonStack(timelineAsset);
       if (this.timelineManager.isExcluded(timelineAsset)) {
+        this.timelineManager.rememberIfHidden(timelineAsset);
         continue;
       }
 

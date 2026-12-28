@@ -206,7 +206,7 @@
         startX = evt.clientX;
         startY = evt.clientY;
         didPress = false;
-        // Local Omarchy layer: on the timeline grid a mouse/pen hold picks the photo up (actions/marquee-select.ts)
+        // Local Omarchy layer: on photo grids mouse/pen gestures are owned by actions/marquee-select.ts
         if (evt.pointerType !== 'touch' && element.closest('[data-ws-gestures]')) {
           return;
         }

@@ -52,6 +52,8 @@ describe('shortcutSections', () => {
     expect(keysFor(family, 'everywhere', 'inspector_window_shortcut')).toEqual([['Shift', 'I']]);
     expect(keysFor(family, 'grid', 'select_all')).toEqual([['Ctrl', 'A']]);
     expect(keysFor(family, 'grid', 'shortcut_photo_above_below')).toEqual([['↑'], ['↓']]);
+    expect(keysFor(family, 'grid', 'shortcut_box_select')).toEqual([['Shift', 'drag']]);
+    expect(keysFor(family, 'grid', 'shortcut_drag_photo')).toEqual([['drag']]);
     expect(keysFor(family, 'grid', 'shortcut_quick_trash')).toEqual([['Shift', 'middle-click']]);
     expect(keysFor(family, 'selection', 'deselect_all')).toEqual([['Ctrl', 'D']]);
     expect(keysFor(family, 'selection', 'add_to_album')).toEqual([['L']]);
@@ -108,6 +110,8 @@ describe('shortcutSections', () => {
       'shortcut_copy_link',
     ]);
     expect(actions(visitor, 'selection')).toEqual(['download', 'deselect_all']);
+    expect(actions(visitor, 'grid')).toContain('shortcut_box_select');
+    expect(actions(visitor, 'grid')).not.toContain('shortcut_drag_photo');
     expect(actions(visitor, 'album')).not.toContain('album_photo_pin_shortcut');
     expect(actions(visitor, 'viewer')).not.toContain('favorite_or_unfavorite_photo');
   });

@@ -96,6 +96,9 @@ export class TimelineManager extends VirtualScrollManager {
     return count;
   });
 
+  /** Local Omarchy layer: count of assets hidden from loaded months (e.g. pinned to the top of an album). */
+  hiddenLoadedCount = $state(0);
+
   isInitialized = $state(false);
   /** All matching photos, including folded members, for actions such as Add all to album. */
   ungroupedAssetCount = $state(0);
@@ -133,6 +136,10 @@ export class TimelineManager extends VirtualScrollManager {
   #personStacks: PersonStackIndex | undefined;
   #personPhotos: PersonPhotos | undefined;
   #personReload: ReturnType<typeof setTimeout> | undefined;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  #hiddenAssetIds = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity
+  #hiddenAssets = new Map<string, TimelineAsset>();
   readonly #albumStacks = new AlbumStackReload({
     options: () => this.#options,
     reload: () => this.#reload(this.#options),
@@ -161,6 +168,9 @@ export class TimelineManager extends VirtualScrollManager {
             return;
           }
           const timelineAsset = toTimelineAsset(asset);
+          if (this.#hiddenAssets.has(timelineAsset.id)) {
+            this.#syncHiddenAsset(timelineAsset);
+          }
           if (this.#options.albumId || this.#options.personId || this.#options.personIds?.length) {
             this.#updateAssets([timelineAsset]);
           } else {
@@ -177,11 +187,30 @@ export class TimelineManager extends VirtualScrollManager {
             return;
           }
 
+          for (const id of ids) {
+            const hidden = this.#hiddenAssets.get(id);
+            if (hidden) {
+              hidden.isFavorite = isFavorite;
+            }
+          }
+
           this.update(ids, (asset) => {
             asset.isFavorite = isFavorite;
           });
         },
         AssetsArchive: (assetIds) => {
+          for (const id of assetIds) {
+            const hidden = this.#hiddenAssets.get(id);
+            if (!hidden) {
+              continue;
+            }
+            hidden.visibility = AssetVisibility.Archive;
+            if (!this.#isExcludedByOptions(hidden)) {
+              continue;
+            }
+            this.#hiddenAssets.delete(id);
+            this.hiddenLoadedCount = this.#hiddenAssets.size;
+          }
           if (!this.refreshPersonStacks()) {
             this.update(assetIds, (asset) => (asset.visibility = AssetVisibility.Archive));
           }
@@ -497,6 +526,8 @@ export class TimelineManager extends VirtualScrollManager {
     this.months = [];
     this.bucketLayout.clear();
     this.albumAssets.clear();
+    this.#hiddenAssets.clear();
+    this.hiddenLoadedCount = 0;
     const status = await this.initTask.execute(async (signal) => {
       this.#options = options;
       await this.#initializeTimelineMonths(signal, sequence);
@@ -524,6 +555,8 @@ export class TimelineManager extends VirtualScrollManager {
     this.isInitialized = false;
     this.months = [];
     this.bucketLayout.clear();
+    this.#hiddenAssets.clear();
+    this.hiddenLoadedCount = 0;
 
     for (const unsubscribe of this.#unsubscribes) {
       unsubscribe();
@@ -617,7 +650,13 @@ export class TimelineManager extends VirtualScrollManager {
       return;
     }
 
-    const notUpdated = this.#updateAssets(assets.map((asset) => this.decoratePersonStack(asset)));
+    const decorated = assets.map((asset) => this.decoratePersonStack(asset));
+    for (const asset of decorated) {
+      if (this.#hiddenAssetIds.has(asset.id)) {
+        this.#syncHiddenAsset(asset);
+      }
+    }
+    const notUpdated = this.#updateAssets(decorated);
     // Local Omarchy layer: nor a stack's other photos while stacks are folded (a change to one, made in the viewer or
     // by an undo, would lay it out beside its own stack)
     const notExcluded = notUpdated.filter((asset) => !this.isExcluded(asset) && !this.#folded(asset));
@@ -652,6 +691,16 @@ export class TimelineManager extends VirtualScrollManager {
   #reconcile(assets: TimelineAsset[]) {
     if (this.grouping !== 'day') {
       return;
+    }
+    for (const asset of assets) {
+      if (this.#hiddenAssetIds.has(asset.id)) {
+        if (asset.isTrashed && !this.#options.isTrashed) {
+          this.#hiddenAssets.delete(asset.id);
+          this.hiddenLoadedCount = this.#hiddenAssets.size;
+        } else {
+          this.#syncHiddenAsset(asset);
+        }
+      }
     }
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const leaving = new Set(
@@ -767,6 +816,11 @@ export class TimelineManager extends VirtualScrollManager {
     if (this.grouping !== 'day') {
       return ids;
     }
+
+    for (const id of ids) {
+      this.#hiddenAssets.delete(id);
+    }
+    this.hiddenLoadedCount = this.#hiddenAssets.size;
 
     let removedStack = false;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -930,7 +984,7 @@ export class TimelineManager extends VirtualScrollManager {
     return retrieveRangeUtil(this, start, end);
   }
 
-  isExcluded(asset: TimelineAsset) {
+  #isExcludedByOptions(asset: TimelineAsset) {
     return (
       isMismatched(this.#options.visibility, asset.visibility) ||
       isMismatched(this.#options.isFavorite, asset.isFavorite) ||
@@ -939,6 +993,114 @@ export class TimelineManager extends VirtualScrollManager {
       (this.#options.tagId && asset.tags && !asset.tags.includes(this.#options.tagId)) ||
       (this.#options.assetFilter !== undefined && !this.#options.assetFilter.has(asset.id))
     );
+  }
+
+  #syncHiddenAsset(asset: TimelineAsset) {
+    if (this.#hiddenAssetIds.has(asset.id) && !this.#isExcludedByOptions(asset)) {
+      const existing = this.#hiddenAssets.get(asset.id);
+      if (existing) {
+        updateObject(existing, asset);
+      } else {
+        const month = getTimelineMonthByDate(this, getOrderingDate(asset, this.getOrderBy()));
+        if (month?.isLoaded) {
+          this.#hiddenAssets.set(asset.id, asset);
+          this.hiddenLoadedCount = this.#hiddenAssets.size;
+        }
+      }
+    } else if (this.#hiddenAssets.delete(asset.id)) {
+      this.hiddenLoadedCount = this.#hiddenAssets.size;
+    }
+  }
+
+  /** Local Omarchy layer: stashes an asset skipped during month load solely because it is hidden (e.g. pinned above). */
+  rememberIfHidden(asset: TimelineAsset) {
+    if (this.#hiddenAssetIds.has(asset.id) && !this.#isExcludedByOptions(asset)) {
+      this.#hiddenAssets.set(asset.id, asset);
+      this.hiddenLoadedCount = this.#hiddenAssets.size;
+    }
+  }
+
+  /** Drops stashed hidden assets belonging to a month that unloaded back to its server estimate. */
+  forgetHiddenAssetsForMonth(yearMonth: TimelineYearMonth) {
+    if (this.#hiddenAssets.size === 0) {
+      return;
+    }
+    const orderBy = this.getOrderBy();
+    let changed = false;
+    for (const [id, asset] of this.#hiddenAssets) {
+      const date = getOrderingDate(asset, orderBy);
+      if (date.year !== yearMonth.year || date.month !== yearMonth.month) {
+        continue;
+      }
+      this.#hiddenAssets.delete(id);
+      changed = true;
+    }
+    if (changed) {
+      this.hiddenLoadedCount = this.#hiddenAssets.size;
+    }
+  }
+
+  /**
+  Local Omarchy layer: hides assets rendered above the timeline (e.g. album pinned strip) from loaded and future
+  months in place without reloading, and restores them cleanly when unhidden.
+  */
+  setHiddenAssets(ids: Iterable<string>) {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const next = new Set(ids);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const newlyHidden = new Set<string>();
+    const newlyVisible: string[] = [];
+    for (const id of next) {
+      if (!this.#hiddenAssetIds.has(id)) {
+        newlyHidden.add(id);
+      }
+    }
+    for (const id of this.#hiddenAssetIds) {
+      if (!next.has(id)) {
+        newlyVisible.push(id);
+      }
+    }
+    if (newlyHidden.size === 0 && newlyVisible.length === 0) {
+      return;
+    }
+    this.#hiddenAssetIds = next;
+
+    if (this.grouping !== 'day') {
+      return;
+    }
+
+    if (newlyHidden.size > 0) {
+      this.#runAssetCallback(newlyHidden, (asset) => {
+        this.#hiddenAssets.set(asset.id, asset);
+        return { remove: true };
+      });
+    }
+
+    if (newlyVisible.length > 0) {
+      const toRestore: TimelineAsset[] = [];
+      for (const id of newlyVisible) {
+        const stashed = this.#hiddenAssets.get(id);
+        this.#hiddenAssets.delete(id);
+        if (!stashed || this.#isExcludedByOptions(stashed)) {
+          continue;
+        }
+        const month = getTimelineMonthByDate(this, getOrderingDate(stashed, this.getOrderBy()));
+        // Only re-insert into already-loaded months; unloaded months will fetch the asset naturally on load
+        // (inserting into an unloaded month would make loadFromTimeBuckets skip loading the rest of that month).
+        if (month?.isLoaded) {
+          toRestore.push(stashed);
+        }
+      }
+      if (toRestore.length > 0) {
+        this.upsertAssets(toRestore);
+      }
+    }
+
+    this.hiddenLoadedCount = this.#hiddenAssets.size;
+  }
+
+  isExcluded(asset: TimelineAsset) {
+    return this.#hiddenAssetIds.has(asset.id) || this.#isExcludedByOptions(asset);
   }
 
   canInsertAssetFromLiveEvent(asset: TimelineAsset) {

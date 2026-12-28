@@ -7,7 +7,7 @@ import type { CuratorFeature } from '#lib/gallery/libraries/library-file.ts';
 import type { MessageFormatter } from 'svelte-i18n';
 
 /**
-One way to press a shortcut: its keys in order. 'Shift' draws as ⇧ (and is read out as Shift), 'click' and
+One way to press a shortcut: its keys in order. 'Shift' draws as ⇧ (and is read out as Shift), 'click', 'drag' and
 'middle-click' are the pointer's, anything else is the key's own label.
 */
 export type KeyCombo = readonly string[];
@@ -88,6 +88,8 @@ export const shortcutSections = ($t: MessageFormatter, account: SheetAccount): S
         row([['X']], $t('select')),
         row([['Ctrl', 'A']], $t('select_all')),
         row([['Shift', 'click']], $t('shortcut_select_range')),
+        row([['Shift', 'drag']], $t('shortcut_box_select')),
+        ...only(signedIn, row([['drag']], $t('shortcut_drag_photo'))),
         row([['+'], ['-'], ['0']], $t('shortcut_tile_size')),
         ...only(signedIn, row([['Shift', 'middle-click']], $t('shortcut_quick_trash'))),
         ...only(signedIn, row([['B']], $t('todo_shortcut'), $t('shortcut_note_pointer'))),

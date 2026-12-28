@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { marqueeSelect } from '#lib/actions/marquee-select.ts';
+  import { isMarqueeActive, marqueeSelect } from '#lib/actions/marquee-select.ts';
   import OnEvents from '#lib/components/OnEvents.svelte';
   import type { AssetCursor } from '#lib/components/asset-viewer/AssetViewer.svelte';
   import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
@@ -239,7 +239,7 @@
   };
 
   const selectAssetCandidates = (endAsset: TimelineAsset) => {
-    if (!keyboardManager.shift) {
+    if (!keyboardManager.shift || isMarqueeActive()) {
       return;
     }
 
@@ -582,7 +582,7 @@
   });
 
   $effect(() => {
-    if (keyboardManager.shift && lastAssetMouseEvent) {
+    if (keyboardManager.shift && lastAssetMouseEvent && !isMarqueeActive()) {
       selectAssetCandidates(lastAssetMouseEvent);
     }
   });
@@ -691,7 +691,7 @@
           >
             <Thumbnail
               onClick={() => {
-                if (assetInteraction.selectionActive) {
+                if (assetInteraction.selectionActive || keyboardManager.shift) {
                   handleSelectAssets(currentAsset);
                   return;
                 }
