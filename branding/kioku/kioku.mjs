@@ -14,7 +14,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
 import zlib from 'node:zlib';
 
 class Stop extends Error {}
@@ -117,9 +116,20 @@ const rewrite = (root, file, wanted, rule) => {
     stop(`${file}: a rule is the old text, a line "=>", then the new text`);
   }
   const [before, after] = parts.map(fill);
-  const target = path.join(root, file);
+  const resolvedRoot = path.resolve(root);
+  const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`;
+  const target = path.resolve(resolvedRoot, file);
+  if (target === resolvedRoot || !target.startsWith(rootPrefix)) {
+    stop(`${file}: path escapes root ${resolvedRoot}`);
+  }
   if (!fs.existsSync(target)) {
     stop(`${file}: not in the copy any more (upstream moved it): update the rule in apply-kioku.sh`);
+  }
+  const realRoot = fs.realpathSync(resolvedRoot);
+  const realPrefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`;
+  const realTarget = fs.realpathSync(target);
+  if (realTarget === realRoot || !realTarget.startsWith(realPrefix)) {
+    stop(`${file}: symlink target escapes root ${realRoot}`);
   }
   const text = fs.readFileSync(target, 'utf8');
   const found = count(text, before);
@@ -548,36 +558,451 @@ const blankComments = (text) =>
 
 const lineOf = (text, at) => count(text.slice(0, at), '\n') + 1;
 
-// A JavaScript module that only holds data: no import, an export list at its end, and what it exports a tree of
+// Safe static parser for a bundled JS data module (no node:vm, eval, or Function). Handles Rollup/Vite/Rolldown's
+// emitted locale modules: var/let/const bindings to string/template/object/array/primitive literals, JSON.parse(<str>),
+// identifier references to earlier bindings, and export { ... } / export default ... / export const ...
+const PARSE_FAIL = new Error('not a static data module');
+const MAX_PARSE_DEPTH = 32;
+const IDENT_START_UNI = /^[\p{ID_Start}$_]$/u;
+const IDENT_PART_UNI = /^[\p{ID_Continue}$\u200C\u200D]$/u;
+
+const isAsciiIdentStart = (code) =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+const isAsciiIdentPart = (code) => isAsciiIdentStart(code) || (code >= 48 && code <= 57);
+const isHexDigit = (code) =>
+  (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
+
+const parseStaticDataModule = (code) => {
+  const len = code.length;
+  let i = 0;
+  let depth = 0;
+
+  const fail = () => {
+    throw PARSE_FAIL;
+  };
+
+  const isIdentStartAt = (pos) => {
+    if (pos >= len) return false;
+    const ch = code.charCodeAt(pos);
+    if (ch < 128) return isAsciiIdentStart(ch);
+    return IDENT_START_UNI.test(String.fromCodePoint(code.codePointAt(pos)));
+  };
+
+  const isIdentPartAt = (pos) => {
+    if (pos >= len) return false;
+    const ch = code.charCodeAt(pos);
+    if (ch < 128) return isAsciiIdentPart(ch);
+    return IDENT_PART_UNI.test(String.fromCodePoint(code.codePointAt(pos)));
+  };
+
+  const skipWs = () => {
+    while (i < len) {
+      const ch = code.charCodeAt(i);
+      if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 12 || ch === 11 || ch === 0xfeff) {
+        i++;
+      } else if (ch === 47 && i + 1 < len) {
+        const next = code.charCodeAt(i + 1);
+        if (next === 47) {
+          i += 2;
+          while (i < len && code.charCodeAt(i) !== 10 && code.charCodeAt(i) !== 13) i++;
+        } else if (next === 42) {
+          i += 2;
+          const end = code.indexOf('*/', i);
+          if (end === -1) fail();
+          i = end + 2;
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+  };
+
+  const readIdent = () => {
+    if (!isIdentStartAt(i)) fail();
+    const start = i;
+    const first = code.codePointAt(i);
+    i += first > 0xffff ? 2 : 1;
+    while (i < len && isIdentPartAt(i)) {
+      const cp = code.codePointAt(i);
+      i += cp > 0xffff ? 2 : 1;
+    }
+    return code.slice(start, i);
+  };
+
+  const readHex = (digits) => {
+    if (i + digits > len) fail();
+    for (let k = 0; k < digits; k++) {
+      if (!isHexDigit(code.charCodeAt(i + k))) fail();
+    }
+    const value = Number.parseInt(code.slice(i, i + digits), 16);
+    i += digits;
+    return value;
+  };
+
+  const readEscape = () => {
+    if (i >= len) fail();
+    const ch = code[i++];
+    switch (ch) {
+      case 'n':
+        return '\n';
+      case 'r':
+        return '\r';
+      case 't':
+        return '\t';
+      case 'b':
+        return '\b';
+      case 'f':
+        return '\f';
+      case 'v':
+        return '\v';
+      case '0':
+        if (i < len && code.charCodeAt(i) >= 48 && code.charCodeAt(i) <= 55) fail();
+        return '\0';
+      case 'x':
+        return String.fromCharCode(readHex(2));
+      case 'u':
+        if (i < len && code[i] === '{') {
+          i++;
+          const start = i;
+          while (i < len && code[i] !== '}') {
+            if (!isHexDigit(code.charCodeAt(i))) fail();
+            i++;
+          }
+          if (i === start || i >= len) fail();
+          const cp = Number.parseInt(code.slice(start, i), 16);
+          i++;
+          if (cp > 0x10ffff) fail();
+          return String.fromCodePoint(cp);
+        }
+        return String.fromCharCode(readHex(4));
+      case '\r':
+        if (i < len && code[i] === '\n') i++;
+        return '';
+      case '\n':
+      case '\u2028':
+      case '\u2029':
+        return '';
+      default:
+        return ch;
+    }
+  };
+
+  const readString = (quote) => {
+    const quoteCode = quote.charCodeAt(0);
+    i++; // opening quote
+    let out = '';
+    let chunkStart = i;
+    while (i < len) {
+      const ch = code.charCodeAt(i);
+      if (ch === quoteCode) {
+        out += code.slice(chunkStart, i);
+        i++;
+        return out;
+      }
+      if (ch === 92) {
+        out += code.slice(chunkStart, i);
+        i++;
+        out += readEscape();
+        chunkStart = i;
+      } else if (ch === 10 || ch === 13) {
+        fail();
+      } else {
+        i++;
+      }
+    }
+    fail();
+  };
+
+  const readTemplate = () => {
+    i++; // opening `
+    let out = '';
+    let chunkStart = i;
+    while (i < len) {
+      const ch = code.charCodeAt(i);
+      if (ch === 96) {
+        out += code.slice(chunkStart, i);
+        i++;
+        return out;
+      }
+      if (ch === 92) {
+        out += code.slice(chunkStart, i);
+        i++;
+        out += readEscape();
+        chunkStart = i;
+      } else if (ch === 36 && i + 1 < len && code.charCodeAt(i + 1) === 123) {
+        // reject dynamic template literal substitution ${...}
+        fail();
+      } else if (ch === 13) {
+        out += code.slice(chunkStart, i) + '\n';
+        i++;
+        if (i < len && code.charCodeAt(i) === 10) i++;
+        chunkStart = i;
+      } else {
+        i++;
+      }
+    }
+    fail();
+  };
+
+  const readNumber = () => {
+    const start = i;
+    if (code[i] === '-') i++;
+    if (i >= len || code.charCodeAt(i) < 48 || code.charCodeAt(i) > 57) fail();
+    if (code[i] === '0') {
+      i++;
+    } else {
+      while (i < len && code.charCodeAt(i) >= 48 && code.charCodeAt(i) <= 57) i++;
+    }
+    if (i < len && code[i] === '.') {
+      i++;
+      if (i >= len || code.charCodeAt(i) < 48 || code.charCodeAt(i) > 57) fail();
+      while (i < len && code.charCodeAt(i) >= 48 && code.charCodeAt(i) <= 57) i++;
+    }
+    if (i < len && (code[i] === 'e' || code[i] === 'E')) {
+      i++;
+      if (i < len && (code[i] === '+' || code[i] === '-')) i++;
+      if (i >= len || code.charCodeAt(i) < 48 || code.charCodeAt(i) > 57) fail();
+      while (i < len && code.charCodeAt(i) >= 48 && code.charCodeAt(i) <= 57) i++;
+    }
+    const num = Number(code.slice(start, i));
+    if (!Number.isFinite(num)) fail();
+    return num;
+  };
+
+  const parseExpr = (env) => {
+    skipWs();
+    if (i >= len || ++depth > MAX_PARSE_DEPTH) fail();
+    try {
+      const ch = code[i];
+      if (ch === '"' || ch === "'") return readString(ch);
+      if (ch === '`') return readTemplate();
+      if (ch === '{') {
+        i++;
+        const obj = Object.create(null);
+        while (true) {
+          skipWs();
+          if (i >= len) fail();
+          if (code[i] === '}') {
+            i++;
+            return obj;
+          }
+          let key;
+          let shorthand = false;
+          const kch = code[i];
+          if (kch === '"' || kch === "'") {
+            key = readString(kch);
+          } else if (kch >= '0' && kch <= '9') {
+            key = String(readNumber());
+          } else if (isIdentStartAt(i)) {
+            key = readIdent();
+            shorthand = true;
+          } else {
+            fail();
+          }
+          skipWs();
+          if (code[i] === ':') {
+            i++;
+            obj[key] = parseExpr(env);
+          } else if (shorthand && (code[i] === ',' || code[i] === '}')) {
+            if (!env.has(key)) fail();
+            obj[key] = env.get(key);
+          } else {
+            fail();
+          }
+          skipWs();
+          if (code[i] === ',') {
+            i++;
+          } else if (code[i] === '}') {
+            i++;
+            return obj;
+          } else {
+            fail();
+          }
+        }
+      }
+      if (ch === '[') {
+        i++;
+        const arr = [];
+        while (true) {
+          skipWs();
+          if (i >= len) fail();
+          if (code[i] === ']') {
+            i++;
+            return arr;
+          }
+          arr.push(parseExpr(env));
+          skipWs();
+          if (code[i] === ',') {
+            i++;
+          } else if (code[i] === ']') {
+            i++;
+            return arr;
+          } else {
+            fail();
+          }
+        }
+      }
+      if (ch === '-' || (ch >= '0' && ch <= '9')) return readNumber();
+      if (isIdentStartAt(i)) {
+        const id = readIdent();
+        if (id === 'true') return true;
+        if (id === 'false') return false;
+        if (id === 'null') return null;
+        if (id === 'JSON') {
+          skipWs();
+          if (code[i] === '.') {
+            i++;
+            skipWs();
+            if (readIdent() !== 'parse') fail();
+            skipWs();
+            if (code[i] !== '(') fail();
+            i++;
+            const arg = parseExpr(env);
+            if (typeof arg !== 'string') fail();
+            skipWs();
+            if (code[i] !== ')') fail();
+            i++;
+            try {
+              return JSON.parse(arg);
+            } catch {
+              fail();
+            }
+          }
+        }
+        if (!env.has(id)) fail();
+        return env.get(id);
+      }
+      fail();
+    } finally {
+      depth--;
+    }
+  };
+
+  const parseDeclarators = (env, exportTarget) => {
+    while (true) {
+      skipWs();
+      const name = readIdent();
+      skipWs();
+      if (code[i] !== '=') fail();
+      i++;
+      const value = parseExpr(env);
+      env.set(name, value);
+      if (exportTarget) exportTarget[name] = value;
+      skipWs();
+      if (code[i] === ',') {
+        i++;
+        continue;
+      }
+      if (code[i] === ';') i++;
+      return;
+    }
+  };
+
+  const env = new Map();
+  const exports = Object.create(null);
+  let hasExport = false;
+
+  skipWs();
+  if (code.startsWith('"use strict"', i) || code.startsWith("'use strict'", i)) {
+    i += 12;
+    skipWs();
+    if (code[i] === ';') i++;
+  }
+
+  while (i < len) {
+    skipWs();
+    if (i >= len) break;
+    if (code[i] === ';') {
+      i++;
+      continue;
+    }
+    const kw = readIdent();
+    if (kw === 'var' || kw === 'let' || kw === 'const') {
+      parseDeclarators(env, null);
+    } else if (kw === 'export') {
+      skipWs();
+      if (code[i] === '{') {
+        i++;
+        while (true) {
+          skipWs();
+          if (i >= len) fail();
+          if (code[i] === '}') {
+            i++;
+            break;
+          }
+          const local = readIdent();
+          if (!env.has(local)) fail();
+          skipWs();
+          let exported = local;
+          if (code.startsWith('as', i) && !isIdentPartAt(i + 2)) {
+            i += 2;
+            skipWs();
+            if (code[i] === '"' || code[i] === "'") {
+              exported = readString(code[i]);
+            } else {
+              exported = readIdent();
+            }
+          }
+          exports[exported] = env.get(local);
+          hasExport = true;
+          skipWs();
+          if (code[i] === ',') {
+            i++;
+          } else if (code[i] === '}') {
+            i++;
+            break;
+          } else {
+            fail();
+          }
+        }
+        skipWs();
+        if (code[i] === ';') i++;
+      } else {
+        const nextKw = readIdent();
+        if (nextKw === 'default') {
+          exports.default = parseExpr(env);
+          hasExport = true;
+          skipWs();
+          if (code[i] === ';') i++;
+        } else if (nextKw === 'const' || nextKw === 'let' || nextKw === 'var') {
+          parseDeclarators(env, exports);
+          hasExport = true;
+        } else {
+          fail();
+        }
+      }
+    } else {
+      fail();
+    }
+  }
+
+  return hasExport ? exports : undefined;
+};
+
+// A JavaScript module that only holds data: no import, an export at its end, and what it exports a tree of
 // strings under message keys. A locale's JSON becomes one: in the web a key per export, in the memory player a
 // default.
 const dataModule = (code) => {
-  const tail = /export\s*\{([^}]*)\}\s*;?\s*$/.exec(code);
   // a bundler puts a module's imports at its very start; a translation saying "import" is no import
-  if (!tail || /^\s*import[\s{*"'`]/.test(code)) {
-    return undefined;
-  }
-  const names = tail[1]
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => {
-      const [local, exported = local] = entry.split(/\s+as\s+/);
-      return [exported.replaceAll(/^["']|["']$/g, ''), local];
-    });
-  if (names.length === 0 || !names.every(([, local]) => /^[\w$]+$/.test(local))) {
+  if (/^\s*import[\s{*"'`]/.test(code) || !/\bexport\s*(?:\{|default\b|const\b|let\b|var\b)/.test(code)) {
     return undefined;
   }
   try {
-    const object = names.map(([exported, local]) => `${JSON.stringify(exported)}:${local}`).join(',');
-    const body = `${code.slice(0, tail.index)};({${object}})`;
-    const exports = vm.runInNewContext(body, Object.create(null), { timeout: 2000 });
+    const exports = parseStaticDataModule(code);
+    if (!exports) {
+      return undefined;
+    }
     const data = exports.default && typeof exports.default === 'object' ? exports.default : exports;
     const leaves = leafEntries(data);
     const words = leaves.filter(([key, value]) => /^[a-z][a-z0-9_.]*$/i.test(key) && typeof value === 'string');
     return leaves.length >= 10 && words.length / leaves.length > 0.95 ? data : undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (error === PARSE_FAIL) {
+      return undefined;
+    }
+    throw error;
   }
 };
 
@@ -595,13 +1020,14 @@ const verify = (target) => {
   const root = path.resolve(target);
   const copyMode = fs.existsSync(path.join(root, 'i18n', 'en.json')) && fs.existsSync(path.join(root, 'web', 'src'));
   const buildMode = fs.existsSync(path.join(root, 'web', '_app'));
+  const hasVault = buildMode && fs.existsSync(path.join(root, 'vault-web', '_app'));
   if (!copyMode && !buildMode) {
     stop(`${root}: neither a build copy (i18n/, web/src/) nor local-build.sh's output (web/_app/, memory-player/)`);
   }
   const problems = [];
   const lines = [];
   const say = (line = '') => lines.push(line);
-  say(`${NAME} verify, ${copyMode ? 'build copy' : 'build output'}: ${root}`);
+  say(`${NAME} verify, ${copyMode ? 'build copy' : `build output${hasVault ? ' (with vault-web)' : ''}`}: ${root}`);
 
   // 1. The i18n bundle: every brand name left is on the keep list.
   const cls = classification();
@@ -617,23 +1043,31 @@ const verify = (target) => {
     bundle = loadBundle(path.join(root, 'i18n'));
   } else {
     bundle = new Map();
-    const modules = [...walk(path.join(root, 'web', '_app')), ...walk(path.join(root, 'memory-player'))];
+    const modules = [
+      ...walk(path.join(root, 'web', '_app')),
+      ...walk(path.join(root, 'memory-player')),
+      ...(hasVault ? walk(path.join(root, 'vault-web', '_app')) : []),
+    ];
     for (const file of modules.filter((file) => file.endsWith('.js'))) {
       const code = fs.readFileSync(file, 'utf8');
       if (/^var [\w$]+=`<script[\s>]/.test(code)) {
         rawSources.push(file); // a settings page's own source, which the settings search reads for its $t keys
         continue;
       }
-      const data = /\bexport\s*\{/.test(code) ? dataModule(code) : undefined;
+      const data = dataModule(code);
       if (data) {
         bundle.set(path.relative(root, file), data);
         localeFiles.add(file);
       }
     }
     const web = [...bundle.keys()].filter((file) => file.startsWith('web/')).length;
-    if (web < 10 || web === bundle.size) {
+    const player = [...bundle.keys()].filter((file) => file.startsWith('memory-player/')).length;
+    const vault = [...bundle.keys()].filter((file) => file.startsWith('vault-web/')).length;
+    if (web < 10 || player === 0 || (hasVault && vault < 10)) {
       problems.push(
-        `found ${web} locale bundles in web/_app and ${bundle.size - web} in memory-player, expected dozens and ten: ` +
+        `found ${web} locale bundles in web/_app, ${player} in memory-player` +
+          (hasVault ? `, and ${vault} in vault-web/_app` : '') +
+          `, expected dozens${hasVault ? ' in each web build' : ''} and ten in memory-player: ` +
           "the build's chunks changed shape, so verify-kioku.sh cannot read the bundle out of them",
       );
     }
@@ -656,16 +1090,25 @@ const verify = (target) => {
     if (bundle.get('en')[CREDIT.key] !== CREDIT.text.en) {
       problems.push(`i18n/en.json has no ${CREDIT.key}: apply-kioku.sh has not run on this copy`);
     }
-  } else if (![...bundle.values()].some((data) => data[CREDIT.key] === CREDIT.text.en)) {
-    problems.push(`no locale bundle holds ${CREDIT.key}: the credit did not reach the build`);
+  } else {
+    const hasCreditIn = (prefix) =>
+      [...bundle.entries()].some(([file, data]) => file.startsWith(prefix) && data[CREDIT.key] === CREDIT.text.en);
+    if (!hasCreditIn('web/')) {
+      problems.push(`no web/ locale bundle holds ${CREDIT.key}: the credit did not reach the build`);
+    }
+    if (hasVault && !hasCreditIn('vault-web/')) {
+      problems.push(`no vault-web/ locale bundle holds ${CREDIT.key}: the credit did not reach the vault build`);
+    }
   }
 
   // 2. Everything else people are shown: the surfaces of a copy (comments blanked), or the whole output.
   const files = copyMode
     ? brand.verify.surfaces.map((file) => path.join(root, file))
-    : [...walk(path.join(root, 'web')), ...walk(path.join(root, 'memory-player'))].filter(
-        (file) => TEXT.test(file) && !localeFiles.has(file) && !rawSources.includes(file),
-      );
+    : [
+        ...walk(path.join(root, 'web')),
+        ...walk(path.join(root, 'memory-player')),
+        ...(hasVault ? walk(path.join(root, 'vault-web')) : []),
+      ].filter((file) => TEXT.test(file) && !localeFiles.has(file) && !rawSources.includes(file));
   const keptText = [];
   const unexpectedText = [];
   for (const file of files) {
@@ -724,106 +1167,7 @@ const verify = (target) => {
     }
   };
   const read = (file) => (fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), 'utf8') : '');
-  const codes = copyMode
-    ? []
-    : walk(path.join(root, 'web', '_app'))
-        .filter((file) => file.endsWith('.js') && !localeFiles.has(file))
-        .map((file) => fs.readFileSync(file, 'utf8'));
-  const scripts = codes.join('\n');
-  const player = copyMode
-    ? read('web/memory-player/src/SharedMemoryPlayer.svelte')
-    : walk(path.join(root, 'memory-player'))
-        .filter((file) => file.endsWith('.js'))
-        .map((file) => fs.readFileSync(file, 'utf8'))
-        .join('\n');
-  const manifestFile = copyMode ? 'web/static/manifest.json' : 'web/manifest.json';
-  const manifest = JSON.parse(read(manifestFile) || '{}');
-  expect(
-    `${manifestFile}`,
-    manifest.name === NAME &&
-      manifest.short_name === brand.short_name &&
-      manifest.description === brand.description &&
-      manifest.background_color === brand.manifest.background_color,
-    `name ${manifest.name}, short_name ${manifest.short_name}, description «${manifest.description}»`,
-  );
-  const noscript = read(copyMode ? 'web/src/app.html' : 'web/index.html');
-  expect('the no-JavaScript line', noscript.includes(`To use ${NAME},`), `«To use ${NAME}, …»`);
-  const titles = copyMode
-    ? [
-        'web/src/routes/+layout.svelte',
-        'web/src/routes/ErrorLayout.svelte',
-        'web/src/lib/components/pages/SharedLinkErrorPage.svelte',
-        'web/src/lib/components/pages/SharedLinkPage.svelte',
-      ].reduce((sum, file) => sum + count(read(file), ` - ${NAME}`), 0)
-    : count(scripts, ` - ${NAME}`);
-  expect('the tab titles', titles >= 4, `«… - ${NAME}» ${titles}× (the pages, the error pages, a shared link's page)`);
-  const defaultTitle = copyMode
-    ? read('web/src/routes/+layout.ts').includes(`title: '${NAME}'`)
-    : new RegExp(`\\btitle:\\s*[\`'"]${escapeRegExp(NAME)}[\`'"]`).test(scripts);
-  expect('a page without a title of its own', defaultTitle, `«${NAME}»`);
-  const inspector = copyMode ? read('web/src/lib/managers/inspector-link.svelte.ts') : scripts;
-  expect('the inspector window', inspector.includes(brand.inspector_title), `«${brand.inspector_title}»`);
-  const logos = copyMode
-    ? count(read('web/src/lib/components/shared-components/Logo.svelte'), `alt="${brand.logo_alt}"`) +
-      count(read('web/src/lib/components/layouts/AuthPageLayout.svelte'), `alt="${brand.logo_alt}"`)
-    : count(scripts, `alt="${brand.logo_alt}"`);
-  expect("the logos' alt text", logos >= 2, `«${brand.logo_alt}» ${logos}×`);
-  const theme = copyMode ? read('web/src/lib/theme/derive.ts') : scripts;
-  expect('a theme file that is not one', theme.includes(`not a ${NAME} theme`), `«not a ${NAME} theme …»`);
-  const help = copyMode ? read('web/src/lib/modals/HelpAndFeedbackModal.svelte') : scripts;
-  expect('Help › About: the credit', help.includes(CREDIT.key), `«${CREDIT.text.en}»`);
-  const playerPage = read(copyMode ? 'web/memory-player/index.html' : 'memory-player/index.html');
-  expect(
-    "the memory player's page",
-    playerPage.includes(`<title>${brand.memory_player.page_title}</title>`),
-    `«${brand.memory_player.page_title}»`,
-  );
-  const phoneIcon = placeholders.PHONE_APP_ICON;
-  const banner = copyMode ? read('web/src/lib/components/shared-components/open-in-app-banner.svelte') : scripts;
-  const phoneIconFile = copyMode ? brand.phone_app_icon.target : `web${phoneIcon}`;
-  expect(
-    "the open-in-app banner: the phone app's own icon",
-    banner.includes(`"${phoneIcon}"`) && fs.existsSync(path.join(root, phoneIconFile)),
-    phoneIconFile,
-  );
-  const [titleBefore, titleAfter] = brand.memory_player.memory_title.split('{title}');
-  expect(
-    "a memory's title",
-    (!titleBefore || player.includes(titleBefore)) && player.includes(titleAfter),
-    `«${brand.memory_player.memory_title}»`,
-  );
-  // The loader is the still mark, which the app turns as upstream's does (the boot screen, LoadingSpinner), and the
-  // login card shows it still; a dark boot screen shows the loader drawn for a dark ground; a 24 px favicon is listed
-  // once one ships.
-  const boot = read(copyMode ? 'web/src/app.html' : 'web/index.html');
-  expect('the boot screen: the loader turns', boot.includes('loadspin'), 'loadspin');
-  expect(
-    'the boot screen: the loader for a dark ground',
-    /<picture>\s*<source srcset="\/gallery-loader-dark\.svg" media="\(prefers-color-scheme: dark\)"/.test(boot),
-    'a <picture> with a prefers-color-scheme: dark source',
-  );
-  const loaders = copyMode
-    ? [read('web/src/lib/components/shared-components/LoadingSpinner.svelte')]
-    : codes.filter((code) => code.includes('gallery-loader'));
-  expect(
-    'the loader: turns',
-    loaders.some((code) => code.includes('animate-spin')),
-    `animate-spin in ${copyMode ? 'the LoadingSpinner source' : `one of the ${loaders.length} scripts drawing gallery-loader`}`,
-  );
-  const cards = copyMode
-    ? [read('web/src/lib/components/layouts/AuthPageLayout.svelte')]
-    : codes.filter((code) => code.includes('ws-auth-card'));
-  expect(
-    'the login card: the still mark',
-    cards.length > 0 &&
-      cards.every((code) =>
-        copyMode
-          ? code.includes('<Logo variant="icon" size="giant" />')
-          : !/size:\s*[`'"]giant[`'"]\s*,\s*transparent\s*:/.test(code),
-      ),
-    'its Logo without transparent',
-  );
-  // the bar's mark in its two layers (Logo's ink mode): the ink files a mask in the theme's ink, the colour on top
+  const webDirs = copyMode ? ['web'] : hasVault ? ['web', 'vault-web'] : ['web'];
   const layerFiles = [
     ...new Set(
       brand.assets.files
@@ -832,28 +1176,6 @@ const verify = (target) => {
         .map((target) => `/${path.posix.relative('web/static', target)}`),
     ),
   ];
-  const bar = copyMode ? read('web/src/lib/components/shared-components/Logo.svelte') : scripts;
-  expect(
-    "the bar's mark: its two layers",
-    layerFiles.length === 4 && layerFiles.every((file) => bar.includes(file)),
-    layerFiles.join(', '),
-  );
-  const has24 = fs.existsSync(path.join(root, copyMode ? 'web/static/favicon-24.png' : 'web/favicon-24.png'));
-  const link24 = boot.includes('<link rel="icon" type="image/png" sizes="24x24" href="/favicon-24.png"');
-  expect(
-    'the 24 px favicon',
-    has24 === link24,
-    has24
-      ? link24
-        ? 'shipped, listed in app.html'
-        : 'shipped, not listed'
-      : link24
-        ? 'listed, not shipped'
-        : 'not drawn',
-  );
-
-  // The drawn assets as they ship: each target from the last source brand.json lists for it that is drawn, byte for
-  // byte where it is drawn at the target's size, else at that size.
   const assetsDir = path.join(here, brand.assets.dir);
   const pngSize = (bytes) =>
     bytes.length > 24 && bytes.toString('latin1', 1, 4) === 'PNG'
@@ -867,37 +1189,167 @@ const verify = (target) => {
       }
     }
   }
-  let asDrawn = 0;
-  let resized = 0;
-  const wrongAssets = [];
-  for (const [target, { source, size }] of drawnFor) {
-    const shipped = path.join(root, copyMode ? target : target.replace(/^web\/static\//, 'web/'));
-    if (!fs.existsSync(shipped)) {
-      wrongAssets.push(`${path.relative(root, shipped)} is missing`);
-      continue;
-    }
-    const drawn = fs.readFileSync(path.join(assetsDir, source));
-    const out = fs.readFileSync(shipped);
-    if (!size || pngSize(drawn) === `${size}x${size}`) {
-      if (out.equals(drawn)) {
-        asDrawn++;
-      } else {
-        wrongAssets.push(`${path.relative(root, shipped)} is not assets/${source} as drawn`);
+  const phoneIcon = placeholders.PHONE_APP_ICON;
+
+  for (const webDir of webDirs) {
+    const tag = webDir === 'web' ? '' : `${webDir}: `;
+    const codes = copyMode
+      ? []
+      : walk(path.join(root, webDir, '_app'))
+          .filter((file) => file.endsWith('.js') && !localeFiles.has(file))
+          .map((file) => fs.readFileSync(file, 'utf8'));
+    const scripts = codes.join('\n');
+    const manifestFile = copyMode ? 'web/static/manifest.json' : `${webDir}/manifest.json`;
+    const manifest = JSON.parse(read(manifestFile) || '{}');
+    expect(
+      `${manifestFile}`,
+      manifest.name === NAME &&
+        manifest.short_name === brand.short_name &&
+        manifest.description === brand.description &&
+        manifest.background_color === brand.manifest.background_color,
+      `name ${manifest.name}, short_name ${manifest.short_name}, description «${manifest.description}»`,
+    );
+    const boot = read(copyMode ? 'web/src/app.html' : `${webDir}/index.html`);
+    expect(`${tag}the no-JavaScript line`, boot.includes(`To use ${NAME},`), `«To use ${NAME}, …»`);
+    const titles = copyMode
+      ? [
+          'web/src/routes/+layout.svelte',
+          'web/src/routes/ErrorLayout.svelte',
+          'web/src/lib/components/pages/SharedLinkErrorPage.svelte',
+          'web/src/lib/components/pages/SharedLinkPage.svelte',
+        ].reduce((sum, file) => sum + count(read(file), ` - ${NAME}`), 0)
+      : count(scripts, ` - ${NAME}`);
+    expect(
+      `${tag}the tab titles`,
+      titles >= 4,
+      `«… - ${NAME}» ${titles}× (the pages, the error pages, a shared link's page)`,
+    );
+    const defaultTitle = copyMode
+      ? read('web/src/routes/+layout.ts').includes(`title: '${NAME}'`)
+      : new RegExp(`\\btitle:\\s*[\`'"]${escapeRegExp(NAME)}[\`'"]`).test(scripts);
+    expect(`${tag}a page without a title of its own`, defaultTitle, `«${NAME}»`);
+    const inspector = copyMode ? read('web/src/lib/managers/inspector-link.svelte.ts') : scripts;
+    expect(`${tag}the inspector window`, inspector.includes(brand.inspector_title), `«${brand.inspector_title}»`);
+    const logos = copyMode
+      ? count(read('web/src/lib/components/shared-components/Logo.svelte'), `alt="${brand.logo_alt}"`) +
+        count(read('web/src/lib/components/layouts/AuthPageLayout.svelte'), `alt="${brand.logo_alt}"`)
+      : count(scripts, `alt="${brand.logo_alt}"`);
+    expect(`${tag}the logos' alt text`, logos >= 2, `«${brand.logo_alt}» ${logos}×`);
+    const theme = copyMode ? read('web/src/lib/theme/derive.ts') : scripts;
+    expect(`${tag}a theme file that is not one`, theme.includes(`not a ${NAME} theme`), `«not a ${NAME} theme …»`);
+    const help = copyMode ? read('web/src/lib/modals/HelpAndFeedbackModal.svelte') : scripts;
+    expect(`${tag}Help › About: the credit`, help.includes(CREDIT.key), `«${CREDIT.text.en}»`);
+    const banner = copyMode ? read('web/src/lib/components/shared-components/open-in-app-banner.svelte') : scripts;
+    const phoneIconFile = copyMode ? brand.phone_app_icon.target : `${webDir}${phoneIcon}`;
+    expect(
+      `${tag}the open-in-app banner: the phone app's own icon`,
+      banner.includes(`"${phoneIcon}"`) && fs.existsSync(path.join(root, phoneIconFile)),
+      phoneIconFile,
+    );
+    // The loader is the still mark, which the app turns as upstream's does (the boot screen, LoadingSpinner), and the
+    // login card shows it still; a dark boot screen shows the loader drawn for a dark ground; a 24 px favicon is listed
+    // once one ships.
+    expect(`${tag}the boot screen: the loader turns`, boot.includes('loadspin'), 'loadspin');
+    expect(
+      `${tag}the boot screen: the loader for a dark ground`,
+      /<picture>\s*<source srcset="\/gallery-loader-dark\.svg" media="\(prefers-color-scheme: dark\)"/.test(boot),
+      'a <picture> with a prefers-color-scheme: dark source',
+    );
+    const loaders = copyMode
+      ? [read('web/src/lib/components/shared-components/LoadingSpinner.svelte')]
+      : codes.filter((code) => code.includes('gallery-loader'));
+    expect(
+      `${tag}the loader: turns`,
+      loaders.some((code) => code.includes('animate-spin')),
+      `animate-spin in ${copyMode ? 'the LoadingSpinner source' : `one of the ${loaders.length} scripts drawing gallery-loader`}`,
+    );
+    const cards = copyMode
+      ? [read('web/src/lib/components/layouts/AuthPageLayout.svelte')]
+      : codes.filter((code) => code.includes('ws-auth-card'));
+    expect(
+      `${tag}the login card: the still mark`,
+      cards.length > 0 &&
+        cards.every((code) =>
+          copyMode
+            ? code.includes('<Logo variant="icon" size="giant" />')
+            : !/size:\s*[`'"]giant[`'"]\s*,\s*transparent\s*:/.test(code),
+        ),
+      'its Logo without transparent',
+    );
+    // the bar's mark in its two layers (Logo's ink mode): the ink files a mask in the theme's ink, the colour on top
+    const bar = copyMode ? read('web/src/lib/components/shared-components/Logo.svelte') : scripts;
+    expect(
+      `${tag}the bar's mark: its two layers`,
+      layerFiles.length === 4 && layerFiles.every((file) => bar.includes(file)),
+      layerFiles.join(', '),
+    );
+    const has24 = fs.existsSync(path.join(root, copyMode ? 'web/static/favicon-24.png' : `${webDir}/favicon-24.png`));
+    const link24 = boot.includes('<link rel="icon" type="image/png" sizes="24x24" href="/favicon-24.png"');
+    expect(
+      `${tag}the 24 px favicon`,
+      has24 === link24,
+      has24
+        ? link24
+          ? 'shipped, listed in app.html'
+          : 'shipped, not listed'
+        : link24
+          ? 'listed, not shipped'
+          : 'not drawn',
+    );
+
+    // The drawn assets as they ship: each target from the last source brand.json lists for it that is drawn, byte for
+    // byte where it is drawn at the target's size, else at that size.
+    let asDrawn = 0;
+    let resized = 0;
+    const wrongAssets = [];
+    for (const [target, { source, size }] of drawnFor) {
+      const shipped = path.join(root, copyMode ? target : target.replace(/^web\/static\//, `${webDir}/`));
+      if (!fs.existsSync(shipped)) {
+        wrongAssets.push(`${path.relative(root, shipped)} is missing`);
+        continue;
       }
-    } else if (pngSize(out) === `${size}x${size}`) {
-      resized++;
-    } else {
-      wrongAssets.push(`${path.relative(root, shipped)} is ${pngSize(out)}, not ${size}x${size}`);
+      const drawn = fs.readFileSync(path.join(assetsDir, source));
+      const out = fs.readFileSync(shipped);
+      if (!size || pngSize(drawn) === `${size}x${size}`) {
+        if (out.equals(drawn)) {
+          asDrawn++;
+        } else {
+          wrongAssets.push(`${path.relative(root, shipped)} is not assets/${source} as drawn`);
+        }
+      } else if (pngSize(out) === `${size}x${size}`) {
+        resized++;
+      } else {
+        wrongAssets.push(`${path.relative(root, shipped)} is ${pngSize(out)}, not ${size}x${size}`);
+      }
     }
+    expect(
+      `${tag}the drawn assets`,
+      wrongAssets.length === 0,
+      wrongAssets.length > 0
+        ? wrongAssets.join('; ')
+        : drawnFor.size > 0
+          ? `${asDrawn} ship byte for byte as drawn, ${resized} resized from them`
+          : 'none drawn yet',
+    );
   }
+
+  const player = copyMode
+    ? read('web/memory-player/src/SharedMemoryPlayer.svelte')
+    : walk(path.join(root, 'memory-player'))
+        .filter((file) => file.endsWith('.js'))
+        .map((file) => fs.readFileSync(file, 'utf8'))
+        .join('\n');
+  const playerPage = read(copyMode ? 'web/memory-player/index.html' : 'memory-player/index.html');
   expect(
-    'the drawn assets',
-    wrongAssets.length === 0,
-    wrongAssets.length > 0
-      ? wrongAssets.join('; ')
-      : drawnFor.size > 0
-        ? `${asDrawn} ship byte for byte as drawn, ${resized} resized from them`
-        : 'none drawn yet',
+    "the memory player's page",
+    playerPage.includes(`<title>${brand.memory_player.page_title}</title>`),
+    `«${brand.memory_player.page_title}»`,
+  );
+  const [titleBefore, titleAfter] = brand.memory_player.memory_title.split('{title}');
+  expect(
+    "a memory's title",
+    (!titleBefore || player.includes(titleBefore)) && player.includes(titleAfter),
+    `«${brand.memory_player.memory_title}»`,
   );
 
   // 4. A build output's precompressed copies say what the files say (the server sends those first).

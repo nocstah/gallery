@@ -4,7 +4,7 @@
 //
 //   node i18n/gallery/merge.mjs              write the bundle to i18n/gallery/merged/
 //   node i18n/gallery/merge.mjs --out <dir>  write it elsewhere (apply-branding passes i18n/)
-//   node i18n/gallery/merge.mjs --check      fail on dead or stale overlay entries
+//   node i18n/gallery/merge.mjs --check      fail on dead, stale, or orphaned overlay entries
 //
 // Collision policy: upstream wins, unless overrides.txt lists the key. A listed key takes the
 // overlay value where the overlay has one. A key listed as `exclusive` also drops upstream's
@@ -53,15 +53,15 @@ export const parseOverrides = (text) => {
   return entries;
 };
 
-const readOverrideEntries = () => {
-  const file = path.join(galleryDir, "overrides.txt");
+const readOverrideEntries = (dir = galleryDir) => {
+  const file = path.join(dir, "overrides.txt");
   return fs.existsSync(file)
     ? parseOverrides(fs.readFileSync(file, "utf8"))
     : [];
 };
 
-export const readOverrides = () =>
-  new Map(readOverrideEntries().map(({ key, mode }) => [key, mode]));
+export const readOverrides = (dir = galleryDir) =>
+  new Map(readOverrideEntries(dir).map(({ key, mode }) => [key, mode]));
 
 export const enTag = (text) =>
   createHash("sha256").update(text).digest("hex").slice(0, 8);
@@ -179,12 +179,57 @@ export const translationOnlyProblem = (key, tag, upstreamEn) => {
 export const unpinnedTranslationProblem = (file, key, upstreamEn) =>
   `gallery/${file} ${key}: translates upstream's English without a pin; list it in overrides.txt as "${key} en:${enTag(upstreamEn)}" so a rewording is caught`;
 
-export const checkOverlay = () => {
-  const entries = readOverrideEntries();
-  const overrides = readOverrides();
+const CLDR_PLURAL_CATEGORIES = new Set([
+  "zero",
+  "one",
+  "two",
+  "few",
+  "many",
+  "other",
+]);
+
+const isPluralObject = (node) => {
+  if (!node || typeof node !== "object" || Array.isArray(node)) {
+    return false;
+  }
+  const keys = Object.keys(node);
+  return (
+    keys.length > 0 &&
+    keys.every(
+      (k) => CLDR_PLURAL_CATEGORIES.has(k) && typeof node[k] === "string",
+    )
+  );
+};
+
+// Every key in gallery/<locale>.json must trace back to either gallery/en.json (fork key) or
+// upstream en.json (translation override). Nested CLDR plural objects (e.g. { one, other } in
+// English) may also carry language-specific plural categories (few/many/two/zero) in other locales.
+export const hasEnglishDefinition = (en, galleryEn, keys) => {
+  if (get(en, keys) !== undefined || get(galleryEn, keys) !== undefined) {
+    return true;
+  }
+  if (keys.length > 1 && CLDR_PLURAL_CATEGORIES.has(keys.at(-1))) {
+    const parentKeys = keys.slice(0, -1);
+    return (
+      isPluralObject(get(en, parentKeys)) ||
+      isPluralObject(get(galleryEn, parentKeys))
+    );
+  }
+  return false;
+};
+
+export const orphanedKeyProblem = (file, key) =>
+  `gallery/${file} ${key}: orphaned key absent from gallery/en.json and upstream en.json; delete it`;
+
+export const checkOverlay = ({
+  gallery = galleryDir,
+  upstream: upDir = upstreamDir,
+} = {}) => {
+  const entries = readOverrideEntries(gallery);
+  const overrides = readOverrides(gallery);
   const problems = [];
-  const en = readJson(path.join(upstreamDir, "en.json"));
-  const galleryEn = readJson(path.join(galleryDir, "en.json"));
+  const en = readJson(path.join(upDir, "en.json"));
+  const galleryEn = readJson(path.join(gallery, "en.json"));
   for (const { key, en: tag } of entries) {
     const keys = key.split(".");
     const upstreamEn = get(en, keys);
@@ -201,8 +246,8 @@ export const checkOverlay = () => {
       }
     }
   }
-  for (const file of jsonFiles(galleryDir)) {
-    const upstreamFile = path.join(upstreamDir, file);
+  for (const file of jsonFiles(gallery)) {
+    const upstreamFile = path.join(upDir, file);
     if (!fs.existsSync(upstreamFile)) {
       problems.push(
         `gallery/${file} has no upstream ${file}, so it is never loaded`,
@@ -210,8 +255,12 @@ export const checkOverlay = () => {
       continue;
     }
     const upstream = readJson(upstreamFile);
-    for (const [keys, value] of leaves(readJson(path.join(galleryDir, file)))) {
+    for (const [keys, value] of leaves(readJson(path.join(gallery, file)))) {
       const key = keys.join(".");
+      if (!hasEnglishDefinition(en, galleryEn, keys)) {
+        problems.push(orphanedKeyProblem(file, key));
+        continue;
+      }
       const upstreamValue = get(upstream, keys);
       const mode = overrides.get(key);
       if (upstreamValue === undefined) {

@@ -29,10 +29,12 @@ command -v node >/dev/null || die "needs node (as apply-branding.sh does)"
 command -v jq >/dev/null || die "needs jq"
 if command -v magick >/dev/null; then
   MAGICK=(magick)
-elif command -v convert >/dev/null; then
+  IDENTIFY=(magick identify)
+elif command -v convert >/dev/null && command -v identify >/dev/null; then
   MAGICK=(convert)
+  IDENTIFY=(identify)
 else
-  die "needs ImageMagick (magick or convert) for the icons"
+  die "needs ImageMagick (magick, or convert + identify) for the icons"
 fi
 
 NAME=$(jq -r '.name' "$BRAND")
@@ -61,7 +63,7 @@ rule() {
 # place <source> <target> <px>: a square PNG at that size, copied byte for byte when it is drawn at that size already,
 # otherwise resized and written without timestamps (a second run makes the same bytes); says which in $placed
 size_of() {
-  "${MAGICK[@]}" identify -format '%wx%h' "$1[0]"
+  "${IDENTIFY[@]}" -format '%wx%h' "$1[0]"
 }
 placed=""
 place() {
@@ -189,11 +191,13 @@ RULE
 
 echo "--- manifest.json ---"
 tmp=$(mktemp "$manifest.XXXXXX")
+trap 'rm -f "${tmp:-}"' EXIT
 jq --arg name "$NAME" --arg short "$SHORT_NAME" --arg desc "$DESCRIPTION" --arg background "$BACKGROUND" \
   '.name = $name | .short_name = $short | .description = $desc | .background_color = $background' \
   "$manifest" >"$tmp"
 chmod 644 "$tmp"
 mv "$tmp" "$manifest"
+tmp=""
 [[ $(jq -r '[.name, .short_name, .description, .background_color] | join("|")' "$manifest") \
   == "$NAME|$SHORT_NAME|$DESCRIPTION|$BACKGROUND" ]] || die "web/static/manifest.json did not take the new name"
 echo "  web/static/manifest.json: $NAME, $SHORT_NAME, «$DESCRIPTION», $BACKGROUND"
@@ -247,7 +251,7 @@ if [[ ! -f $assets/favicon.ico && -n $favicon_drawn ]]; then
     fi
   done < <(jq -r '.assets.ico.from[]' "$BRAND")
   "${MAGICK[@]}" "${frames[@]}" "$ico"
-  sizes=$("${MAGICK[@]}" identify -format '%w ' "$ico")
+  sizes=$("${IDENTIFY[@]}" -format '%w ' "$ico")
   [[ $(wc -w <<<"$sizes") -eq ${#frames[@]} ]] || die "favicon.ico did not take its ${#frames[@]} sizes"
   echo "  favicon.ico <- the ${sizes% } px PNGs"
 fi

@@ -152,13 +152,19 @@ if [[ "$BRAND" == "kioku" ]]; then
 else
   APP_ID="$(jq -r '.mobile.bundle_id' "$SRC/branding/config.json")"
 fi
+# Both native and Flutter Gradle configs set `debug { applicationIdSuffix = ".debug" }`, so Gradle always receives
+# the base APP_ID while INSTALLED_APP_ID tracks the final package ID for logging.
+INSTALLED_APP_ID="$APP_ID"
+if [[ "$BUILD_TYPE" == "debug" ]]; then
+  INSTALLED_APP_ID="${APP_ID}.debug"
+fi
 
 if [[ "$ENGINE" == "native" ]]; then
   GRADLE_ARGS=(--no-daemon)
   OUT_SUFFIX=""
   case "$ABI_MODE" in
     all)
-      CHECK_ABIS=(arm64-v8a armeabi-v7a)
+      CHECK_ABIS=(arm64-v8a armeabi-v7a x86_64)
       ;;
     arm64)
       GRADLE_ARGS+=(-Pgallery.abis=arm64-v8a)
@@ -180,13 +186,12 @@ if [[ "$ENGINE" == "native" ]]; then
     TASKS=(:app:assembleDebug :app:nativeAlignmentCheckDebug)
     BUILT_APK="$WORK/src/gallery-android/app/build/outputs/apk/debug/app-debug.apk"
     OUT_SUFFIX="${OUT_SUFFIX}-debug"
-    APP_ID="${APP_ID}.debug"
   else
     TASKS=(:app:assembleRelease :app:nativeAlignmentCheckRelease :app:releaseContentsCheckRelease)
     BUILT_APK="$WORK/src/gallery-android/app/build/outputs/apk/release/app-release.apk"
   fi
 
-  echo "=== Building native Kotlin $BRAND APK ($APP_ID, $VERSION_NAME, code $VERSION_CODE, $BUILD_TYPE, abi=$ABI_MODE) ==="
+  echo "=== Building native Kotlin $BRAND APK ($INSTALLED_APP_ID, $VERSION_NAME, code $VERSION_CODE, $BUILD_TYPE, abi=$ABI_MODE) ==="
   (
     cd "$WORK/src/gallery-android"
     export GALLERY_ANDROID_APPLICATION_ID="$APP_ID"
@@ -212,9 +217,12 @@ else
     mkdir -p "$WORK/src/mobile/generated"
     cp -a "$SRC/mobile/generated/openapi" "$WORK/src/mobile/generated/openapi"
   fi
-  cp "$KEYSTORE_PATH" "$WORK/src/mobile/android/key.jks"
-  chmod 600 "$WORK/src/mobile/android/key.jks"
-  trap 'rm -f "$WORK/src/mobile/android/key.jks"' EXIT
+  if [[ "$BUILD_TYPE" == "release" ]]; then
+    install -m 600 "$KEYSTORE_PATH" "$WORK/src/mobile/android/key.jks"
+    trap 'rm -f "$WORK/src/mobile/android/key.jks"' EXIT
+  else
+    rm -f "$WORK/src/mobile/android/key.jks"
+  fi
 
   export MISE_TRUSTED_CONFIG_PATHS="$WORK/src:$SRC"
   for cfg in "$WORK/src/mise.toml" "$WORK/src/mobile/mise.toml" "$WORK/src/native/mise.toml"; do
@@ -245,7 +253,7 @@ else
     fi
   )
 
-  BUILD_ARGS=(apk --release --build-name="$VERSION_NAME" --build-number="$VERSION_CODE")
+  BUILD_ARGS=(apk "--$BUILD_TYPE" --build-name="$VERSION_NAME" --build-number="$VERSION_CODE")
   CHECK_ABIS=()
   OUT_SUFFIX="-flutter"
   case "$ABI_MODE" in
@@ -255,20 +263,25 @@ else
     split) BUILD_ARGS+=(--split-per-abi); CHECK_ABIS=(arm64-v8a) ;;
     *) echo "invalid --abi '$ABI_MODE'" >&2; exit 2 ;;
   esac
+  if [[ "$BUILD_TYPE" == "debug" ]]; then
+    OUT_SUFFIX="${OUT_SUFFIX}-debug"
+  fi
 
-  echo "=== Building signed legacy Flutter $BRAND APK ($VERSION_NAME, code $VERSION_CODE, abi=$ABI_MODE) ==="
+  echo "=== Building $BUILD_TYPE legacy Flutter $BRAND APK ($INSTALLED_APP_ID, $VERSION_NAME, code $VERSION_CODE, abi=$ABI_MODE) ==="
   (
     cd "$WORK/src/mobile"
-    export ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD
+    if [[ "$BUILD_TYPE" == "release" ]]; then
+      export ALIAS ANDROID_KEY_PASSWORD ANDROID_STORE_PASSWORD
+    fi
     flutter build "${BUILD_ARGS[@]}"
   )
 
   APK_DIR="$WORK/src/mobile/build/app/outputs/flutter-apk"
   if [[ "$ABI_MODE" == "split" ]]; then
-    BUILT_APK="$APK_DIR/app-arm64-v8a-release.apk"
-    cp "$APK_DIR"/app-*-release.apk "$OUT_DIR/"
+    BUILT_APK="$APK_DIR/app-arm64-v8a-${BUILD_TYPE}.apk"
+    cp "$APK_DIR"/app-*-"${BUILD_TYPE}".apk "$OUT_DIR/"
   else
-    BUILT_APK="$APK_DIR/app-release.apk"
+    BUILT_APK="$APK_DIR/app-${BUILD_TYPE}.apk"
   fi
 fi
 
@@ -312,7 +325,7 @@ PY
 FINAL_APK="$OUT_DIR/${BRAND}-${VERSION}${OUT_SUFFIX}.apk"
 cp "$BUILT_APK" "$FINAL_APK"
 ln -sfn "$(basename "$FINAL_APK")" "$OUT_DIR/${BRAND}-latest.apk"
-echo "Built signed $ENGINE APK: $FINAL_APK ($(du -h "$FINAL_APK" | cut -f1))"
+echo "Built $BUILD_TYPE $ENGINE APK: $FINAL_APK ($(du -h "$FINAL_APK" | cut -f1))"
 
 if [[ $DO_INSTALL -eq 1 ]]; then
   if [[ -z "$INSTALL_SERIAL" ]]; then
@@ -329,5 +342,5 @@ if [[ $DO_INSTALL -eq 1 ]]; then
   fi
   echo "=== Installing onto $INSTALL_SERIAL ==="
   adb -s "$INSTALL_SERIAL" install -r "$FINAL_APK"
-  echo "Installed $APP_ID on $INSTALL_SERIAL"
+  echo "Installed $INSTALLED_APP_ID on $INSTALL_SERIAL"
 fi

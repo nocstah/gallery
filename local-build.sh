@@ -28,6 +28,18 @@
 # still says Noodle Gallery, Gallery or Immich where it should say Kioku. GALLERY_BRAND=noodle builds Noodle Gallery
 # as it comes, for a quick unbranded build; so does a checkout without branding/kioku/brand.json.
 set -euo pipefail
+if [[ $# -gt 1 ]]; then
+  echo "usage: $0 [--no-install | --vault-only | --libraries-only]" >&2
+  exit 2
+fi
+ACTION=${1:-}
+case $ACTION in
+  ""|--no-install|--vault-only|--libraries-only) ;;
+  *)
+    echo "unknown option: $ACTION (expected --no-install, --vault-only, or --libraries-only)" >&2
+    exit 2
+    ;;
+esac
 SRC=$(cd "$(dirname "$0")" && pwd)
 WORK=${GALLERY_BUILD_DIR:-$HOME/.cache/gallery-build}
 DEST=${GALLERY_WEB_DEST:-$HOME/immich/web-custom}
@@ -44,9 +56,23 @@ esac
 KIOKU="$WORK/src/branding/kioku"
 
 mkdir -p "$WORK"
-rsync -a --delete --exclude node_modules --exclude .git --exclude 'web/build' --exclude 'web/build-memory-player' --exclude '.svelte-kit' \
+rsync -a --delete \
+  --exclude node_modules \
+  --exclude .git \
+  --exclude 'web/build' \
+  --exclude 'web/build-memory-player' \
+  --exclude '.svelte-kit' \
+  --exclude 'gallery-android/.gradle' \
+  --exclude 'gallery-android/.kotlin' \
+  --exclude 'gallery-android/build' \
+  --exclude 'gallery-android/*/build' \
+  --exclude 'gallery-android/*/*/build' \
+  --exclude 'mobile/build' \
+  --exclude 'mobile/.dart_tool' \
+  --exclude 'native/target' \
+  --exclude 'server/dist' \
   "$SRC/" "$WORK/src/"
-cp -a "$SRC/.git" "$WORK/src/.git" 2>/dev/null || true
+rm -rf "$WORK/src/.git"
 (cd "$WORK/src" && FORK_VERSION=$VERSION ./branding/scripts/apply-branding.sh >"$WORK/branding.log" 2>&1) \
   || { echo "apply-branding failed, see $WORK/branding.log"; exit 1; }
 if [[ $BRAND == kioku ]]; then
@@ -57,16 +83,32 @@ else
   echo "building Noodle Gallery's branding only (GALLERY_BRAND=noodle, or no branding/kioku/brand.json)"
 fi
 
-# Append a scratch stage holding only the built sites, so the export copies ~80 MB, not the stages' node_modules. The
-# vault edition is the same tree built again with its flag set.
+# Append a shared web-src stage and scratch export so BuildKit builds web-full, memory-player, and vault-web in
+# parallel and the export copies ~80 MB, not the stages' node_modules.
 cat >>"$WORK/src/server/Dockerfile" <<'DOCKER'
 
-FROM web AS memory-player
+FROM sdk AS web-src
+COPY ./web/package.json ./web/package.json
+RUN --mount=type=cache,id=pnpm,target=/buildcache/pnpm-store \
+  SHARP_IGNORE_GLOBAL_LIBVIPS=true pnpm --filter immich-web install --frozen-lockfile
+COPY ./i18n ./i18n/
+COPY ./web ./web/
+
+FROM web-src AS web-full
+ARG BUILD_ID
+ENV IMMICH_BUILD=${BUILD_ID}
+RUN --mount=type=cache,id=pnpm,target=/buildcache/pnpm-store pnpm --filter immich-web build
+
+FROM web-src AS memory-player
 RUN cd /usr/src/app/web && pnpm exec vite build --config vite.memory.config.ts
-FROM web AS vault-web
+
+FROM web-src AS vault-web
+ARG BUILD_ID
+ENV IMMICH_BUILD=${BUILD_ID}
 RUN cd /usr/src/app/web && VITE_KIOKU_EDITION=vault pnpm exec vite build
+
 FROM scratch AS web-export
-COPY --from=web /usr/src/app/web/build /web/
+COPY --from=web-full /usr/src/app/web/build /web/
 COPY --from=memory-player /usr/src/app/web/build-memory-player /memory-player/
 COPY --from=vault-web /usr/src/app/web/build /vault-web/
 DOCKER
@@ -88,15 +130,21 @@ edition_is() { grep -rqsE "kiokuEdition=.$2." "$WORK/out/$1" && ! grep -rqsE "ki
 edition_is web full vault || { echo "the main build is not the full edition (web/src/lib/gallery/edition.ts)"; exit 1; }
 edition_is vault-web vault full || { echo "the vault build is not the vault edition (web/src/lib/gallery/edition.ts)"; exit 1; }
 changes=$([[ -n $(git -C "$SRC" status --porcelain) ]] && echo '+changes' || true)
-printf '{"edition": "vault", "server": "%s", "commit": "%s%s", "built": "%s"}\n' \
-  "$VERSION" "$(git -C "$SRC" rev-parse --short=12 HEAD)" "$changes" "$(date -Iseconds)" >"$WORK/out/kioku-release.json"
+commit="$(git -C "$SRC" rev-parse --short=12 HEAD)$changes"
+jq -n \
+  --arg edition vault \
+  --arg server "$VERSION" \
+  --arg commit "$commit" \
+  --arg built "$(date -Iseconds)" \
+  '{edition: $edition, server: $server, commit: $commit, built: $built}' \
+  >"$WORK/out/kioku-release.json"
 echo "built ($BRAND): $(du -sh "$WORK/out" | cut -f1), both editions for Gallery server $VERSION"
 
 install_vault() {
   # A vault's Gallery mounts this read-only and reads it when it starts, so nothing restarts here. Old hashed chunks stay
   # a few days, as below. The release goes in last: the next unlock reads it to choose its server.
   mkdir -p "$VAULT_DEST"
-  rsync -a --delete-after --filter='protect _app/immutable/**' --filter='protect kioku-release.json' \
+  rsync -a --delay-updates --delete-after --filter='protect _app/immutable/**' --filter='protect kioku-release.json' \
     "$WORK/out/vault-web/" "$VAULT_DEST/"
   find "$VAULT_DEST/_app/immutable" -type f -mtime +3 -delete 2>/dev/null || true
   cp "$WORK/out/kioku-release.json" "$VAULT_DEST/.kioku-release.json.new"
@@ -117,22 +165,23 @@ install_libraries() {
   python3 "$LIBRARIES" install-web "$WORK/out/web"
 }
 
-case ${1:-} in
+case $ACTION in
   --no-install) exit 0 ;;
   --vault-only) install_vault; exit 0 ;;
   --libraries-only) install_libraries; exit 0 ;;
 esac
 # The container bind-mounts $DEST itself, so a rename would leave it serving the old inode: sync in place.
-# Hashed _app/immutable files never collide; index/entry files are replaced last by rsync's ordering.
+# Hashed _app/immutable files never collide; --delay-updates flips index.html and .csp.json together.
 mkdir -p "$DEST"
 # Old hashed chunks stay for a few days: a tab still running the previous build lazy-loads them (the photo viewer, a
 # modal) and without them opens to a black screen until reloaded. Pruned by age instead.
-rsync -a --delete-after --filter='protect _app/immutable/**' --filter='protect kioku-library.json' "$WORK/out/web/" "$DEST/"
+rsync -a --delay-updates --delete-after --filter='protect _app/immutable/**' --filter='protect kioku-library.json' "$WORK/out/web/" "$DEST/"
 # Main's kioku-library.json: Main, with every library for its switcher (none but Main: no switcher at all)
 [[ -f $LIBRARIES ]] && python3 "$LIBRARIES" context main "$DEST"
 mkdir -p "$PLAYER_DEST"
-rsync -a --delete-after --filter='protect assets/**' "$WORK/out/memory-player/" "$PLAYER_DEST/"
+rsync -a --delay-updates --delete-after --filter='protect assets/**' "$WORK/out/memory-player/" "$PLAYER_DEST/"
 find "$DEST/_app/immutable" -type f -mtime +3 -delete 2>/dev/null || true
+find "$PLAYER_DEST/assets" -type f -mtime +3 -delete 2>/dev/null || true
 # immich-server reads index.html once at boot (it injects metadata into it), so new entry
 # hashes are only served after a restart.
 docker restart immich_server >/dev/null && echo "installed to $DEST, immich_server restarted (reload the browser)"

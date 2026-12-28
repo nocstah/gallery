@@ -87,18 +87,24 @@ const cspManifest = (): Plugin => ({
 
 // Local Omarchy layer: Kioku's specs on the old stack, which run on happy-dom (the `kioku:unit` project below): those
 // that import @testing-library or the old kit (test/kioku), and the pure ones listed in test/kioku/happy-dom-specs.txt.
-// Everything else runs in the browser like upstream's (`web:unit`). Read once per run.
-const legacySpecList = new Set(
-  readFileSync(path.join(import.meta.dirname, 'test/kioku/happy-dom-specs.txt'), 'utf8')
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith('#')),
-);
-const happyDomSpecs = globSync('src/**/*.{test,spec}.{js,ts}', { cwd: import.meta.dirname }).filter(
-  (spec) =>
-    legacySpecList.has(spec) ||
-    /from ['"](@testing-library\/|#test\/kioku\/)/.test(readFileSync(path.join(import.meta.dirname, spec), 'utf8')),
-);
+// Everything else runs in the browser like upstream's (`web:unit`). Gated on VITEST so builds and dev don't scan specs.
+const happyDomSpecs = process.env.VITEST
+  ? (() => {
+      const legacySpecList = new Set(
+        readFileSync(path.join(import.meta.dirname, 'test/kioku/happy-dom-specs.txt'), 'utf8')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#')),
+      );
+      return globSync('src/**/*.{test,spec}.{js,ts}', { cwd: import.meta.dirname }).filter(
+        (spec) =>
+          legacySpecList.has(spec) ||
+          /from ['"](@testing-library\/|#test\/kioku\/)/.test(
+            readFileSync(path.join(import.meta.dirname, spec), 'utf8'),
+          ),
+      );
+    })()
+  : [];
 
 const notFoundGetLine = /^404 (GET|HEAD) /;
 

@@ -66,6 +66,7 @@ emu_start() {
     return
   fi
   mkdir -p "$HOME/.cache/gallery-android-build"
+  local log="$HOME/.cache/gallery-android-build/emulator.log"
   local args=(-avd "$AVD_NAME" -port "$EMU_PORT" -no-audio -no-boot-anim)
   if [[ $headless -eq 1 ]]; then
     args+=(-no-window -no-snapshot-save -gpu host)
@@ -73,10 +74,33 @@ emu_start() {
     args+=(-gpu host)
   fi
   setsid "$ANDROID_HOME/emulator/emulator" "${args[@]}" \
-    >"$HOME/.cache/gallery-android-build/emulator.log" 2>&1 </dev/null &
-  echo "Starting $AVD_NAME on $EMU_SERIAL (log: ~/.cache/gallery-android-build/emulator.log)..."
-  adb -s "$EMU_SERIAL" wait-for-device
+    >"$log" 2>&1 </dev/null &
+  local emu_pid=$!
+  echo "Starting $AVD_NAME on $EMU_SERIAL (pid $emu_pid, log: $log)..."
+  local attached=0
+  for _ in $(seq 60); do
+    if emu_running; then
+      attached=1
+      break
+    fi
+    if ! kill -0 "$emu_pid" 2>/dev/null; then
+      echo "Emulator $AVD_NAME (pid $emu_pid) exited before coming online; tail of $log:" >&2
+      tail -n 40 "$log" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+  if [[ $attached -ne 1 ]]; then
+    echo "Timed out waiting for $EMU_SERIAL to appear in adb; tail of $log:" >&2
+    tail -n 40 "$log" >&2 || true
+    exit 1
+  fi
   for _ in $(seq 120); do
+    if ! kill -0 "$emu_pid" 2>/dev/null; then
+      echo "Emulator $AVD_NAME (pid $emu_pid) exited during boot; tail of $log:" >&2
+      tail -n 40 "$log" >&2 || true
+      exit 1
+    fi
     if [[ "$(adb -s "$EMU_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
       setup_reverse "$EMU_SERIAL"
       echo "Ready: $AVD_NAME ($EMU_SERIAL)"
@@ -84,7 +108,8 @@ emu_start() {
     fi
     sleep 1
   done
-  echo "Timed out waiting for $EMU_SERIAL to boot; check ~/.cache/gallery-android-build/emulator.log" >&2
+  echo "Timed out waiting for $EMU_SERIAL to boot; tail of $log:" >&2
+  tail -n 40 "$log" >&2 || true
   exit 1
 }
 

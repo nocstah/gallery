@@ -61,12 +61,13 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { inflateSync } from 'node:zlib';
 
 const CHROMIUM = process.env.GALLERY_SHOTS_CHROMIUM || '/usr/bin/chromium';
@@ -74,11 +75,48 @@ const ROOT = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'gall
 const PROFILE = join(ROOT, 'profile');
 
 const BLOCKED = [];
+const ACTIVE_CHILDREN = new Set();
+const killChildren = (signal = 'SIGTERM') => {
+  for (const child of ACTIVE_CHILDREN) {
+    try {
+      if (!child.killed && child.exitCode === null) child.kill(signal);
+    } catch {
+      // process already gone
+    }
+  }
+};
+let shuttingDown = false;
+const shutdownOnSignal = (code) => {
+  if (shuttingDown) {
+    killChildren('SIGKILL');
+    process.exit(code);
+  }
+  shuttingDown = true;
+  killChildren('SIGTERM');
+  setTimeout(() => {
+    killChildren('SIGKILL');
+    process.exit(code);
+  }, 500).unref();
+  if (ACTIVE_CHILDREN.size === 0) process.exit(code);
+};
+process.on('SIGINT', () => shutdownOnSignal(130));
+process.on('SIGTERM', () => shutdownOnSignal(143));
+process.on('uncaughtException', (error) => {
+  console.error(`local-shots: uncaught error: ${error?.stack ?? error}`);
+  killChildren('SIGTERM');
+  process.exit(1);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error(`local-shots: unhandled rejection: ${reason?.stack ?? reason}`);
+  killChildren('SIGTERM');
+  process.exit(1);
+});
 const STUBS = (() => {
   const at = process.argv.indexOf('--stub');
   return at >= 0 ? JSON.parse(readFileSync(process.argv[at + 1], 'utf8')) : null;
 })();
 process.on('exit', () => {
+  killChildren('SIGKILL');
   if (BLOCKED.length) console.error(`writes blocked: ${BLOCKED.length} (${[...new Set(BLOCKED)].join(', ')})`);
   else console.error('writes blocked: none');
 });
@@ -189,7 +227,7 @@ async function shoot() {
   }
   const shots = [];
   try {
-    const page = await browser.page();
+    const page = await browser.page(new URL(base).origin);
     const resolved = await resolveRoutes(page, base, routes);
     const probe = option('eval', null);
     if (probe) {
@@ -207,7 +245,7 @@ async function shoot() {
         if (steps.length) await page.settle();
         console.log(`${label}: ${JSON.stringify(await page.evaluate(probe), null, 1)}`);
       }
-      browser.close();
+      await browser.close();
       return;
     }
     for (const name of viewports) {
@@ -274,10 +312,10 @@ async function shoot() {
       }
     }
   } catch (error) {
-    browser.close();
+    await browser.close();
     fail(error.message);
   }
-  browser.close();
+  await browser.close();
   writeFileSync(join(out, 'shots.json'), JSON.stringify({ base, shots }, null, 1) + '\n');
   writeFileSync(join(out, 'index.html'), sheet(base, shots));
   const latest = join(ROOT, 'latest');
@@ -339,39 +377,82 @@ async function launch() {
     ],
     { stdio: ['ignore', 'ignore', 'pipe'] },
   );
-  const wsUrl = await new Promise((resolve, reject) => {
-    let text = '';
-    const timer = setTimeout(() => reject(new Error('Chromium did not start')), 20000);
-    chrome.stderr.on('data', (chunk) => {
-      text += chunk;
-      const match = text.match(/DevTools listening on (ws:\/\/\S+)/);
-      if (match) {
-        clearTimeout(timer);
-        resolve(match[1]);
-      }
-    });
-    chrome.on('exit', () => reject(new Error(`Chromium exited: ${text.trim().split('\n').slice(-3).join(' ')}`)));
+  ACTIVE_CHILDREN.add(chrome);
+  chrome.once('exit', () => {
+    ACTIVE_CHILDREN.delete(chrome);
+    if (shuttingDown && ACTIVE_CHILDREN.size === 0) process.exit(0);
   });
-  const cdp = await connect(wsUrl);
+  let closed = false;
+  const terminate = async () => {
+    if (!chrome.killed && chrome.exitCode === null) {
+      chrome.kill('SIGTERM');
+      await new Promise((done) => {
+        const timer = setTimeout(() => {
+          if (chrome.exitCode === null) chrome.kill('SIGKILL');
+          done();
+        }, 2000);
+        chrome.once('exit', () => {
+          clearTimeout(timer);
+          done();
+        });
+      });
+    }
+  };
+  let cdp;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let text = '';
+      const timer = setTimeout(() => reject(new Error('Chromium did not start')), 20000);
+      chrome.stderr.on('data', (chunk) => {
+        text += chunk;
+        const match = text.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+      chrome.once('exit', () => {
+        clearTimeout(timer);
+        reject(new Error(`Chromium exited: ${text.trim().split('\n').slice(-3).join(' ')}`));
+      });
+    });
+    cdp = await connect(wsUrl, () => {
+      if (!closed && !chrome.killed && chrome.exitCode === null) chrome.kill('SIGTERM');
+    });
+  } catch (error) {
+    await terminate();
+    throw error;
+  }
   return {
-    async page() {
+    async page(baseOrigin) {
       const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
       const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-      return pageSession(cdp, sessionId);
+      return pageSession(cdp, sessionId, baseOrigin);
     },
-    close() {
-      cdp.close();
-      chrome.kill();
+    async close() {
+      if (closed) return;
+      closed = true;
+      try {
+        await Promise.race([cdp.send('Browser.close').catch(() => {}), sleep(1000)]);
+      } finally {
+        cdp.close();
+        await terminate();
+      }
     },
   };
 }
 
-function connect(url) {
+function connect(url, onClose) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url);
     let next = 1;
+    let opened = false;
     const waiting = new Map();
     const listeners = new Set();
+    const rejectPending = (message) => {
+      for (const { reject: failed } of waiting.values()) failed(new Error(message));
+      waiting.clear();
+    };
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
       if (message.id && waiting.has(message.id)) {
@@ -383,9 +464,18 @@ function connect(url) {
         for (const listener of listeners) listener(message);
       }
     });
-    socket.addEventListener('open', () =>
+    socket.addEventListener('close', () => {
+      rejectPending('Chromium DevTools WebSocket closed');
+      if (!opened) reject(new Error(`Chromium DevTools WebSocket closed before open: ${url}`));
+      onClose?.();
+    });
+    socket.addEventListener('open', () => {
+      opened = true;
       resolve({
         send(method, params = {}, sessionId) {
+          if (socket.readyState !== WebSocket.OPEN) {
+            return Promise.reject(new Error('Chromium DevTools WebSocket is not open'));
+          }
           const id = next++;
           socket.send(JSON.stringify({ id, method, params, sessionId }));
           return new Promise((done, failed) => waiting.set(id, { resolve: done, reject: failed }));
@@ -397,34 +487,35 @@ function connect(url) {
         close() {
           socket.close();
         },
-      }),
-    );
+      });
+    });
     socket.addEventListener('error', () => reject(new Error(`cannot reach Chromium at ${url}`)));
   });
 }
 
-async function pageSession(cdp, sessionId) {
+async function pageSession(cdp, sessionId, baseOrigin) {
   const send = (method, params) => cdp.send(method, params, sessionId);
   await send('Page.enable');
   await send('Network.enable');
   await send('Runtime.enable');
   const curator = curatorAnswers();
   const family = flag('family');
-  const patterns = [
-    { urlPattern: '*/api/*', requestStage: 'Request' },
-    { urlPattern: '*://*:2290/*', requestStage: 'Request' },
-  ];
+  const patterns = [{ urlPattern: '*', requestStage: 'Request' }];
   if (family) patterns.push({ urlPattern: '*/api/users/me', requestStage: 'Response' });
   await send('Fetch.enable', { patterns });
   const reads = new Set(['GET', 'HEAD', 'OPTIONS']);
-  const readOnlyPost = (url) => url.port !== '2290' && url.pathname.startsWith('/api/search/');
+  const isCuratorPort = (url) => url.port === '2290' || url.port === '2291';
+  const readOnlyPost = (url) => url.origin === baseOrigin && url.pathname.startsWith('/api/search/');
   cdp.on((message) => {
     if (message.sessionId !== sessionId || message.method !== 'Fetch.requestPaused') return;
     const params = message.params;
     const { requestId, request } = params;
-    const url = new URL(request.url);
     const handle = async () => {
+      const url = new URL(request.url);
       if (params.responseStatusCode !== undefined) {
+        if (params.responseStatusCode < 200 || params.responseStatusCode >= 300) {
+          return send('Fetch.continueResponse', { requestId });
+        }
         // --family: the signed-in account read as a family member's (not the server's admin)
         const { body, base64Encoded } = await send('Fetch.getResponseBody', { requestId });
         const user = JSON.parse(base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body);
@@ -437,12 +528,14 @@ async function pageSession(cdp, sessionId) {
           body: text.toString('base64'),
         });
       }
+      // Handle --curator mocked routes before the live write-guard so mock POSTs work offline without touching a server.
+      if (curator && isCuratorPort(url)) return answerCurator(send, params, curator);
       if (!flag('allow-writes') && !reads.has(request.method) && !(request.method === 'POST' && readOnlyPost(url))) {
         BLOCKED.push(`${request.method} ${url.host}${url.pathname}`);
         console.error(`  write blocked: ${request.method} ${url.host}${url.pathname}`);
         return send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
       }
-      const stubbed = STUBS && request.method === 'GET' && url.port !== '2290'
+      const stubbed = STUBS && request.method === 'GET' && url.origin === baseOrigin
         ? Object.entries(STUBS).find(([key]) => (url.pathname + url.search).startsWith(key))
         : undefined;
       if (stubbed) {
@@ -457,7 +550,6 @@ async function pageSession(cdp, sessionId) {
           body: body.toString('base64'),
         });
       }
-      if (curator && url.port === '2290') return answerCurator(send, params, curator);
       return send('Fetch.continueRequest', { requestId });
     };
     handle().catch((error) => {
@@ -925,6 +1017,15 @@ function compare(a, b) {
 
 // ---- helpers ----
 
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 function sheet(base, shots) {
   const byRoute = new Map();
   for (const shot of shots) {
@@ -933,10 +1034,10 @@ function sheet(base, shots) {
   }
   const sections = [...byRoute]
     .map(
-      ([route, list]) => `<section><h2>${route}</h2><div class="row">${list
+      ([route, list]) => `<section><h2>${escapeHtml(route)}</h2><div class="row">${list
         .map(
           (shot) =>
-            `<figure><a href="${shot.file}"><img src="${shot.file}" loading="lazy"></a><figcaption>${VIEWPORTS[shot.viewport].label} · ${shot.mode}</figcaption></figure>`,
+            `<figure><a href="${escapeHtml(shot.file)}"><img src="${escapeHtml(shot.file)}" loading="lazy"></a><figcaption>${escapeHtml(VIEWPORTS[shot.viewport].label)} · ${escapeHtml(shot.mode)}</figcaption></figure>`,
         )
         .join('')}</div></section>`,
     )
@@ -945,7 +1046,7 @@ function sheet(base, shots) {
 <style>body{margin:16px;font:13px/1.4 system-ui;background:#111;color:#ddd}h2{font-size:14px;margin:24px 0 8px}
 .row{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}figure{margin:0}img{max-height:360px;border:1px solid #333}
 figcaption{color:#999;margin-top:4px}</style>
-<h1 style="font-size:16px">${base} · ${new Date().toLocaleString()}</h1>
+<h1 style="font-size:16px">${escapeHtml(base)} · ${escapeHtml(new Date().toLocaleString())}</h1>
 ${sections}`;
 }
 
@@ -992,13 +1093,65 @@ async function answerCurator(send, { requestId, request }, { dir, routes }) {
     return send('Fetch.fulfillRequest', {
       requestId,
       responseCode: 204,
-      responseHeaders: [...cors, { name: 'access-control-allow-headers', value: 'content-type' }],
+      responseHeaders: [
+        ...cors,
+        { name: 'access-control-allow-methods', value: 'GET, POST, PUT, PATCH, DELETE, OPTIONS' },
+        { name: 'access-control-allow-headers', value: 'content-type' },
+      ],
     });
   }
   const route = routes.find(({ pattern }) => pattern.test(url.pathname));
   // "@hold": the request is left waiting, so the page shows its loading state for as long as the shot needs
   if (route?.answer === '@hold') return;
-  const file = typeof route?.answer === 'string' && route.answer.startsWith('@') ? join(dir, route.answer.slice(1)) : null;
+  let file = null;
+  if (typeof route?.answer === 'string' && route.answer.startsWith('@')) {
+    const rootDir = resolve(dir);
+    const rootPrefix = rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`;
+    const candidate = resolve(rootDir, route.answer.slice(1));
+    if (candidate === rootDir || !candidate.startsWith(rootPrefix)) {
+      const denied = Buffer.from('{"detail":"forbidden path"}');
+      return send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: 403,
+        responseHeaders: [
+          ...cors,
+          { name: 'content-type', value: 'application/json' },
+          { name: 'content-length', value: String(denied.length) },
+        ],
+        body: denied.toString('base64'),
+      });
+    }
+    if (!existsSync(candidate)) {
+      const missing = Buffer.from('{"detail":"file not found"}');
+      return send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: 404,
+        responseHeaders: [
+          ...cors,
+          { name: 'content-type', value: 'application/json' },
+          { name: 'content-length', value: String(missing.length) },
+        ],
+        body: missing.toString('base64'),
+      });
+    }
+    const realRoot = realpathSync(rootDir);
+    const realPrefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
+    const realCandidate = realpathSync(candidate);
+    if (realCandidate === realRoot || !realCandidate.startsWith(realPrefix)) {
+      const denied = Buffer.from('{"detail":"forbidden path"}');
+      return send('Fetch.fulfillRequest', {
+        requestId,
+        responseCode: 403,
+        responseHeaders: [
+          ...cors,
+          { name: 'content-type', value: 'application/json' },
+          { name: 'content-length', value: String(denied.length) },
+        ],
+        body: denied.toString('base64'),
+      });
+    }
+    file = realCandidate;
+  }
   let body = route ? (file ? readFileSync(file) : Buffer.from(JSON.stringify(route.answer))) : Buffer.from('{"detail":"not in --curator"}');
   const headers = [
     ...cors,

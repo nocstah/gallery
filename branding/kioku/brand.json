@@ -381,8 +381,7 @@
       { "token": "Immich", "near": "\"[A-Za-z0-9+/]{6}\":\\[", "why": "FUTO Backups' own pages (@futo-org/backups-orchestrator-ui, installed in the image, out of a source rewrite's reach), shown only once the admin turns on the backups beta (backup.beta, off by default): FUTO's product, built for the Immich server it backs up; its lingui catalog, an entry being \"<6-character id>\":[…]" },
       { "token": "Immich", "near": "(?:[\\w$]\\(\\)|[\\w$])`[^`]*(?<![A-Za-z])Immich(?![A-Za-z])", "why": "FUTO Backups' own pages (@futo-org/backups-orchestrator-ui, installed in the image, out of a source rewrite's reach), shown only once the admin turns on the backups beta (backup.beta, off by default): FUTO's product, built for the Immich server it backs up; its lingui text macros, a tagged template (t`…`), a form Kioku's own text never takes" },
       { "token": "Immich", "near": "name\\.includes\\(`Immich`\\)|\\{name:`Immich`,worm:", "why": "FUTO Backups' own pages (@futo-org/backups-orchestrator-ui, installed in the image, out of a source rewrite's reach), shown only once the admin turns on the backups beta (backup.beta, off by default): FUTO's product, built for the Immich server it backs up; the backup repository it makes and looks for by that name" },
-      { "token": "Gallery", "near": "/\\* Gallery theme:", "why": "a comment heading a theme's generated CSS, never shown" },
-      { "file": "^web/\\.well-known/security\\.txt$", "why": "the server software's security contact, Noodle's" }
+      { "file": "^(?:vault-)?web/\\.well-known/security\\.txt$", "why": "the server software's security contact, Noodle's" }
     ],
     "surfaces": [
       "web/static/manifest.json",
