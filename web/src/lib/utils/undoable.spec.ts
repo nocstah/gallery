@@ -177,4 +177,42 @@ describe('undo history', () => {
       expect(undoManager.entries).toHaveLength(0);
     });
   });
+
+  describe('AuthLogout isolation', () => {
+    it('clears pending entries on AuthLogout so User B cannot execute User A closures', async () => {
+      const closure = vi.fn().mockResolvedValue('Done');
+      undoManager.record('User A action', closure);
+      expect(undoManager.entries).toHaveLength(1);
+
+      eventManager.emit('AuthLogout');
+
+      expect(undoManager.entries).toEqual([]);
+      await undoManager.undo();
+      expect(closure).not.toHaveBeenCalled();
+    });
+
+    it('drops queued undos and ignores stale in-flight failure after AuthLogout', async () => {
+      let rejectFirst!: (error: Error) => void;
+      const first = vi.fn(() => new Promise<string>((_, reject) => (rejectFirst = reject)));
+      const second = vi.fn().mockResolvedValue('Second');
+      const id1 = undoManager.record('First', first);
+      const id2 = undoManager.record('Second', second);
+
+      const p1 = undoManager.undo(id1);
+      const p2 = undoManager.undo(id2);
+      await vi.waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+      expect(undoManager.busy).toBe(true);
+
+      eventManager.emit('AuthLogout');
+      expect(undoManager.entries).toEqual([]);
+      expect(undoManager.busy).toBe(false);
+
+      rejectFirst(new Error('stale failure'));
+      await Promise.all([p1, p2]);
+
+      expect(second).not.toHaveBeenCalled();
+      expect(undoManager.entries).toEqual([]);
+      expect(undoManager.busy).toBe(false);
+    });
+  });
 });

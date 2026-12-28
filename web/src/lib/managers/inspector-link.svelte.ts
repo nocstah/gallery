@@ -1,6 +1,8 @@
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
-import { AssetTypeEnum, type AssetResponseDto } from '@immich/sdk';
+import { AssetTypeEnum, AssetVisibility, type AssetResponseDto } from '@immich/sdk';
 
 // Local Omarchy layer: the inspector, a second window (on the owner's portrait Dell, beside the AORUS that holds the
 // grid) that shows the photo the main window points at, large, with its details (routes/inspector). The two windows
@@ -55,17 +57,22 @@ export type InspectorShownPick = Exclude<InspectorPick, { kind: 'none' }>;
 
 export type InspectorMessage =
   /** an inspector is there (when it opens, then every heartbeat); a main window answers a new one with its state */
-  | { type: 'hello'; inspector: string }
+  | { type: 'hello'; inspector: string; userId?: string | null }
   | { type: 'bye'; inspector: string }
   /** an inspector asks one main window (`to`) to go to a page of its own */
-  | { type: 'navigate'; inspector: string; to: string; url: string; nonce: string }
+  | { type: 'navigate'; inspector: string; to: string; url: string; nonce: string; userId?: string | null }
   /** a main window's pick; `at` is when it last changed, so the most recently used window wins */
-  | { type: 'state'; source: string; at: number; pick: InspectorPick }
+  | { type: 'state'; source: string; at: number; pick: InspectorPick; userId: string | null }
   | { type: 'navigated'; source: string; to: string; nonce: string }
+  /** a main window clears the inspector (locked session, sign-out, account change) */
+  | { type: 'clear'; source?: string }
   /** a main window closes the inspectors (Shift+I again, the View menu's switch) */
   | { type: 'close' };
 
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}${Math.random().toString(36)}`;
+
+const currentUserId = (): string | null =>
+  authManager.authenticated && !authManager.isSharedLink ? authManager.user.id : null;
 
 export const subjectOfTimelineAsset = (asset: TimelineAsset): InspectorSubject => ({
   id: asset.id,
@@ -84,8 +91,25 @@ export const subjectOfAsset = (asset: AssetResponseDto): InspectorSubject => ({
 const pickKey = (pick: InspectorPick) =>
   pick.kind === 'none' ? 'none' : `${pick.kind}:${pick.subject.id}:${pick.kind === 'selection' ? pick.count : ''}`;
 
-/** A path inside Gallery (never another origin, never a script URL). */
-export const isGalleryPath = (url: string) => url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
+const CONTROL_CHARS = /\p{Cc}/u;
+
+/** A path inside Gallery (never another origin, never a script URL, never control characters). */
+export const isGalleryPath = (url: string): boolean => {
+  if (!url || CONTROL_CHARS.test(url)) {
+    return false;
+  }
+  if (!url.startsWith('/') || url.startsWith('//') || url.startsWith('/\\')) {
+    return false;
+  }
+  try {
+    const base =
+      typeof location === 'undefined' || location.origin === 'null' ? 'https://gallery.invalid' : location.origin;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- ephemeral URL parse, not reactive state
+    return new URL(url, base).origin === base;
+  } catch {
+    return false;
+  }
+};
 
 type Pointed = TimelineAsset | InspectorSubject;
 const asSubject = (pointed: Pointed): InspectorSubject =>
@@ -100,6 +124,8 @@ export type InspectorFeedOptions = {
   navigate?: (url: string) => void;
   channel?: () => BroadcastChannel;
   timing?: Partial<InspectorTiming>;
+  /** the signed-in account id attached to state messages (defaults to authManager) */
+  userId?: () => string | null;
 };
 
 /**
@@ -115,7 +141,9 @@ export class InspectorFeed {
 
   #options: InspectorFeedOptions = {};
   #timing: InspectorTiming = INSPECTOR_TIMING;
+  #userId: () => string | null = currentUserId;
   #channel?: BroadcastChannel;
+  #offEvents?: () => void;
   // the inspectors heard from and when: bookkeeping, nothing on screen follows it (listening does)
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   #inspectors = new Map<string, number>();
@@ -132,24 +160,50 @@ export class InspectorFeed {
     this.stop();
     this.#options = options;
     this.#timing = { ...INSPECTOR_TIMING, ...options.timing };
+    this.#userId = options.userId ?? currentUserId;
     this.#channel = options.channel?.() ?? new BroadcastChannel(INSPECTOR_CHANNEL);
     this.#channel.addEventListener('message', this.#onMessage);
+    this.#offEvents = eventManager.on({
+      SessionLocked: () => this.clear(),
+      AuthLogout: () => {
+        this.clear();
+        this.close();
+      },
+    });
   }
 
   stop() {
+    this.#offEvents?.();
+    this.#offEvents = undefined;
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#pointed = undefined;
     this.#candidate = undefined;
     this.#channel?.removeEventListener('message', this.#onMessage);
     this.#channel?.close();
     this.#channel = undefined;
     this.#inspectors.clear();
     this.#said = '';
+    this.#changedAt = 0;
     this.listening = false;
+  }
+
+  /** Forget any remembered photo and tell open inspectors to clear what they show. */
+  clear() {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#pointed = undefined;
+    this.#candidate = undefined;
+    this.#said = '';
+    this.#changedAt = 0;
+    this.#post({ type: 'clear', source: this.source });
   }
 
   /** A photo came under the pointer or took the keyboard focus. */
   point(asset: TimelineAsset) {
+    if (asset.visibility === AssetVisibility.Locked) {
+      return;
+    }
     this.#changedAt = Date.now();
     if (!this.listening) {
       // nobody to tell: just remember it, so an inspector opened now starts on it
@@ -246,7 +300,13 @@ export class InspectorFeed {
       return;
     }
     this.#said = key;
-    this.#post({ type: 'state', source: this.source, at: this.#changedAt || Date.now(), pick });
+    this.#post({
+      type: 'state',
+      source: this.source,
+      at: this.#changedAt || Date.now(),
+      pick,
+      userId: this.#userId(),
+    });
   }
 
   /** Whether any inspector is still there; one not heard from within `aliveMs` is gone. */
@@ -277,6 +337,10 @@ export class InspectorFeed {
     const message = event.data;
     switch (message?.type) {
       case 'hello': {
+        if (message.userId !== undefined && message.userId !== this.#userId()) {
+          this.#post({ type: 'clear', source: this.source });
+          return;
+        }
         const seen = this.#inspectors.get(message.inspector);
         const known = seen !== undefined && Date.now() - seen <= this.#timing.aliveMs;
         this.#inspectors.set(message.inspector, Date.now());
@@ -294,7 +358,11 @@ export class InspectorFeed {
         break;
       }
       case 'navigate': {
-        if (message.to !== this.source || !isGalleryPath(message.url)) {
+        if (
+          message.to !== this.source ||
+          !isGalleryPath(message.url) ||
+          (message.userId !== undefined && message.userId !== this.#userId())
+        ) {
           return;
         }
         this.#options.navigate?.(message.url);
@@ -317,6 +385,10 @@ export type InspectorFollowerOptions = {
   timing?: Partial<InspectorTiming>;
   /** a main window closed the inspector */
   onClose?: () => void;
+  /** a main window cleared the inspector (locked session, sign-out, account mismatch) */
+  onClear?: () => void;
+  /** the signed-in account id expected on incoming state messages (defaults to authManager) */
+  userId?: () => string | null;
 };
 
 /**
@@ -333,6 +405,8 @@ export class InspectorFollower {
   #timing: InspectorTiming = INSPECTOR_TIMING;
   #heartbeat?: ReturnType<typeof setInterval>;
   #onClose?: () => void;
+  #onClear?: () => void;
+  #userId: () => string | null = currentUserId;
   // the navigations waiting for their answer: bookkeeping, nothing on screen follows it
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   #waiting = new Map<string, () => void>();
@@ -341,11 +415,18 @@ export class InspectorFollower {
     this.stop();
     this.#timing = { ...INSPECTOR_TIMING, ...options.timing };
     this.#onClose = options.onClose;
+    this.#onClear = options.onClear;
+    this.#userId = options.userId ?? currentUserId;
     this.#channel = options.channel?.() ?? new BroadcastChannel(INSPECTOR_CHANNEL);
     this.#channel.addEventListener('message', this.#onMessage);
     this.#hello();
     this.#heartbeat = setInterval(() => this.#hello(), this.#timing.heartbeatMs);
     globalThis.document?.addEventListener('visibilitychange', this.#onVisibility);
+  }
+
+  /** Forget the latest received pick. */
+  clear() {
+    this.latest = undefined;
   }
 
   stop() {
@@ -382,12 +463,12 @@ export class InspectorFollower {
         this.#waiting.delete(nonce);
         resolve(true);
       });
-      this.#post({ type: 'navigate', inspector: this.id, to, url, nonce });
+      this.#post({ type: 'navigate', inspector: this.id, to, url, nonce, userId: this.#userId() });
     });
   }
 
   #hello() {
-    this.#post({ type: 'hello', inspector: this.id });
+    this.#post({ type: 'hello', inspector: this.id, userId: this.#userId() });
   }
 
   #post(message: InspectorMessage) {
@@ -406,6 +487,11 @@ export class InspectorFollower {
     const message = event.data;
     switch (message?.type) {
       case 'state': {
+        if (message.userId !== this.#userId()) {
+          this.latest = undefined;
+          this.#onClear?.();
+          return;
+        }
         // one window's messages arrive in the order it sent them; `at` only decides between two windows
         const { source, at, pick } = message;
         if (pick.kind !== 'none' && (!this.latest || source === this.latest.source || at >= this.latest.at)) {
@@ -419,7 +505,14 @@ export class InspectorFollower {
         }
         break;
       }
+      case 'clear': {
+        this.latest = undefined;
+        this.#onClear?.();
+        break;
+      }
       case 'close': {
+        this.latest = undefined;
+        this.#onClear?.();
         this.#onClose?.();
         break;
       }

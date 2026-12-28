@@ -4,7 +4,7 @@
   // month by month, and the local models Curator can use. While Curator answers, a quiet line says what is coming; if
   // it cannot, the line says so with Retry (PanelStatus).
   import PanelStatus from '#lib/components/curator/PanelStatus.svelte';
-  import { curator, type LibraryHealth } from '#lib/utils/curator.ts';
+  import { curator, safeInternalHref, type LibraryHealth } from '#lib/utils/curator.ts';
   import { onMount } from 'svelte';
   import { locale, t } from 'svelte-i18n';
 
@@ -52,8 +52,9 @@
           <span class="health-value">
             {typeof item.value === 'number' ? item.value.toLocaleString($locale ?? undefined) : (item.value ?? '–')}
           </span>
-          {#if item.link}
-            <a class="ws-inbox-link" href={item.link}>{$t('ai_inbox_health_open')}</a>
+          {const link = $derived(safeInternalHref(item.link))}
+          {#if link}
+            <a class="ws-inbox-link" href={link}>{$t('ai_inbox_health_open')}</a>
           {:else}
             <span></span>
           {/if}
@@ -67,8 +68,8 @@
     <ul class="health-faces">
       {#each report.people_unnamed as person (person.id)}
         <li>
-          <a href="/people/{person.id}">
-            <img src="/api/people/{person.id}/thumbnail" alt="" loading="lazy" />
+          <a href="/people/{encodeURIComponent(person.id)}">
+            <img src="/api/people/{encodeURIComponent(person.id)}/thumbnail" alt="" loading="lazy" />
             <span class="ws-inbox-meta">{person.faces}</span>
           </a>
         </li>

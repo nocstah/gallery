@@ -572,11 +572,11 @@ describe('CollectionPickerModal — the last album', () => {
   ];
 
   afterEach(() => {
-    localStorage.removeItem('gallery.lastAlbum');
+    localStorage.removeItem('gallery.lastAlbum.v2.me');
   });
 
   it('leads the Recent rows and is the caret’s row, so Enter adds to it', async () => {
-    localStorage.setItem('gallery.lastAlbum', 'a2');
+    localStorage.setItem('gallery.lastAlbum.v2.me', 'a2');
     sdkMock.getAllAlbums.mockResolvedValue(albums());
     const onClose = vi.fn();
     render(CollectionPickerModal, { assetCount: 2, onClose });
@@ -592,7 +592,7 @@ describe('CollectionPickerModal — the last album', () => {
   });
 
   it('keeps today’s picker when the last album is gone: no caret, Enter does nothing', async () => {
-    localStorage.setItem('gallery.lastAlbum', 'deleted');
+    localStorage.setItem('gallery.lastAlbum.v2.me', 'deleted');
     sdkMock.getAllAlbums.mockResolvedValue(albums());
     const onClose = vi.fn();
     render(CollectionPickerModal, { assetCount: 2, onClose });
@@ -604,7 +604,7 @@ describe('CollectionPickerModal — the last album', () => {
   });
 
   it('holds an Enter pressed while the albums load, then adds to the last album', async () => {
-    localStorage.setItem('gallery.lastAlbum', 'a2');
+    localStorage.setItem('gallery.lastAlbum.v2.me', 'a2');
     let loaded!: (value: AlbumResponseDto[]) => void;
     sdkMock.getAllAlbums.mockReturnValue(new Promise((resolve) => (loaded = resolve)) as never);
     const onClose = vi.fn();

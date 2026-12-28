@@ -446,6 +446,10 @@ describe('cmd:clear_recents', () => {
     mockUser.current = { id: 'test-user' };
   });
 
+  afterEach(() => {
+    mockUser.current = { id: 'test-user' };
+  });
+
   it('clears recents when user is logged in', async () => {
     const key = 'cmdk.recent:test-user';
     localStorage.setItem(key, JSON.stringify([{ kind: 'query', id: 'query:a', text: 'a', lastUsed: 1 }]));

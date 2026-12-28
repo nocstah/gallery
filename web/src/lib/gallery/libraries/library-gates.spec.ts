@@ -178,6 +178,53 @@ describe("the pages of Main's services", () => {
     await expect(notInThisLibrary(at('/albums'))).resolves.toBeUndefined();
   });
 
+  it('blocks percent-encoded paths, repeated slashes, dot-segments, malformed encoding, and matching route ids', async () => {
+    await inSecond();
+    for (const route of [
+      '/%69nbox',
+      '/%69nbox?tab=jobs',
+      '/%63hat',
+      '/%74odo',
+      '/utilities/%73lips',
+      '//inbox',
+      '/a/%2e%2e/villa',
+      '/%ZZ',
+      '/%E0%A4%A',
+    ]) {
+      expect(pageInThisLibrary(route), route).toBe(false);
+      await expect(notInThisLibrary(new URL(secondLibrary.url + route))).rejects.toMatchObject({
+        status: 307,
+        location: '/photos',
+      });
+    }
+    expect(pageInThisLibrary('/anything', '/(user)/inbox')).toBe(false);
+    expect(pageInThisLibrary('/anything', '/(user)/[special=special]')).toBe(false);
+    await expect(notInThisLibrary(at('/anything'), undefined, '/(user)/[special=special]')).rejects.toMatchObject({
+      status: 307,
+      location: '/photos',
+    });
+    expect(pageInThisLibrary('/photos', '/(user)/photos/[[assetId=id]]')).toBe(true);
+
+    // Malformed percent-encoding fails closed even in Main
+    resetLibraryContext();
+    await inMain();
+    expect(pageInThisLibrary('/%ZZ')).toBe(false);
+    await expect(notInThisLibrary(at('/%ZZ'))).rejects.toMatchObject({ status: 307, location: '/photos' });
+  });
+
+  it('fails closed on transient context load failures and retries on the next load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const flaky = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('starting', { status: 503 }))
+      .mockResolvedValueOnce(Response.json(libraryContextFile(mainLibrary)));
+
+    await expect(notInThisLibrary(at('/inbox'), flaky)).rejects.toMatchObject({ status: 307, location: '/photos' });
+    await expect(notInThisLibrary(at('/inbox'), flaky)).resolves.toBeUndefined();
+    expect(flaky).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
   it("waits for the context in the root load, and reads it only once (hooks.client's init reads it first)", async () => {
     const fetchMock = serving(libraryContextFile(secondLibrary));
     const first = loadLibraryContext(fetchMock);

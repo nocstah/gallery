@@ -1,3 +1,4 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { placeFaces } from '#lib/managers/place-faces.svelte.ts';
 import { PLACE_LOOK } from '#lib/utils/place-faces.ts';
 import { BRIGHT } from '#test/kioku/thumbhash.ts';
@@ -57,5 +58,25 @@ describe('placeFaces', () => {
     expect(searchAssets).toHaveBeenCalled();
     expect(placeFaces.get(portraits)).toBeNull();
     expect(placeFaces.get(offline)).toBeNull();
+  });
+
+  it('discards an in-flight lookup that settles after AuthLogout', async () => {
+    let resolveSearch!: (value: SearchResponseDto) => void;
+    vi.mocked(searchSmart).mockImplementationOnce(
+      () => new Promise<SearchResponseDto>((resolve) => (resolveSearch = resolve)),
+    );
+    const place = { city: 'SecretCity', country: 'Hiddenland' };
+
+    const settling = placeFaces.settle([place], 1000);
+    await vi.waitFor(() => expect(searchSmart).toHaveBeenCalledTimes(1));
+
+    eventManager.emit('AuthLogout');
+    await settling;
+
+    resolveSearch(found('secret-photo'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(placeFaces.get(place)).toBeUndefined();
   });
 });

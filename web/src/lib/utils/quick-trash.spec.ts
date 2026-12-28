@@ -5,9 +5,25 @@ import { quickTrash, quickTrashInAlbum, quickTrashTarget, takeOutOfAlbum } from 
 const mocks = vi.hoisted(() => ({
   deleteAssets: vi.fn(() => Promise.resolve()),
   trash: true,
+  authenticated: true,
+  isSharedLink: false,
+  userId: 'owner-1',
   removeAssetFromAlbum: vi.fn(),
   removedFromAlbumDone: vi.fn(),
   warning: vi.fn(),
+}));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({
+  authManager: {
+    get authenticated() {
+      return mocks.authenticated;
+    },
+    get isSharedLink() {
+      return mocks.isSharedLink;
+    },
+    get user() {
+      return { id: mocks.userId };
+    },
+  },
 }));
 vi.mock('#lib/utils/actions.ts', () => ({ deleteAssets: mocks.deleteAssets }));
 vi.mock('#lib/utils/undoable.ts', () => ({ removedFromAlbumDone: mocks.removedFromAlbumDone }));
@@ -45,13 +61,16 @@ const press = (target: Element, init: MouseEventInit) => {
   return event;
 };
 
-const asset = { id: 'a1', isTrashed: false } as TimelineAsset;
+const asset = { id: 'a1', ownerId: 'owner-1', isTrashed: false } as TimelineAsset;
 
 describe('quick trash', () => {
   beforeEach(() => {
     document.body.replaceChildren();
     mocks.deleteAssets.mockClear();
     mocks.trash = true;
+    mocks.authenticated = true;
+    mocks.isSharedLink = false;
+    mocks.userId = 'owner-1';
   });
 
   it('finds the tile under a Shift + middle-click', () => {
@@ -87,6 +106,23 @@ describe('quick trash', () => {
     expect(mocks.deleteAssets).not.toHaveBeenCalled();
   });
 
+  it('refuses to trash another user’s photo, when signed out, or on a shared link', () => {
+    const foreign = { ...asset, ownerId: 'other-user' } as TimelineAsset;
+    const event = press(tileImage(), { button: 1, shiftKey: true });
+    quickTrash(event, () => foreign, vi.fn());
+    expect(event.defaultPrevented).toBe(true);
+    expect(mocks.deleteAssets).not.toHaveBeenCalled();
+
+    mocks.authenticated = false;
+    quickTrash(press(tileImage(), { button: 1, shiftKey: true }), () => asset, vi.fn());
+    expect(mocks.deleteAssets).not.toHaveBeenCalled();
+
+    mocks.authenticated = true;
+    mocks.isSharedLink = true;
+    quickTrash(press(tileImage(), { button: 1, shiftKey: true }), () => asset, vi.fn());
+    expect(mocks.deleteAssets).not.toHaveBeenCalled();
+  });
+
   it('leaves a tile this grid does not hold to the browser', () => {
     const event = press(tileImage(), { button: 1, shiftKey: true });
     quickTrash(event, () => undefined, vi.fn());
@@ -116,6 +152,19 @@ describe('quick trash', () => {
         quickTrash(event, () => asset, vi.fn());
         expect(mocks.deleteAssets).not.toHaveBeenCalled();
         expect(event.defaultPrevented).toBe(true);
+      } finally {
+        leave();
+      }
+    });
+
+    it('still allows taking another member’s photo out of an album when the album allows it', () => {
+      const foreign = { ...asset, ownerId: 'other-user' } as TimelineAsset;
+      const takeOut = vi.fn(() => Promise.resolve());
+      const leave = quickTrashInAlbum(takeOut);
+      try {
+        quickTrash(press(tileImage(), { button: 1, shiftKey: true }), () => foreign, vi.fn());
+        expect(takeOut).toHaveBeenCalledWith(foreign);
+        expect(mocks.deleteAssets).not.toHaveBeenCalled();
       } finally {
         leave();
       }

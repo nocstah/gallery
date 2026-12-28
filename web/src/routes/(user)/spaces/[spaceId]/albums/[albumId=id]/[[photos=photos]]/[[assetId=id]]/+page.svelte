@@ -62,6 +62,7 @@
   import { handleError } from '#lib/utils/handle-error.ts';
   import { isSpaceAlbumRoute } from '#lib/utils/navigation.ts';
   import { handlePhotosRemoveFilter } from '#lib/utils/photos-filter-options.ts';
+  import { quickTrashInAlbum, takeOutOfAlbum } from '#lib/utils/quick-trash.ts';
   import {
     removeSearchResults,
     selectAllSearchResults,
@@ -208,6 +209,26 @@
     ),
   );
   const canManage = $derived(isSpaceEditor || isAlbumEditor);
+
+  // Local Omarchy layer: Shift + middle-click on a photo here takes it out of this album only, like Delete in a Mac
+  // Photos album (utils/quick-trash); viewers cannot remove photos and the gesture never trashes from the library.
+  // The Add photos picker shows the library or space pool instead.
+  $effect(() => {
+    if (mode !== 'browse') {
+      return;
+    }
+    const albumId = album.id;
+    return quickTrashInAlbum(
+      canManage
+        ? async (asset) => {
+            const removed = await takeOutOfAlbum(albumId, [asset.id]);
+            if (removed.length > 0 && showSearchResults) {
+              removeSearchResults(searchResults, removed);
+            }
+          }
+        : undefined,
+    );
+  });
 
   // Match the regular album flow: an abandoned empty + unnamed album (created here and left without a
   // title or any photos) is cleaned up on navigate-away. Deleting it also drops the shared_space_album

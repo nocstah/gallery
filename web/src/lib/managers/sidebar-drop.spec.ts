@@ -1,3 +1,4 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
   EDGE,
   LEAVE_MS,
@@ -259,5 +260,20 @@ describe('sidebar drop: over the sidebar', () => {
     expect(sidebarDrop.arrived).toBe('new');
     vi.advanceTimersByTime(1000);
     expect(sidebarDrop.arrived).toBeUndefined();
+  });
+
+  it('resets active drag, spring timers, opened folders, and arrived highlight on AuthLogout', () => {
+    const { head, spring } = folder();
+    sidebarDrop.begin(carry());
+    sidebarDrop.hover([head]);
+    vi.advanceTimersByTime(SPRING_MS);
+    sidebarDrop.arrive('album-a', 2000);
+
+    eventManager.emit('AuthLogout');
+
+    expect(sidebarDrop.carrying).toBeUndefined();
+    expect(sidebarDrop.target).toBeUndefined();
+    expect(sidebarDrop.arrived).toBeUndefined();
+    expect(spring.close).toHaveBeenCalledTimes(1);
   });
 });

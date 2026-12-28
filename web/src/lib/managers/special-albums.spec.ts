@@ -1,5 +1,6 @@
 import '#lib/gallery/__mocks__/sdk.mock.ts';
 import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
   offeredSpecialAlbums,
   planDone,
@@ -143,5 +144,76 @@ describe('resolveSpecialAlbums', () => {
     expect(sdkMock.getAllAlbums).toHaveBeenCalledTimes(3);
     expect(todoManager.count).toBe(36);
     expect(villaManager.isAlbum('Villa-album')).toBe(true);
+  });
+
+  it('resets cached special album ids and counts on AuthLogout and ignores stale lookups', async () => {
+    let resolveLookup!: (albums: never) => void;
+    sdkMock.getAllAlbums.mockReset();
+    sdkMock.getAllAlbums.mockReturnValueOnce(new Promise((resolve) => (resolveLookup = resolve)) as never);
+
+    const pending = todoManager.lookUp();
+    eventManager.emit('AuthLogout');
+
+    expect(todoManager.albumId).toBeUndefined();
+    expect(todoManager.count).toBeUndefined();
+    expect(villaManager.albumId).toBeUndefined();
+    expect(qrManager.albumId).toBeUndefined();
+
+    resolveLookup([{ id: 'stale-todo', assetCount: 9 }] as never);
+    await pending;
+
+    expect(todoManager.albumId).toBeUndefined();
+    expect(todoManager.count).toBeUndefined();
+  });
+});
+
+describe('ownership enforcement in move() and done() (M4)', () => {
+  beforeEach(() => {
+    eventManager.emit('AuthLogout');
+    vi.clearAllMocks();
+    auth.authManager.authenticated = true;
+    auth.authManager.user = { isAdmin: true, id: 'me' };
+  });
+
+  it('refuses to move someone else’s photo even when visibility is already present', async () => {
+    await expect(
+      todoManager.move([{ id: 'foreign', visibility: AssetVisibility.Timeline, ownerId: 'partner' }], { quiet: true }),
+    ).resolves.toBeUndefined();
+
+    expect(sdkMock.getAssetInfo).not.toHaveBeenCalled();
+    expect(sdkMock.addAssetsToAlbum).not.toHaveBeenCalled();
+    expect(sdkMock.updateAssets).not.toHaveBeenCalled();
+  });
+
+  it('verifies ownership via getAssetInfo when visibility is present without ownerId', async () => {
+    sdkMock.getAssetInfo.mockResolvedValue({
+      id: 'foreign',
+      ownerId: 'partner',
+      visibility: AssetVisibility.Timeline,
+    } as never);
+
+    await expect(
+      todoManager.move([{ id: 'foreign', visibility: AssetVisibility.Timeline }], { quiet: true }),
+    ).resolves.toBeUndefined();
+
+    expect(sdkMock.getAssetInfo).toHaveBeenCalledWith({ id: 'foreign' });
+    expect(sdkMock.addAssetsToAlbum).not.toHaveBeenCalled();
+  });
+
+  it('refuses to mutate someone else’s photo in done() and respects offered()', async () => {
+    await expect(
+      todoManager.done([{ id: 'foreign', visibility: AssetVisibility.Archive, ownerId: 'partner' }]),
+    ).resolves.toBeUndefined();
+
+    expect(sdkMock.removeAssetFromAlbum).not.toHaveBeenCalled();
+    expect(sdkMock.untagAssets).not.toHaveBeenCalled();
+    expect(sdkMock.updateAssets).not.toHaveBeenCalled();
+
+    auth.authManager.user = { isAdmin: false, id: 'family' };
+    await expect(
+      villaManager.done([{ id: 'mine', visibility: AssetVisibility.Archive, ownerId: 'family' }]),
+    ).resolves.toBeUndefined();
+    expect(sdkMock.getAllAlbums).not.toHaveBeenCalled();
+    expect(sdkMock.removeAssetFromAlbum).not.toHaveBeenCalled();
   });
 });

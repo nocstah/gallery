@@ -12,6 +12,7 @@
   import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
   import { workspaceGap } from '#lib/managers/VirtualScrollManager/VirtualScrollManager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import {
     InspectorFollower,
@@ -31,7 +32,13 @@
   import { getAltText } from '#lib/utils/thumbnail-util.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { weekYearDays, type WeekYear } from '#lib/utils/week-across-years.ts';
-  import { AssetMediaSize, AssetTypeEnum, type AlbumResponseDto, type PersonResponseDto } from '@immich/sdk';
+  import {
+    AssetMediaSize,
+    AssetTypeEnum,
+    AssetVisibility,
+    type AlbumResponseDto,
+    type PersonResponseDto,
+  } from '@immich/sdk';
   import { Icon } from '@immich/ui';
   import { mdiImageBrokenVariant, mdiMapMarkerOutline, mdiPlay } from '@mdi/js';
   import { DateTime } from 'luxon';
@@ -76,12 +83,53 @@
   const days = new InspectorDayLoader();
   const acrossYears = new InspectorYearsLoader();
 
-  // a main window closes the inspector (Shift+I again): a window opened by a script may close itself
-  const follow = () => follower.start({ onClose: () => window.close() });
+  let cleared = $state(false);
+
+  const wipe = () => {
+    generation++;
+    wantedId = undefined;
+    cleared = true;
+    loader.clear();
+    days.clear();
+    acrossYears.clear();
+    stories.clear();
+    follower.clear();
+    chosen = undefined;
+    shown = undefined;
+    loadedUrl = '';
+    failedUrl = '';
+    playing = false;
+    story = undefined;
+    day = undefined;
+    dayFailed = undefined;
+    anchor = undefined;
+    years = undefined;
+    sharper = new Set();
+  };
+
+  // a main window closes the inspector (Shift+I again): a window opened by a script may close itself; wiping first
+  // ensures nothing lingers if the browser refuses window.close()
+  const follow = () =>
+    follower.start({
+      onClear: () => wipe(),
+      onClose: () => {
+        wipe();
+        window.close();
+      },
+    });
   onMount(() => {
     follow();
+    const offEvents = eventManager.on({
+      SessionLocked: () => wipe(),
+      AuthLogout: () => {
+        wipe();
+        follower.stop();
+      },
+    });
     return () => {
+      offEvents();
       follower.stop();
+      loader.cancel();
       days.cancel();
       acrossYears.cancel();
     };
@@ -97,9 +145,12 @@
   /** a photo chosen here is on screen, or on its way */
   const choosing = $derived(!!chosen && chosen.over === latestKey(follower.latest));
   const subject = $derived<InspectorSubject | undefined>(
-    choosing && chosen
-      ? chosen.subject
-      : (pick?.subject ?? (assetId ? { id: assetId, thumbhash: null, ratio: null, video: false } : undefined)),
+    !authManager.authenticated || authManager.isSharedLink
+      ? undefined
+      : choosing && chosen
+        ? chosen.subject
+        : (pick?.subject ??
+          (!cleared && assetId ? { id: assetId, thumbhash: null, ratio: null, video: false } : undefined)),
   );
 
   type Shown = { details: InspectorDetails; url: string };
@@ -131,8 +182,11 @@
     let image = next.thumbhash ? preload(previewUrlOf(next.id, next.thumbhash)) : undefined;
     try {
       const details = await loader.load(next.id);
-      if (!details || mine !== generation) {
+      if (!details || details.asset.visibility === AssetVisibility.Locked || mine !== generation) {
         image?.cancel();
+        if (mine === generation) {
+          wantedId = shown?.details.asset.id;
+        }
         return;
       }
       const url = previewUrlOf(details.asset.id, details.asset.thumbhash);
@@ -149,6 +203,7 @@
         return;
       }
       playing = false;
+      failedUrl = '';
       if (decoded) {
         loadedUrl = url;
       }
@@ -495,7 +550,10 @@
               src={url}
               alt={$getAltText(toTimelineAsset(asset))}
               draggable="false"
-              onload={() => (loadedUrl = url)}
+              onload={() => {
+                loadedUrl = url;
+                failedUrl = '';
+              }}
               onerror={() => (failedUrl = url)}
             />
           {/key}

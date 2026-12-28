@@ -1,6 +1,7 @@
 import Inspector from '#lib/components/inspector/Inspector.svelte';
 import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
-import { InspectorFeed } from '#lib/managers/inspector-link.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { INSPECTOR_CHANNEL, InspectorFeed, type InspectorMessage } from '#lib/managers/inspector-link.svelte.ts';
 import { albumFactory } from '#test/kioku/factories/album-factory.ts';
 import { assetFactory, timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { SECOND_CURATOR_FEATURES, secondOffering, serving } from '#test/kioku/factories/library-context-factory.ts';
@@ -342,5 +343,66 @@ describe('Inspector', () => {
     feed.stop();
     render(Inspector, { assetId: asset.id });
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('2009');
+  });
+
+  it('never displays a locked photo even when opened directly by ?asset=', async () => {
+    feed.stop();
+    const locked = assetFactory.build({ ...asset, id: 'locked-asset-id', visibility: AssetVisibility.Locked });
+    sdkMock.getAssetInfo.mockResolvedValueOnce(locked);
+    render(Inspector, { assetId: locked.id });
+
+    await waitFor(() => expect(sdkMock.getAssetInfo).toHaveBeenCalledWith({ id: locked.id }, expect.anything()));
+    expect(screen.getByText('inspector_point_at_photo')).toBeInTheDocument();
+    expect(screen.queryByText('IMG_0001.JPG')).not.toBeInTheDocument();
+  });
+
+  it('wipes displayed photo and cached details on SessionLocked, AuthLogout, clear, and userId mismatch', async () => {
+    render(Inspector, {});
+    await pointAtThePhoto();
+    expect(screen.getByText('IMG_0001.JPG')).toBeInTheDocument();
+    expect(sdkMock.getAssetInfo).toHaveBeenCalledTimes(1);
+
+    // SessionLocked wipes screen and cache
+    eventManager.emit('SessionLocked');
+    await waitFor(() => expect(screen.getByText('inspector_point_at_photo')).toBeInTheDocument());
+
+    // Pointing at the same asset again must re-fetch (cache was wiped)
+    feed.point(timelineAssetFactory.build({ id: asset.id, thumbhash: null, ratio: 4 / 3, isVideo: false }));
+    await screen.findByText('IMG_0001.JPG');
+    expect(sdkMock.getAssetInfo).toHaveBeenCalledTimes(2);
+
+    // A state message from another account wipes the screen
+    const spyChannel = new BroadcastChannel(INSPECTOR_CHANNEL);
+    try {
+      spyChannel.postMessage({
+        type: 'state',
+        source: 'other-account-window',
+        at: Date.now() + 5000,
+        pick: { kind: 'pointer', subject: { id: later.id, thumbhash: null, ratio: 4 / 3, video: false } },
+        userId: 'other-user',
+      } satisfies InspectorMessage);
+      await waitFor(() => expect(screen.getByText('inspector_point_at_photo')).toBeInTheDocument());
+    } finally {
+      spyChannel.close();
+    }
+  });
+
+  it('resets failedUrl when switching to another photo and back', async () => {
+    render(Inspector, {});
+    await pointAtThePhoto();
+
+    const firstImg = screen.getByRole('img', { name: /./ });
+    await fireEvent.error(firstImg);
+    expect(await screen.findByText('error_loading_image')).toBeInTheDocument();
+
+    // Switch to another photo
+    feed.point(timelineAssetFactory.build({ id: later.id, thumbhash: null, ratio: 4 / 3, isVideo: false }));
+    await screen.findByText('IMG_0002.JPG');
+    expect(screen.queryByText('error_loading_image')).not.toBeInTheDocument();
+
+    // Return to the first photo: should retry the <img> instead of staying permanently broken
+    feed.point(timelineAssetFactory.build({ id: asset.id, thumbhash: null, ratio: 4 / 3, isVideo: false }));
+    await screen.findByText('IMG_0001.JPG');
+    expect(screen.queryByText('error_loading_image')).not.toBeInTheDocument();
   });
 });

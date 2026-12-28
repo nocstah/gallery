@@ -29,9 +29,12 @@ vi.mock('@immich/ui', async (importOriginal) => ({
 // a manager of its own for each test (it is a singleton that remembers asking Curator), with the dialog it shows
 const fresh = async () => {
   vi.resetModules();
-  const manager = await import('./photo-book-manager.svelte');
-  const { default: PhotoBookModal } = await import('#lib/modals/PhotoBookModal.svelte');
-  return { ...manager, PhotoBookModal };
+  const [manager, { default: PhotoBookModal }, { eventManager }] = await Promise.all([
+    import('./photo-book-manager.svelte'),
+    import('#lib/modals/PhotoBookModal.svelte'),
+    import('#lib/managers/event-manager.svelte.ts'),
+  ]);
+  return { ...manager, PhotoBookModal, eventManager };
 };
 
 const result: BookResult = {
@@ -267,6 +270,25 @@ describe('making a book', () => {
     ]);
     photoBooks.clearDone();
     expect(photoBooks.items.map((item) => item.key)).toEqual(['year:2024']);
+  });
+
+  it('clears items, resets availability, and aborts polling timers on AuthLogout', async () => {
+    curatorMock.kinds.mockResolvedValue([{ kind: 'book.make', title: 'Make a photo book', heavy: false }]);
+    curatorMock.makeBook.mockResolvedValue({ job: 41 });
+    curatorMock.book.mockResolvedValue(job({ status: 'running' }));
+    const { photoBooks, eventManager } = await fresh();
+    photoBooks.check();
+    await vi.waitFor(() => expect(photoBooks.available).toBe(true));
+
+    photoBooks.start({ album_id: 'album-1' }, { title: 'Vang Vieng', photos: 27 });
+    await vi.waitFor(() => expect(curatorMock.makeBook).toHaveBeenCalled());
+
+    eventManager.emit('AuthLogout');
+
+    expect(photoBooks.items).toEqual([]);
+    expect(photoBooks.available).toBe(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(curatorMock.book).not.toHaveBeenCalled();
   });
 });
 

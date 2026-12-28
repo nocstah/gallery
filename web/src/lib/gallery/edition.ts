@@ -51,14 +51,57 @@ const LEFT_OUT = [
   'auth/pin-prompt',
 ];
 
-export const leftOutOfVaults = (pathname: string): boolean => {
-  const path = pathname.split('/').filter(Boolean);
-  return LEFT_OUT.some((page) => page.split('/').every((part, index) => path[index] === part));
+const normalizeSegments = (segments: string[]): string[] => {
+  const normalized: string[] = [];
+  for (const segment of segments) {
+    if (segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      normalized.pop();
+      continue;
+    }
+    normalized.push(segment);
+  }
+  return normalized;
+};
+
+// Decode pathname identically to SvelteKit's decode_pathname (excluding %25), failing closed on malformed URI encoding.
+const decodePathSegments = (pathname: string): string[] | undefined => {
+  try {
+    const decoded = pathname
+      .split('%25')
+      .map((part) => decodeURI(part))
+      .join('%25');
+    return normalizeSegments(decoded.split('/').filter(Boolean));
+  } catch {
+    return undefined;
+  }
+};
+
+const routeSegments = (routeId: string | null | undefined): string[] =>
+  routeId
+    ? routeId.split('/').filter((segment) => segment.length > 0 && !(segment.startsWith('(') && segment.endsWith(')')))
+    : [];
+
+const matchesPage = (segments: readonly string[], page: string): boolean =>
+  page.split('/').every((part, index) => segments[index] === part);
+
+export const leftOutOfVaults = (pathname: string, routeId?: string | null): boolean => {
+  const path = decodePathSegments(pathname);
+  if (!path) {
+    return true;
+  }
+  if (LEFT_OUT.some((page) => matchesPage(path, page))) {
+    return true;
+  }
+  const route = routeSegments(routeId);
+  return route.length > 0 && LEFT_OUT.some((page) => matchesPage(route, page));
 };
 
 /** In the root layout's load: a vault's Gallery sends each page it leaves out to Photos. */
-export const notInVaults = (url: URL): void => {
-  if (vaultEdition() && leftOutOfVaults(url.pathname)) {
+export const notInVaults = (url: URL, routeId?: string | null): void => {
+  if (vaultEdition() && leftOutOfVaults(url.pathname, routeId)) {
     redirect(307, Route.photos());
   }
 };

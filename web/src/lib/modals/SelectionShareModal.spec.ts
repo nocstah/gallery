@@ -130,7 +130,7 @@ describe('SelectionShareModal', () => {
     );
     expect(await screen.findByRole('status')).toHaveTextContent('Added to Family');
     expect(screen.queryByRole('button', { name: 'Add to Family' })).not.toBeInTheDocument();
-    expect(localStorage.getItem('gallery.lastShareSpace')).toBe('family');
+    expect(localStorage.getItem('gallery.lastShareSpace.v2.me')).toBe('family');
   });
 
   it('keeps the button when the Space did not take them', async () => {
@@ -140,11 +140,11 @@ describe('SelectionShareModal', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Add to Family' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add to Family' })).toBeEnabled());
-    expect(localStorage.getItem('gallery.lastShareSpace')).toBeNull();
+    expect(localStorage.getItem('gallery.lastShareSpace.v2.me')).toBeNull();
   });
 
   it('leads with the Space the last share went to', async () => {
-    localStorage.setItem('gallery.lastShareSpace', 'friends');
+    localStorage.setItem('gallery.lastShareSpace.v2.me', 'friends');
     await open({ assetIds: ['a1'], ownedAssetIds: ['a1'] });
 
     expect(screen.getByRole('button', { name: 'Add to Friends' })).toHaveClass('ws-sheet-primary');

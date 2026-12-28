@@ -1,10 +1,12 @@
 import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
 import { livePhotoMark } from '#lib/components/assets/thumbnail/live-mark.ts';
+import { inspectorFeed } from '#lib/managers/inspector-link.svelte.ts';
 import { getTabbable } from '#lib/utils/focus-util.ts';
 import { timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { getIntersectionObserverMock } from '#test/kioku/mocks/intersection-observer.mock.ts';
+import { AssetVisibility } from '@immich/sdk';
 import { mdiMotionPlayOutline, mdiPlayCircleOutline } from '@mdi/js';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
 
 vi.mock('#lib/utils/navigation.ts', () => ({
   currentUrlReplaceAssetId: vi.fn(),
@@ -182,5 +184,17 @@ describe('Thumbnail component', () => {
       expect(badge?.classList.contains('ws-tile-badge')).toBe(true);
       expect(badge?.textContent).toContain('12');
     });
+  });
+
+  it('never feeds locked assets to the inspector on hover or focus', async () => {
+    const pointSpy = vi.spyOn(inspectorFeed, 'point');
+    const locked = timelineAssetFactory.build({ livePhotoVideoId: null, visibility: AssetVisibility.Locked });
+    const { baseElement } = render(Thumbnail, { asset: locked });
+    const container = baseElement.querySelector('[data-thumbnail-focus-container]')!;
+
+    await fireEvent.mouseEnter(container);
+    await fireEvent.focus(container);
+    expect(pointSpy).not.toHaveBeenCalled();
+    pointSpy.mockRestore();
   });
 });

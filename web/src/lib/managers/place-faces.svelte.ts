@@ -28,6 +28,8 @@ class PlaceFaceManager {
   #queue: PlaceAt[] = [];
   #running = 0;
   #listening = false;
+  #epoch = 0;
+  #controllers = new Set<AbortController>();
   // who waits for answers (settle): woken as each place comes in, and on sign-out
   #waiters = new Set<() => void>();
 
@@ -65,18 +67,22 @@ class PlaceFaceManager {
   /** Ask for these places' faces and wait until they are all in, or `patience` milliseconds are up. */
   async settle(places: PlaceAt[], patience: number): Promise<void> {
     this.request(places);
+    const epoch = this.#epoch;
     const deadline = Date.now() + patience;
     while (
       places.some((place) => this.get(place) === undefined) &&
       Date.now() < deadline &&
-      authManager.authenticated
+      authManager.authenticated &&
+      epoch === this.#epoch
     ) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
-        this.#waiters.add(() => {
+        const wake = () => {
           clearTimeout(timer);
+          this.#waiters.delete(wake);
           resolve();
-        });
+        };
+        const timer = setTimeout(wake, Math.max(0, deadline - Date.now()));
+        this.#waiters.add(wake);
       });
     }
   }
@@ -84,34 +90,65 @@ class PlaceFaceManager {
   #pump() {
     while (this.#running < AT_ONCE && this.#queue.length > 0) {
       const place = this.#queue.shift()!;
+      const epoch = this.#epoch;
       this.#running++;
-      void this.#load(place).finally(() => {
-        this.#running--;
-        this.#wake();
-        this.#pump();
+      void this.#load(place, epoch).finally(() => {
+        if (epoch === this.#epoch) {
+          this.#running = Math.max(0, this.#running - 1);
+          this.#wake();
+          this.#pump();
+        }
       });
     }
   }
 
-  async #load(place: PlaceAt) {
+  async #load(place: PlaceAt, epoch: number) {
     const key = placeKey(place);
+    if (epoch !== this.#epoch) {
+      return;
+    }
+    const controller = new AbortController();
+    this.#controllers.add(controller);
+    const withTimeout = <T>(ms: number, run: (signal: AbortSignal) => Promise<T>) => {
+      if (controller.signal.aborted || epoch !== this.#epoch) {
+        return Promise.reject(new Error('aborted'));
+      }
+      const request = new AbortController();
+      const onAbort = () => request.abort();
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(() => request.abort(), ms);
+      return run(request.signal).finally(() => {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', onAbort);
+      });
+    };
     try {
       // the places' own reach: my photos, my partners' and the Spaces on my timeline (as GET /search/cities')
       const face = await choosePlaceFace(place, {
         looks: (filter, size) =>
-          searchSmart(
-            { smartSearchDto: { query: PLACE_LOOK, filter, size, withSharedSpaces: true } },
-            { signal: AbortSignal.timeout(LOOKS_MS) },
-          ).then(({ assets }) => assets.items),
+          withTimeout(LOOKS_MS, (signal) =>
+            searchSmart(
+              { smartSearchDto: { query: PLACE_LOOK, filter, size, withSharedSpaces: true } },
+              { signal },
+            ).then(({ assets }) => assets.items),
+          ),
         newest: (filter, size) =>
-          searchAssets(
-            { metadataSearchDto: { filter, size, withSharedSpaces: true } },
-            { signal: AbortSignal.timeout(QUESTION_MS) },
-          ).then(({ assets }) => assets.items),
+          withTimeout(QUESTION_MS, (signal) =>
+            searchAssets({ metadataSearchDto: { filter, size, withSharedSpaces: true } }, { signal }).then(
+              ({ assets }) => assets.items,
+            ),
+          ),
       });
+      if (epoch !== this.#epoch) {
+        return;
+      }
       this.#faces.set(key, face ?? null);
     } catch {
-      this.#faces.set(key, null);
+      if (epoch === this.#epoch) {
+        this.#faces.set(key, null);
+      }
+    } finally {
+      this.#controllers.delete(controller);
     }
   }
 
@@ -124,9 +161,15 @@ class PlaceFaceManager {
   }
 
   #clear() {
+    this.#epoch++;
+    for (const controller of this.#controllers) {
+      controller.abort();
+    }
+    this.#controllers.clear();
     this.#faces.clear();
     this.#asked.clear();
     this.#queue = [];
+    this.#running = 0;
     this.#wake();
   }
 }

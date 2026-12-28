@@ -178,6 +178,20 @@ describe('the mover client', () => {
     );
     expect(await listMoves()).toHaveLength(1);
   });
+
+  it.each([
+    ['HTML proxy page', () => new Response('<html>502</html>', { status: 200 })],
+    ['empty body', () => new Response('', { status: 200 })],
+    ['truncated JSON', () => new Response('{"v":1,"moves":[', { status: 200 })],
+    ['null JSON', () => Response.json(null)],
+    ['bare array', () => Response.json([])],
+    ['object missing moves', () => Response.json({ v: 1 })],
+    ['moves as null', () => Response.json({ v: 1, moves: null })],
+    ['moves as string', () => Response.json({ v: 1, moves: 'none' })],
+  ])('throws MoverError(failed) on HTTP 200 with %s instead of silently returning []', async (_label, makeResponse) => {
+    fetchSpy().mockImplementation(() => Promise.resolve(makeResponse()));
+    await expect(listMoves()).rejects.toMatchObject({ code: 'failed', status: 200 });
+  });
 });
 
 describe('parseStatus', () => {

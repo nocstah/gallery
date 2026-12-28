@@ -1,3 +1,4 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { SlipCoverManager } from '#lib/managers/slip-covers.svelte.ts';
 import { qrManager } from '#lib/managers/special-albums.svelte.ts';
 import { searchAssets, type SearchResponseDto } from '@immich/sdk';
@@ -99,5 +100,21 @@ describe('SlipCoverManager', () => {
 
     qr.offered = false;
     expect(new SlipCoverManager().known).toBe(true);
+  });
+
+  it('clears cached slips and ignores stale in-flight reads on AuthLogout', async () => {
+    const slips = new SlipCoverManager();
+    let resolvePage!: (value: SearchResponseDto) => void;
+    vi.mocked(searchAssets).mockReturnValueOnce(new Promise<SearchResponseDto>((resolve) => (resolvePage = resolve)));
+
+    const pending = slips.load();
+    await vi.waitFor(() => expect(searchAssets).toHaveBeenCalledTimes(1));
+
+    eventManager.emit('AuthLogout');
+    resolvePage(page(['secret-slip']));
+    await pending;
+
+    expect(slips.isSlip('secret-slip')).toBe(false);
+    expect(slips.known).toBe(false);
   });
 });

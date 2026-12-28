@@ -115,14 +115,54 @@ describe('Bank slips page', () => {
       expect(trashedIds()).toEqual(['not-filed', 'small', 'small-too']);
     });
 
-    it('sends nothing when the question is answered no', async () => {
+    it('sends nothing when the question is answered no, and keeps exclusions and additions', async () => {
       showDialog.mockResolvedValue(false);
       await renderPage();
+
+      // exclude one matching slip and include one from "Check these"
+      await fireEvent.click(screen.getAllByRole('button', { pressed: true, name: /฿/ })[0]);
+      await fireEvent.click(screen.getByRole('button', { pressed: false, name: /฿390/ }));
+      expect(applyButton()).toHaveTextContent('Move 3 slips to Trash');
+      expect(screen.getByText('Left out')).toBeInTheDocument();
 
       await fireEvent.click(applyButton());
 
       await waitFor(() => expect(showDialog).toHaveBeenCalled());
       expect(sdkMock.deleteAssets).not.toHaveBeenCalled();
+      // exclusions, additions and list stay untouched on Cancel (no reload)
+      expect(curatorMock.slips).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Left out')).toBeInTheDocument();
+      expect(screen.getByRole('button', { pressed: true, name: /฿390/ })).toBeInTheDocument();
+      expect(applyButton()).toHaveTextContent('Move 3 slips to Trash');
+    });
+
+    it('keeps exclusions and additions when trashing fails', async () => {
+      sdkMock.deleteAssets.mockRejectedValue(new Error('network error'));
+      await renderPage();
+
+      await fireEvent.click(screen.getAllByRole('button', { pressed: true, name: /฿/ })[0]);
+      await fireEvent.click(screen.getByRole('button', { pressed: false, name: /฿390/ }));
+      expect(screen.getByText('Left out')).toBeInTheDocument();
+
+      await fireEvent.click(applyButton());
+
+      await waitFor(() => expect(sdkMock.deleteAssets).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(applyButton()).not.toBeDisabled());
+      expect(curatorMock.slips).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Left out')).toBeInTheDocument();
+      expect(screen.getByRole('button', { pressed: true, name: /฿390/ })).toBeInTheDocument();
+    });
+
+    it('clears exclusions and reloads only after trashing succeeds', async () => {
+      await renderPage();
+
+      await fireEvent.click(screen.getAllByRole('button', { pressed: true, name: /฿/ })[0]);
+      expect(screen.getByText('Left out')).toBeInTheDocument();
+
+      await fireEvent.click(applyButton());
+
+      await waitFor(() => expect(curatorMock.slips).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText('Left out')).not.toBeInTheDocument();
     });
 
     it('takes a range: between two amounts, both ends included', async () => {
@@ -161,6 +201,21 @@ describe('Bank slips page', () => {
 
       expect(moveMock).toHaveBeenCalledWith([{ id: 'mid', visibility: 'archive', ownerId: 'user-1' }]);
       expect(sdkMock.deleteAssets).not.toHaveBeenCalled();
+    });
+
+    it('keeps exclusions and does not reload when moving into QR fails', async () => {
+      moveMock.mockResolvedValue(undefined);
+      await renderPage({ action: 'qr', mode: 'any' });
+
+      await fireEvent.click(screen.getAllByRole('button', { pressed: true, name: /฿/ })[0]);
+      expect(screen.getByText('Left out')).toBeInTheDocument();
+
+      await fireEvent.click(applyButton());
+
+      await waitFor(() => expect(moveMock).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(applyButton()).not.toBeDisabled());
+      expect(curatorMock.slips).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Left out')).toBeInTheDocument();
     });
 
     it('files every slip at any amount, codes without one too', async () => {

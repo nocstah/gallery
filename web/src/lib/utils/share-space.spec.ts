@@ -1,9 +1,15 @@
 import { sharedSpaceFactory } from '#test/kioku/factories/shared-space-factory.ts';
 import { SharedSpaceRole, type SharedSpaceMemberResponseDto } from '@immich/sdk';
 import type { MessageFormatter } from 'svelte-i18n';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lastShareSpaceId, leadSpace, rememberShareSpace, shareableSpaces, spaceAudience } from './share-space';
 
+const auth = vi.hoisted(() => ({
+  authenticated: true,
+  isSharedLink: false,
+  user: { id: 'me' } as { id: string } | undefined,
+}));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: auth }));
 // Library is the album folders' engine; the manager knows it by its id once the folders are in
 vi.mock('#lib/managers/album-folders.svelte.ts', () => ({
   isLibrarySpace: (space: { name?: string }) => space.name === 'Library',
@@ -34,6 +40,11 @@ const viewOnly = sharedSpaceFactory.build({
   members: [member('someone', 'Someone', SharedSpaceRole.Owner), member(ME, 'Me')],
 });
 
+beforeEach(() => {
+  auth.authenticated = true;
+  auth.isSharedLink = false;
+  auth.user = { id: ME };
+});
 afterEach(() => localStorage.clear());
 
 describe('shareableSpaces', () => {
@@ -70,6 +81,27 @@ describe('leadSpace', () => {
 
   it('has no lead without Spaces', () => {
     expect(leadSpace([])).toBeUndefined();
+  });
+
+  it('scopes remembered space per user and fails closed when unauthenticated or on a shared link', () => {
+    localStorage.setItem('gallery.lastShareSpace', 'legacy-leak');
+    rememberShareSpace('friends');
+    expect(localStorage.getItem('gallery.lastShareSpace')).toBeNull();
+    expect(lastShareSpaceId()).toBe('friends');
+
+    auth.user = { id: 'other-user' };
+    expect(lastShareSpaceId()).toBeUndefined();
+    expect(leadSpace(offered)?.id).toBe('family');
+
+    auth.authenticated = false;
+    auth.user = undefined;
+    rememberShareSpace('friends');
+    expect(lastShareSpaceId()).toBeUndefined();
+
+    auth.authenticated = true;
+    auth.user = { id: ME };
+    auth.isSharedLink = true;
+    expect(lastShareSpaceId()).toBeUndefined();
   });
 });
 

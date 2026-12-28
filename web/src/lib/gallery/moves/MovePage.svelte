@@ -11,7 +11,7 @@
   import { Route } from '#lib/route.ts';
   import { getByteUnitString } from '#lib/utils/byte-units.ts';
   import { Button } from '@immich/ui';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { locale, t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -44,7 +44,7 @@
   const FACES_READ_MS = 15_000;
   const FACES_DAYS_MS = 7 * 24 * 3_600_000;
 
-  const here = currentLibrary();
+  const here = $derived(currentLibrary());
   const moveId = $derived(page.url.searchParams.get('move') ?? '');
   const valid = $derived(MOVE_ID.test(moveId));
   // the source the link names, for the words while the move is on its way; the mover's status says it for certain
@@ -63,6 +63,8 @@
   let gone = false;
   let started = 0;
   let facesAskedAt = 0;
+  // monotonic token incremented whenever the active view (?move= / list) changes or the component tears down
+  let run = 0;
 
   const names = $derived(status ? moveNames(status) : { source: from?.name ?? '', library: here?.name ?? '' });
   const side = $derived(status ? sideOf(status, here?.id) : undefined);
@@ -113,18 +115,22 @@
     }
   };
 
-  const poll = async () => {
+  const poll = async (targetId: string, token: number) => {
     clearTimer();
-    if (gone) {
+    if (gone || token !== run) {
       return;
     }
+    let next: MoveStatus | undefined;
     try {
-      status = await moveStatus(moveId);
+      next = await moveStatus(targetId);
     } catch {
       // not known yet (the hand-off is on its way), or no answer: asked again below
     }
-    if (gone) {
+    if (gone || token !== run) {
       return;
+    }
+    if (next) {
+      status = next;
     }
     if (!status && Date.now() - started >= WAIT_MS) {
       missing = true;
@@ -140,21 +146,29 @@
     const delay = nextDelay();
     // one poll at a time: an action's poll and the timer's may both have been under way
     clearTimer();
-    if (delay !== undefined) {
-      timer = setTimeout(() => void poll(), delay);
+    if (delay !== undefined && !gone && token === run) {
+      timer = setTimeout(() => void poll(targetId, token), delay);
     }
   };
 
   const onVisibility = () => {
     if (document.visibilityState === 'visible' && allowed && valid && !missing) {
-      void poll();
+      void poll(moveId, run);
     }
   };
 
-  const loadList = async () => {
+  const loadList = async (token: number) => {
     try {
-      moves = await listMoves();
+      const found = await listMoves();
+      if (gone || token !== run) {
+        return;
+      }
+      moves = found;
+      listFailed = false;
     } catch {
+      if (gone || token !== run) {
+        return;
+      }
       listFailed = true;
     }
   };
@@ -167,16 +181,44 @@
     }
     allowed = true;
     document.addEventListener('visibilitychange', onVisibility);
-    if (valid) {
-      started = Date.now();
-      void poll();
-    } else {
-      void loadList();
+  });
+
+  // React to ?move= transitions (list <-> move, or move A -> move B): reset per-move state, force flags, and timers
+  $effect(() => {
+    const canShow = allowed;
+    const id = moveId;
+    const isValid = valid;
+    if (!canShow) {
+      return;
     }
+    untrack(() => {
+      const token = ++run;
+      clearTimer();
+      status = undefined;
+      missing = false;
+      moves = undefined;
+      listFailed = false;
+      force = [];
+      busy = false;
+      note = undefined;
+      facesAskedAt = 0;
+      if (isValid) {
+        started = Date.now();
+        void poll(id, token);
+      } else {
+        started = 0;
+        void loadList(token);
+      }
+    });
+    return () => {
+      run++;
+      clearTimer();
+    };
   });
 
   onDestroy(() => {
     gone = true;
+    run++;
     clearTimer();
     document.removeEventListener('visibilitychange', onVisibility);
   });
@@ -185,14 +227,21 @@
     if (!status) {
       return;
     }
+    const token = run;
+    const targetId = moveId;
     busy = true;
     note = undefined;
     const outcome = await action();
+    if (gone || token !== run) {
+      return;
+    }
     if (outcome.kind === 'error') {
       note = errorWords($t, outcome.code, names);
     }
-    await poll();
-    busy = false;
+    await poll(targetId, token);
+    if (!gone && token === run) {
+      busy = false;
+    }
   };
 
   // D3: this library's key and the holds ticked; the mover checks them (starting), then runs or says why not
@@ -393,9 +442,9 @@
             <div class="ws-move-part">
               <p>{$t('moves_confirm_there', { values: names })}</p>
               {#if destination}
-                <a class="ws-move-link" href={movePageUrl(destination, status.move, here.id)}
-                  >{$t('moves_open', { values: names })}</a
-                >
+                <a class="ws-move-link" href={movePageUrl(destination, status.move, here.id)}>
+                  {$t('moves_open', { values: names })}
+                </a>
               {/if}
             </div>
           {/if}

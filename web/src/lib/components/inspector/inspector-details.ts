@@ -72,6 +72,9 @@ export class InspectorDetailsLoader {
       if (controller.signal.aborted) {
         return undefined;
       }
+      if (asset.visibility === AssetVisibility.Locked) {
+        return undefined;
+      }
       const details = { asset, albums };
       this.#keep(id, details);
       return details;
@@ -91,6 +94,12 @@ export class InspectorDetailsLoader {
   cancel() {
     this.#controller?.abort();
     this.#controller = undefined;
+  }
+
+  /** Stop any in-flight load and drop every cached photo (locked session, sign-out, account change). */
+  clear() {
+    this.cancel();
+    this.#kept.clear();
   }
 
   #keep(id: string, details: InspectorDetails) {
@@ -117,7 +126,7 @@ type DayFetcher = (day: string, signal: AbortSignal) => Promise<TimeBucketAssetR
 
 /** The Photos page's own timeline: its visibility, a partner's and the Spaces' photos, a stack as its cover. */
 const photosScope = () => ({
-  userId: authManager.user.id,
+  userId: authManager.authenticated ? authManager.user.id : '',
   visibility: AssetVisibility.Timeline,
   withStacked: true,
   withPartners: true,
@@ -135,6 +144,9 @@ export const dayKeyOf = (asset: Pick<AssetResponseDto, 'localDateTime'> | undefi
 export const dayPhotosOf = (bucket: TimeBucketAssetResponseDto): TimelineAsset[] => {
   const photos: TimelineAsset[] = [];
   for (let index = 0; index < bucket.id.length; index++) {
+    if (bucket.visibility[index] === AssetVisibility.Locked) {
+      continue;
+    }
     const { localDateTime, fileCreatedAt } = getTimes(bucket.fileCreatedAt[index], bucket.localOffsetHours[index]);
     const stack = bucket.stack?.at(index);
     photos.push({
@@ -225,6 +237,12 @@ export class InspectorDayLoader {
     this.#pending = undefined;
   }
 
+  /** Stop any in-flight load and drop every cached day. */
+  clear() {
+    this.cancel();
+    this.#kept.clear();
+  }
+
   #keep(key: string, day: InspectorDay) {
     this.#kept.delete(key);
     this.#kept.set(key, day);
@@ -264,7 +282,7 @@ the last days are kept, so going back to one asks nothing again.
 */
 export class InspectorYearsLoader {
   #kept = new Map<string, InspectorYears>();
-  #months?: { at: number; promise: Promise<TimeBucketsResponseDto[]> };
+  #months?: { at: number; controller: AbortController; promise: Promise<TimeBucketsResponseDto[]> };
   #pending?: { key: string; controller: AbortController; promise: Promise<InspectorYears | undefined> };
 
   constructor(
@@ -326,10 +344,19 @@ export class InspectorYearsLoader {
     this.#pending = undefined;
   }
 
+  /** Stop any in-flight loads and drop cached months and years. */
+  clear() {
+    this.cancel();
+    this.#months?.controller.abort();
+    this.#months = undefined;
+    this.#kept.clear();
+  }
+
   #allMonths() {
     if (!this.#months || this.now() - this.#months.at > MONTHS_KEPT_MS) {
-      const promise = this.fetchers.months(new AbortController().signal);
-      const entry = { at: this.now(), promise };
+      const controller = new AbortController();
+      const promise = this.fetchers.months(controller.signal);
+      const entry = { at: this.now(), controller, promise };
       this.#months = entry;
       // a failure is asked again by the next day
       promise.catch(() => {
@@ -406,6 +433,11 @@ export class InspectorStories {
     const stories = await Promise.all(asked.map((album) => this.#story(album.id)));
     const at = stories.findIndex(Boolean);
     return at === -1 ? null : { album: asked[at], story: stories[at]! };
+  }
+
+  /** Drop every cached story. */
+  clear() {
+    this.#byAlbum.clear();
   }
 
   #story(albumId: string) {

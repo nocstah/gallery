@@ -23,6 +23,8 @@ class PeopleRanking {
   #loading: Promise<void> | undefined;
   #at = 0;
   #listening = false;
+  #epoch = 0;
+  #waitTimer: ReturnType<typeof setTimeout> | undefined;
   #settings = fromStore(peopleViewSettings);
 
   /** where each person stands in the People page's order, by every id they go by; undefined until known */
@@ -56,19 +58,34 @@ class PeopleRanking {
     if (this.#loading) {
       return this.#loading;
     }
+    const epoch = this.#epoch;
+    clearTimeout(this.#waitTimer);
     // a list waits for the order this long at most, then shows in the order it came in
-    const waited = setTimeout(() => (this.#settled = true), WAIT_MS);
+    const waited = setTimeout(() => {
+      if (epoch === this.#epoch) {
+        this.#settled = true;
+      }
+    }, WAIT_MS);
+    this.#waitTimer = waited;
     this.#loading = (async () => {
       try {
         const { people } = await getAllPeople({ withHidden: false, withSharedSpaces: true, size: PAGE });
+        if (epoch !== this.#epoch) {
+          return;
+        }
         this.#people = people;
         this.#at = Date.now();
       } catch {
         // the lists keep the order they came in
       } finally {
         clearTimeout(waited);
-        this.#loading = undefined;
-        this.#settled = true;
+        if (this.#waitTimer === waited) {
+          this.#waitTimer = undefined;
+        }
+        if (epoch === this.#epoch) {
+          this.#loading = undefined;
+          this.#settled = true;
+        }
       }
     })();
     return this.#loading;
@@ -98,6 +115,10 @@ class PeopleRanking {
   }
 
   #clear() {
+    this.#epoch++;
+    clearTimeout(this.#waitTimer);
+    this.#waitTimer = undefined;
+    this.#loading = undefined;
     this.#people = undefined;
     this.#at = 0;
     this.#settled = false;

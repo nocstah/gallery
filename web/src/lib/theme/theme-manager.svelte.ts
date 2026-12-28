@@ -82,34 +82,36 @@ export class ThemeManager {
     if (this.#loading) {
       return this.#loading;
     }
-    const task = (async () => {
-      try {
-        const response = await fetch('/themes/index.json', { cache: 'no-cache' });
-        if (!response.ok) {
-          return;
-        }
-        const list = (await response.json()) as unknown;
-        if (!Array.isArray(list)) {
-          return;
-        }
-        this.builtIn = list.flatMap((item) => {
-          try {
-            return [parseTheme(item)];
-          } catch {
-            return [];
-          }
-        });
-        this.#loaded = true;
-      } catch {
-        // leave #loaded false so a later call (e.g., opening ThemePicker) can retry
-      } finally {
-        if (this.#loading === task) {
-          this.#loading = undefined;
-        }
+    const task = this.#fetchBuiltIn().finally(() => {
+      if (this.#loading === task) {
+        this.#loading = undefined;
       }
-    })();
+    });
     this.#loading = task;
     return task;
+  }
+
+  async #fetchBuiltIn() {
+    try {
+      const response = await fetch('/themes/index.json', { cache: 'no-cache' });
+      if (!response.ok) {
+        return;
+      }
+      const list = (await response.json()) as unknown;
+      if (!Array.isArray(list)) {
+        return;
+      }
+      this.builtIn = list.flatMap((item) => {
+        try {
+          return [parseTheme(item)];
+        } catch {
+          return [];
+        }
+      });
+      this.#loaded = true;
+    } catch {
+      // leave #loaded false so a later call (e.g., opening ThemePicker) can retry
+    }
   }
 
   /**

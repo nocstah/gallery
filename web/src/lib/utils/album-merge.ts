@@ -4,6 +4,7 @@
 // description, date, cover, order, photos and its place on the Albums page (folder, hidden from my timeline), as a new
 // album under a new link, and takes out of the other album the photos the merge put there. A link or people it was
 // shared with cannot come back; the confirmation says so.
+import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
 import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
@@ -20,6 +21,7 @@ import {
   addAssetsToAlbum,
   createAlbum,
   deleteAlbum,
+  getAlbumInfo,
   getTimeBucket,
   getTimeBuckets,
   removeAssetFromAlbum,
@@ -31,14 +33,24 @@ import { modalManager, toastManager } from '@immich/ui';
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 
-/** Every photo of an album, month by month as its page loads them (the album itself does not list them). */
+/**
+Every photo of an album, month by month as its page loads them (Immich v4's `GET /albums/:id` no longer returns an
+`assets` array or `withoutAssets` option). Deduplicates IDs and fails closed if any bucket returns fewer items than
+reported.
+*/
 export const albumAssetIds = async (albumId: string) => {
-  const ids: string[] = [];
-  for (const { timeBucket } of await getTimeBuckets({ ...authManager.params, albumId })) {
+  const seen = new Set<string>();
+  const buckets = await getTimeBuckets({ ...authManager.params, albumId });
+  for (const { timeBucket, count } of buckets) {
     const bucket = await getTimeBucket({ ...authManager.params, albumId, timeBucket });
-    ids.push(...bucket.id);
+    if (bucket.id.length < count) {
+      throw new Error(`Incomplete album bucket ${timeBucket}: expected ${count}, received ${bucket.id.length}`);
+    }
+    for (const id of bucket.id) {
+      seen.add(id);
+    }
   }
-  return ids;
+  return [...seen];
 };
 
 const succeeded = (results: BulkIdResponseDto[]) => results.filter(({ success }) => success).map(({ id }) => id);
@@ -50,7 +62,21 @@ export const mergeAlbum = async (source: AlbumResponseDto, target: AlbumResponse
   try {
     await albumFolders.ready();
     const place = albumFolders.placeOf(source.id);
+    try {
+      await albumPins.load(source.id);
+    } catch {
+      // keep locally known pins if loading fails
+    }
+    const pinnedInSource = albumPins.idsFor(source.id);
+
     const ids = await albumAssetIds(source.id);
+    // Verify completeness against fresh server metadata before mutating target or deleting source.
+    const fresh = await getAlbumInfo({ ...authManager.params, id: source.id });
+    if (!fresh || ids.length < fresh.assetCount) {
+      toastManager.warning($t('album_merge_failed', { values }));
+      return false;
+    }
+
     const results =
       ids.length > 0 ? await addAssetsToAlbum({ ...authManager.params, id: target.id, bulkIdsDto: { ids } }) : [];
     const added = succeeded(results);
@@ -63,42 +89,89 @@ export const mergeAlbum = async (source: AlbumResponseDto, target: AlbumResponse
       return false;
     }
 
-    // from the album's own page, on to the album it went into first: that page goes back to Albums on the delete
+    // Delete source BEFORE navigating so a failed delete rolls back newly added assets without navigating away.
+    try {
+      await deleteAlbum({ id: source.id });
+    } catch (error) {
+      if (added.length > 0) {
+        try {
+          await removeAssetFromAlbum({ id: target.id, bulkIdsDto: { ids: added } });
+        } catch {
+          // surface the original delete failure
+        }
+      }
+      throw error;
+    }
+
+    if (pinnedInSource.length > 0) {
+      try {
+        await albumPins.unpin(source.id, pinnedInSource, { notify: false });
+      } catch {
+        // ensure local state forgets the deleted album's pins even if metadata cleanup fails
+      }
+      albumPins.forgetAssets(source.id, pinnedInSource);
+    }
+
+    // Navigate from the deleted album's page to target BEFORE emitting AlbumDelete, so the source page's
+    // onAlbumDelete handler does not redirect back to /albums.
     if (page.url.pathname.startsWith(Route.viewAlbum({ id: source.id }))) {
       await goto(Route.viewAlbum({ id: target.id }));
     }
-    await deleteAlbum({ id: source.id });
     eventManager.emit('AlbumDelete', source);
     if (added.length > 0) {
       eventManager.emit('AlbumAddAssets', { assetIds: added, albumIds: [target.id] });
     }
 
     const label = $t('album_merged', { values });
+    let undone = false;
+    let recreated: AlbumResponseDto | undefined;
+    let metadataApplied = false;
+    let refiled = false;
+    let pinsRestored = false;
+    let removedFromTarget = false;
+
     const entry = undoManager.record(
       label,
       async () => {
-        const again = await createAlbum({
-          createAlbumDto: { albumName: source.albumName, description: source.description, assetIds: ids },
-        });
-        const cover = source.albumThumbnailAssetId;
-        await updateAlbumInfo({
-          id: again.id,
-          updateAlbumDto: {
-            createdAt: source.createdAt,
-            isActivityEnabled: source.isActivityEnabled,
-            order: source.order,
-            ...(cover && ids.includes(cover) && { albumThumbnailAssetId: cover }),
-          },
-        });
-        if (place) {
-          await albumFolders.refile(again.id, place);
+        if (undone) {
+          return;
         }
-        if (added.length > 0) {
+        recreated ??= await createAlbum({
+          createAlbumDto: { albumName: fresh.albumName, description: fresh.description, assetIds: ids },
+        });
+        if (!metadataApplied) {
+          const cover = fresh.albumThumbnailAssetId;
+          await updateAlbumInfo({
+            id: recreated.id,
+            updateAlbumDto: {
+              createdAt: fresh.createdAt,
+              isActivityEnabled: fresh.isActivityEnabled,
+              order: fresh.order,
+              ...(cover && ids.includes(cover) && { albumThumbnailAssetId: cover }),
+            },
+          });
+          metadataApplied = true;
+        }
+        if (place && !refiled) {
+          await albumFolders.refile(recreated.id, place);
+          refiled = true;
+        }
+        if (pinnedInSource.length > 0 && !pinsRestored) {
+          try {
+            await albumPins.pin(recreated.id, pinnedInSource, { notify: false });
+          } catch {
+            // do not fail the album restore if optional pin restoration fails
+          }
+          pinsRestored = true;
+        }
+        if (added.length > 0 && !removedFromTarget) {
           await removeAssetFromAlbum({ id: target.id, bulkIdsDto: { ids: added } });
           eventManager.emit('AlbumRemoveAssets', { assetIds: added, albumIds: [target.id] });
+          removedFromTarget = true;
         }
+        undone = true;
         // only once it sits in its folder: the Albums page files a new album into the folder that is open
-        eventManager.emit('AlbumCreate', again);
+        eventManager.emit('AlbumCreate', recreated);
         return $t('album_merge_undone', { values });
       },
       $t('errors.failed_to_create_album'),

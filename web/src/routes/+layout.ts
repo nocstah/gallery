@@ -16,14 +16,19 @@ import type { LayoutLoad } from './$types';
 export const ssr = false;
 export const csr = true;
 
-export const load = (async ({ fetch, url }) => {
-  notInVaults(url); // Local Omarchy layer: a vault's Gallery sends each page it leaves out to Photos (gallery/edition)
-  await notInThisLibrary(url, fetch); // Local Omarchy layer: as a library does those it lacks (gallery/libraries)
+export const load = (async ({ fetch, route, url }) => {
+  notInVaults(url, route.id); // Local Omarchy layer: a vault's Gallery sends each page it leaves out to Photos (gallery/edition)
+  await notInThisLibrary(url, fetch, route.id); // Local Omarchy layer: as a library does those it lacks (gallery/libraries)
   configureYucca({ api: 'orchestrator', language: convertBCP47(get(lang)) });
 
   let error;
   try {
-    await init(fetch);
+    try {
+      await init(fetch);
+    } catch (initError) {
+      init.cache?.clear?.();
+      throw initError;
+    }
 
     const { maintenanceMode } = readPreloadedQuery(getServerConfigQuery());
     if (maintenanceShouldRedirect(maintenanceMode, url)) {

@@ -7,6 +7,7 @@
 import { currentLibrary } from '#lib/gallery/libraries/library-context.svelte.ts';
 import type { Library } from '#lib/gallery/libraries/library-file.ts';
 import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { invalidateAll } from '$app/navigation';
 import { openMovePage } from './move-gates';
 import { deleteLeftoverMoveKeys, handOverMoveKey, keysInUse } from './move-keys';
@@ -87,12 +88,19 @@ class MoveManager {
   reachable = $state<boolean | undefined>();
 
   #users = 0;
+  #seq = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #cleaned = false;
   // moves this page saw under way, or handed over, so it shows how they end and acts on it once
   #watching = new Set<string>();
   #settled = new Set<string>();
   #dismissed = $state<string[]>(readDismissed());
+
+  constructor() {
+    eventManager.on({
+      AuthLogout: () => this.reset(),
+    });
+  }
 
   /** The move under way that involves this library, if any: only one runs at a time. */
   get active(): MoveStatus | undefined {
@@ -120,10 +128,19 @@ class MoveManager {
   }
 
   stop() {
-    this.#users = Math.max(0, this.#users - 1);
     if (this.#users === 0) {
+      return;
+    }
+    this.#users--;
+    if (this.#users === 0) {
+      this.#seq++;
       document.removeEventListener('visibilitychange', this.#onVisibility);
       this.#clearTimer();
+      this.#cleaned = false;
+      this.#watching.clear();
+      this.#settled.clear();
+      this.moves = [];
+      this.reachable = undefined;
     }
   }
 
@@ -154,11 +171,16 @@ class MoveManager {
   /** Asks the mover for the moves again, and acts on any that has ended since. */
   async refresh() {
     this.#clearTimer();
+    const seq = ++this.#seq;
+    const startedActive = this.#users > 0;
     let moves: MoveStatus[] | undefined;
     try {
       moves = await listMoves();
     } catch {
       moves = undefined;
+    }
+    if (seq !== this.#seq || (startedActive && this.#users === 0)) {
+      return;
     }
     if (moves) {
       this.reachable = true;
@@ -273,8 +295,9 @@ class MoveManager {
     return { kind: 'accepted' };
   }
 
-  /** Forgets everything (tests). */
+  /** Forgets everything (tests, sign-out). */
   reset() {
+    this.#seq++;
     this.#clearTimer();
     if (this.#users > 0) {
       document.removeEventListener('visibilitychange', this.#onVisibility);

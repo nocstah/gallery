@@ -228,18 +228,26 @@
   };
 
   // into QR the special album's own way: album, tag and out of Photos, with its toast and undo
-  const toQr = async (slips: Slip[]) => {
-    await qrManager.move(slips.map(({ id, visibility, owner_id }) => ({ id, visibility, ownerId: owner_id })));
+  const toQr = async (slips: Slip[]): Promise<boolean> => {
+    try {
+      const moved = await qrManager.move(
+        slips.map(({ id, visibility, owner_id }) => ({ id, visibility, ownerId: owner_id })),
+      );
+      return moved !== undefined;
+    } catch (error) {
+      handleError(error, $t('qr_failed'));
+      return false;
+    }
   };
 
-  const toTrash = async (slips: Slip[]) => {
+  const toTrash = async (slips: Slip[]): Promise<boolean> => {
     const ids = slips.map(({ id }) => id);
     const confirmed = await modalManager.showDialog({
       title: $t('slips_trash', { values: { count: ids.length } }),
       prompt: $t('slips_trash_confirm', { values: { count: ids.length } }),
     });
     if (!confirmed) {
-      return;
+      return false;
     }
     try {
       await trashAssets({ assetBulkDeleteDto: { ids, force: false } });
@@ -253,8 +261,10 @@
         $t('errors.unable_to_restore_assets'),
       );
       toastUndoable(label, entry);
+      return true;
     } catch (error) {
       handleError(error, $t('errors.unable_to_delete_assets'));
+      return false;
     }
   };
 
@@ -265,10 +275,12 @@
     }
     busy = true;
     try {
-      await (action === 'qr' ? toQr(chosen) : toTrash(chosen));
-      left.clear();
-      added.clear();
-      await load();
+      const applied = await (action === 'qr' ? toQr(chosen) : toTrash(chosen));
+      if (applied) {
+        left.clear();
+        added.clear();
+        await load();
+      }
     } finally {
       busy = false;
     }
@@ -381,17 +393,18 @@
         <h2 class="ws-sharing-heading" id="slips-amounts">
           {$t('slips_amounts')}
           {#if reading}
-            <span class="ws-inbox-meta"
-              >{$t('slips_reading', { values: { done: reading.done, total: reading.total } })}</span
-            >
+            <span class="ws-inbox-meta">
+              {$t('slips_reading', { values: { done: reading.done, total: reading.total } })}
+            </span>
           {:else if unread > 0}
             <span class="ws-inbox-meta">{$t('slips_unread', { values: { count: unread } })}</span>
           {/if}
           <span class="ws-slips-heading-actions">
             {#if loadedAt}
-              <span class="ws-inbox-meta" data-testid="slips-loaded-at"
-                >{$t('updated_at')} {loadedAt.toLocaleTimeString($locale ?? undefined)}</span
-              >
+              <span class="ws-inbox-meta" data-testid="slips-loaded-at">
+                {$t('updated_at')}
+                {loadedAt.toLocaleTimeString($locale ?? undefined)}
+              </span>
             {/if}
             {#if !reading && unread > 0}
               <button type="button" class="ws-sharing-heading-action" onclick={read}>{$t('slips_read')}</button>
@@ -405,11 +418,12 @@
 
         <div class="ws-slips-rule">
           <div class="ws-seg" role="group" aria-label={$t('slips_action')}>
-            <button type="button" aria-pressed={action === 'qr'} onclick={() => (action = 'qr')}>{$t('qr_move')}</button
-            >
-            <button type="button" aria-pressed={action === 'trash'} onclick={() => (action = 'trash')}
-              >{$t('slips_action_trash')}</button
-            >
+            <button type="button" aria-pressed={action === 'qr'} onclick={() => (action = 'qr')}>
+              {$t('qr_move')}
+            </button>
+            <button type="button" aria-pressed={action === 'trash'} onclick={() => (action = 'trash')}>
+              {$t('slips_action_trash')}
+            </button>
           </div>
           <div class="ws-seg" role="group" aria-label={$t('slips_range')}>
             {#each modes as mode (mode)}

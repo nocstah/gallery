@@ -29,7 +29,34 @@ of its own (gallery/libraries), where this host's Curator is Main's. A tool then
 whether this library's Curator offers what it is for (a library's Curator may run only some of Main's jobs).
 */
 export const curatorIsMine = (): boolean =>
-  !vaultEdition() && libraryHas('curator') && authManager.authenticated && authManager.user.isAdmin;
+  !vaultEdition() &&
+  libraryHas('curator') &&
+  authManager.authenticated &&
+  !authManager.isSharedLink &&
+  authManager.user.isAdmin;
+
+const CONTROL_CHARS = /\p{Cc}/u;
+
+/**
+Validates an internal link returned by Curator (such as a library-health row's `link`). Allows only same-origin
+relative paths starting with a single `/`, rejecting protocol-relative (`//`), backslash (`/\`), control characters
+(including tabs/newlines stripped by WHATWG URL parsing), `javascript:`, `data:`, and external origins.
+*/
+export const safeInternalHref = (href: string | null | undefined): string | undefined => {
+  if (typeof href !== 'string' || !href || CONTROL_CHARS.test(href)) {
+    return undefined;
+  }
+  if (!href.startsWith('/') || href.startsWith('//') || href.startsWith('/\\')) {
+    return undefined;
+  }
+  try {
+    const base =
+      typeof location === 'undefined' || location.origin === 'null' ? 'https://gallery.invalid' : location.origin;
+    return new URL(href, base).origin === base ? href : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export type SuggestionStatus = 'pending' | 'rejected' | 'applied' | 'failed' | 'undone' | 'superseded';
 

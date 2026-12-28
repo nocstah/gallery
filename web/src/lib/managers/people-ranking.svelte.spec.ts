@@ -77,4 +77,22 @@ describe('peopleRanking', () => {
     expect(peopleRanking.settled).toBe(true);
     expect(peopleRanking.order(options)).toBe(options);
   });
+
+  it('discards an in-flight load that resolves after AuthLogout', async () => {
+    let resolvePeople!: (value: PeopleResponseDto) => void;
+    sdkMock.getAllPeople.mockReturnValueOnce(new Promise<PeopleResponseDto>((resolve) => (resolvePeople = resolve)));
+
+    const pending = peopleRanking.load();
+    eventManager.emit('AuthLogout');
+
+    // User B signs in while User A's in-flight request is still pending
+    authManager.setUser(userAdminFactory.build({ id: 'user-b' }));
+    authManager.setPreferences(preferencesFactory.build());
+
+    resolvePeople(people([person('secret', 'Secret Person', 999)]));
+    await pending;
+
+    expect(peopleRanking.positions).toBeUndefined();
+    expect(peopleRanking.settled).toBe(false);
+  });
 });

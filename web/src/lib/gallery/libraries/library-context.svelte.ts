@@ -15,15 +15,29 @@ import {
 // small static file into each library's web root that says which library it is, what it offers (and the port of a
 // Curator of its own, and what that Curator offers), and every library for the switcher. It is read once, before
 // anything else runs (hooks.client's init, then the root layout's load waits for it), so nothing asks a service before
-// Kioku knows which library it is in. A missing file, or one that fails to load or to parse, means one library with
-// every feature, exactly as before there was a second one. A vault's Gallery (the vault edition) never reads one.
+// Kioku knows which library it is in. Only an explicit absence (404/406/410 or HTML SPA fallback) means one library
+// with every feature; transient network/server/parse errors fail closed while unresolved and retry on the next call. A
+// vault's Gallery (the vault edition) never reads one.
+
+type LibraryContextStatus = 'idle' | 'loading' | 'loaded' | 'absent' | 'failed';
+type ReadResult = { kind: 'loaded'; context: LibraryContext } | { kind: 'absent' } | { kind: 'failed' };
 
 let context = $state.raw<LibraryContext | undefined>();
+let status = $state<LibraryContextStatus>('idle');
 let loading: Promise<void> | undefined;
-let known = false;
 const waiting: (() => void)[] = [];
 
-const read = async (fetchFn: typeof fetch): Promise<LibraryContext | undefined> => {
+const flushWaiting = () => {
+  for (const callback of waiting.splice(0)) {
+    try {
+      callback();
+    } catch (error) {
+      console.error('[kioku-library] a hook on the library context failed', error);
+    }
+  }
+};
+
+const read = async (fetchFn: typeof fetch): Promise<ReadResult> => {
   let response: Response;
   try {
     response = await fetchFn(LIBRARY_CONTEXT_URL, {
@@ -33,51 +47,88 @@ const read = async (fetchFn: typeof fetch): Promise<LibraryContext | undefined> 
       headers: { accept: 'application/json' },
     });
   } catch (error) {
-    console.warn(`[kioku-library] could not load ${LIBRARY_CONTEXT_URL}: one library, every feature`, error);
-    return;
+    console.warn(`[kioku-library] could not load ${LIBRARY_CONTEXT_URL}: failing closed until retry`, error);
+    return { kind: 'failed' };
   }
   // no file: Kioku is one library, as it was before there were two
   if ([404, 406, 410].includes(response.status)) {
-    return;
+    return { kind: 'absent' };
   }
   if (!response.ok) {
-    console.warn(`[kioku-library] ${LIBRARY_CONTEXT_URL} answered ${response.status}: one library, every feature`);
-    return;
+    console.warn(`[kioku-library] ${LIBRARY_CONTEXT_URL} answered ${response.status}: failing closed until retry`);
+    return { kind: 'failed' };
   }
   if (/^text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
-    return;
+    return { kind: 'absent' };
+  }
+  let body: string;
+  try {
+    body = await response.text();
+  } catch (error) {
+    console.warn(`[kioku-library] could not read ${LIBRARY_CONTEXT_URL}: failing closed until retry`, error);
+    return { kind: 'failed' };
+  }
+  // an HTML SPA fallback served without a text/html content-type still starts with a tag
+  if (
+    body
+      .replace(/^\u{FEFF}/u, '')
+      .trimStart()
+      .startsWith('<')
+  ) {
+    return { kind: 'absent' };
   }
   try {
-    return parseLibraryContext(await response.json());
+    return { kind: 'loaded', context: parseLibraryContext(JSON.parse(body)) };
   } catch (error) {
     const why = error instanceof MalformedLibraryContext ? error.message : String(error);
-    console.warn(`[kioku-library] ignoring a malformed ${LIBRARY_CONTEXT_URL} (${why}): one library, every feature`);
-    return;
+    console.warn(`[kioku-library] ignoring a malformed ${LIBRARY_CONTEXT_URL} (${why}): failing closed until retry`);
+    return { kind: 'failed' };
   }
 };
 
 /**
-Reads this library's context, once: every later call (each navigation's root load) waits for the same read. It never
-fails; anything that goes wrong leaves Kioku one library with every feature.
+Reads this library's context: once resolved (loaded or explicitly absent), later calls reuse it without re-fetching.
+Transient or parse failures are not permanently memoized: they fail closed while unresolved and retry on the next call.
 */
 export const loadLibraryContext = (fetchFn: typeof fetch = fetch): Promise<void> => {
-  loading ??= (vaultEdition() ? Promise.resolve(undefined) : read(fetchFn)).then((found) => {
-    context = found;
-    known = true;
-    for (const callback of waiting.splice(0)) {
-      try {
-        callback();
-      } catch (error) {
-        console.error('[kioku-library] a hook on the library context failed', error);
-      }
+  if (status === 'loaded' || status === 'absent') {
+    return Promise.resolve();
+  }
+  if (loading) {
+    return loading;
+  }
+  if (vaultEdition()) {
+    context = undefined;
+    status = 'absent';
+    flushWaiting();
+    return Promise.resolve();
+  }
+  status = 'loading';
+  const attempt = read(fetchFn).then((result) => {
+    if (loading !== attempt) {
+      return;
+    }
+    loading = undefined;
+    if (result.kind === 'loaded') {
+      context = result.context;
+      status = 'loaded';
+      flushWaiting();
+    } else if (result.kind === 'absent') {
+      context = undefined;
+      status = 'absent';
+      flushWaiting();
+    } else {
+      context = undefined;
+      status = 'failed';
     }
   });
-  return loading;
+  loading = attempt;
+  return attempt;
 };
 
-/** Runs once the context has been read (at once when it has): how Ctrl+K's lists take this library's pages. */
+/** Runs once the context has been resolved (at once when it has): how Ctrl+K's lists take this library's pages. */
 export const whenLibraryKnown = (callback: () => void) => {
-  if (known) {
+  if (status === 'loaded' || status === 'absent') {
     callback();
   } else {
     waiting.push(callback);
@@ -87,20 +138,23 @@ export const whenLibraryKnown = (callback: () => void) => {
 /** Forgets the context, so the next load reads it again (tests). */
 export const resetLibraryContext = () => {
   context = undefined;
+  status = 'idle';
   loading = undefined;
-  known = false;
   waiting.length = 0;
 };
+
+const isResolvedSingleLibrary = (): boolean => status === 'idle' || status === 'absent';
 
 /** This library, when its context says which one it is. */
 export const currentLibrary = (): LibraryIdentity | undefined =>
   context && { id: context.id, name: context.name, colour: context.colour };
 
-/** Whether this is Main: true without a context too, where Kioku is the one library it always was. */
-export const isMainLibrary = (): boolean => context?.main ?? true;
+/** Whether this is Main: true only when confirmed Main or confirmed absent (fails closed while loading/failed). */
+export const isMainLibrary = (): boolean => (context ? context.main : isResolvedSingleLibrary());
 
-/** Whether this library offers a feature: without a context, every one. */
-export const libraryHas = (feature: LibraryFeature): boolean => context?.features[feature] ?? true;
+/** Whether this library offers a feature: fails closed while context load is pending or failed. */
+export const libraryHas = (feature: LibraryFeature): boolean =>
+  context ? context.features[feature] : isResolvedSingleLibrary();
 
 /**
 The port this library's own Curator listens on, when its context names one (without, utils/curator's curatorPort is

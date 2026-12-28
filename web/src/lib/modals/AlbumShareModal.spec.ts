@@ -165,7 +165,7 @@ describe('AlbumShareModal', () => {
 
     await waitFor(() => expect(sdkMock.linkAlbum).toHaveBeenCalledWith({ id: 'family', albumId: 'album-1' }));
     expect(sdkMock.unlinkAlbum).not.toHaveBeenCalled();
-    expect(localStorage.getItem('gallery.lastShareSpace')).toBe('family');
+    expect(localStorage.getItem('gallery.lastShareSpace.v2.me')).toBe('family');
   });
 
   it('takes it out of the Space again through unlinkAlbum', async () => {

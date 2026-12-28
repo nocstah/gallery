@@ -55,6 +55,20 @@ const expectOneLibrary = () => {
   expect(listsSeveralLibraries()).toBe(false);
 };
 
+const expectUnresolved = () => {
+  expect(currentLibrary()).toBeUndefined();
+  expect(isMainLibrary()).toBe(false);
+  expect(libraryHas('curator')).toBe(false);
+  expect(libraryHas('specialAlbums')).toBe(false);
+  expect(libraryHas('vaults')).toBe(false);
+  expect(libraryCuratorPort()).toBeUndefined();
+  for (const feature of CURATOR_FEATURES) {
+    expect(curatorOffers(feature), feature).toBe(false);
+  }
+  expect(libraries()).toEqual([]);
+  expect(listsSeveralLibraries()).toBe(false);
+};
+
 describe('the library context', () => {
   let warn: MockInstance;
 
@@ -106,27 +120,65 @@ describe('the library context', () => {
   });
 
   it.each([
-    ['a missing file', () => answer(null, { status: 404 })],
-    ["the server refusing JSON for a page it doesn't have", () => answer('', { status: 406 })],
+    ['a missing file (404)', () => answer(null, { status: 404 })],
+    ["the server refusing JSON for a page it doesn't have (406)", () => answer('', { status: 406 })],
+    ['a removed file (410)', () => answer(null, { status: 410 })],
     [
-      "the app's own page in the file's place",
+      "the app's own page in the file's place (text/html)",
       () => answer('<!doctype html>', { headers: { 'content-type': 'text/html' } }),
     ],
-  ])('is one library with every feature, quietly, for %s', async (_, reply) => {
-    await loadLibraryContext(reply());
+    [
+      "the app's own page without a text/html content-type",
+      () => answer('\u{FEFF}  <!doctype html><html></html>', { headers: { 'content-type': 'text/plain' } }),
+    ],
+  ])('is one library with every feature, quietly and memoized, for %s', async (_, reply) => {
+    const fetchMock = reply();
+    await loadLibraryContext(fetchMock);
+    await loadLibraryContext(fetchMock);
 
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expectOneLibrary();
     expect(warn).not.toHaveBeenCalled();
   });
 
   it.each([
     ['the request failing', () => vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'))],
-    ['the server failing', () => answer('oops', { status: 500 })],
-  ])('is one library with every feature, with a warning, for %s', async (_, reply) => {
-    await loadLibraryContext(reply());
+    ['the server failing (500)', () => answer('oops', { status: 500 })],
+    ['the gateway failing (502)', () => answer('bad gateway', { status: 502 })],
+    ['the service unavailable (503)', () => answer('starting', { status: 503 })],
+  ])('fails closed with a warning and retries on the next call for %s', async (_, reply) => {
+    const known = vi.fn();
+    whenLibraryKnown(known);
 
-    expectOneLibrary();
+    await loadLibraryContext(reply());
+    expectUnresolved();
     expect(warn).toHaveBeenCalledTimes(1);
+    expect(known).not.toHaveBeenCalled();
+
+    // transient failures are not permanently memoized: a subsequent call retries and resolves cleanly
+    const retry = file(second());
+    await loadLibraryContext(retry);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(currentLibrary()?.id).toBe('second');
+    expect(known).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed while the initial fetch is still in flight', async () => {
+    let settle!: (response: Response) => void;
+    const fetchMock = vi.fn<typeof fetch>(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+    );
+
+    const pending = loadLibraryContext(fetchMock);
+    expectUnresolved();
+
+    settle(Response.json(libraryContextFile(mainLibrary)));
+    await pending;
+    expect(isMainLibrary()).toBe(true);
+    expect(libraryHas('curator')).toBe(true);
   });
 
   const malformed: [string, unknown][] = [
@@ -175,19 +227,22 @@ describe('the library context', () => {
     ['features that are none, even without a Curator', { ...second(), curatorFeatures: 'all' }],
   ];
 
-  it.each(malformed)('ignores a file with %s, as one library with every feature, with a warning', async (_, data) => {
+  it.each(malformed)('fails closed for a file with %s, with a warning, and allows retry', async (_, data) => {
     await loadLibraryContext(file(data));
 
-    expectOneLibrary();
+    expectUnresolved();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0][0])).toContain('malformed');
   });
 
-  it('ignores a file that is not JSON, with a warning', async () => {
+  it('fails closed for a file that is not JSON, with a warning, and retries on the next call', async () => {
     await loadLibraryContext(answer('{"version": 1,', { headers: { 'content-type': 'application/json' } }));
 
-    expectOneLibrary();
+    expectUnresolved();
     expect(String(warn.mock.calls[0][0])).toContain('malformed');
+
+    await loadLibraryContext(file(second()));
+    expect(currentLibrary()?.id).toBe('second');
   });
 
   it('names what a malformed file lacks', () => {

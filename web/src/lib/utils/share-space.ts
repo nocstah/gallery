@@ -6,10 +6,23 @@
 // album folders' engine (managers/album-folders), and the rest follow the lead quietly, oldest first.
 import { isWritableSpace } from '#lib/components/shared-components/collection-selection/collection-selection-utils.ts';
 import { isLibrarySpace } from '#lib/managers/album-folders.svelte.ts';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import type { SharedSpaceResponseDto } from '@immich/sdk';
 import type { MessageFormatter, Translations } from 'svelte-i18n';
 
-const KEY = 'gallery.lastShareSpace';
+const LEGACY_KEY = 'gallery.lastShareSpace';
+const KEY_PREFIX = 'gallery.lastShareSpace.v2';
+
+const storageKey = () =>
+  authManager.authenticated && !authManager.isSharedLink ? `${KEY_PREFIX}.${authManager.user.id}` : undefined;
+
+const clearLegacy = () => {
+  try {
+    localStorage.removeItem(LEGACY_KEY);
+  } catch {
+    // noop
+  }
+};
 
 /** The Spaces I can share into, oldest first: Library left out, and any I may only look at. */
 export const shareableSpaces = (spaces: SharedSpaceResponseDto[], userId: string | null) =>
@@ -27,16 +40,26 @@ export const leadSpace = (
 };
 
 export const rememberShareSpace = (spaceId: string) => {
+  clearLegacy();
+  const key = storageKey();
+  if (!key) {
+    return;
+  }
   try {
-    localStorage.setItem(KEY, spaceId);
+    localStorage.setItem(key, spaceId);
   } catch {
     // storage blocked: the oldest Space leads
   }
 };
 
 export const lastShareSpaceId = (): string | undefined => {
+  clearLegacy();
+  const key = storageKey();
+  if (!key) {
+    return undefined;
+  }
   try {
-    return localStorage.getItem(KEY) ?? undefined;
+    return localStorage.getItem(key) ?? undefined;
   } catch {
     return undefined;
   }

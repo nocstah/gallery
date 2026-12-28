@@ -1,5 +1,13 @@
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-import { CuratorError, curator, curatorIsMine, forgetLinkFilm, waitForJob, type JobRow } from '#lib/utils/curator.ts';
+import {
+  CuratorError,
+  curator,
+  curatorIsMine,
+  forgetLinkFilm,
+  safeInternalHref,
+  waitForJob,
+  type JobRow,
+} from '#lib/utils/curator.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { resetAuth } from '#test/unit/gallery-auth.ts';
@@ -38,6 +46,47 @@ describe('curatorIsMine', () => {
     expect(curatorIsMine()).toBe(false);
     signIn(false);
     expect(curatorIsMine()).toBe(false);
+  });
+
+  it('is false on a shared link even when the admin is signed in', () => {
+    signIn(true);
+    const sharedLinkSpy = vi.spyOn(authManager, 'isSharedLink', 'get').mockReturnValue(true);
+    try {
+      expect(curatorIsMine()).toBe(false);
+    } finally {
+      sharedLinkSpy.mockRestore();
+    }
+  });
+});
+
+describe('safeInternalHref', () => {
+  it.each(['/inbox', '/inbox?tab=jobs#failed', '/utilities/duplicates', '/people/person-1', '/'])(
+    'allows same-origin relative path %s',
+    (href) => {
+      expect(safeInternalHref(href)).toBe(href);
+    },
+  );
+
+  it.each([
+    null,
+    undefined,
+    '',
+    'javascript:alert(1)',
+    'JavaScript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'https://evil.example/phish',
+    'http://evil.example/phish',
+    '//evil.example/phish',
+    String.raw`/\evil.example/phish`,
+    '/\t/evil.example',
+    '/\n/evil.example',
+    '/\r/evil.example',
+    '/\t\\evil.example',
+    '/inbox\u{0000}',
+    '/inbox\u{007F}',
+    ' /inbox',
+  ])('rejects unsafe link %j', (href) => {
+    expect(safeInternalHref(href)).toBeUndefined();
   });
 });
 

@@ -1,5 +1,6 @@
 import SmartAlbumBadge from '#lib/components/curator/SmartAlbumBadge.svelte';
 import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { getAlbumActions } from '#lib/services/album.service.ts';
 import { secondWithout, serving } from '#test/kioku/factories/library-context-factory.ts';
 import { seriesCard, smartAlbum } from '#test/kioku/factories/series-factory.ts';
@@ -138,6 +139,19 @@ describe('A memory a day from this album, in the album’s menu', () => {
     action.onAction?.({ action } as never);
     await waitFor(() => expect(mocks.danger).toHaveBeenCalledExactlyOnceWith('No smart album under that id'));
     expect(mocks.goto).not.toHaveBeenCalled();
+  });
+
+  it('clears cached smart albums and ignores stale in-flight lookups on AuthLogout', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>((resolve) => (resolveFetch = resolve)));
+
+    expect(offered('album-riverton')).toBe(false);
+    eventManager.emit('AuthLogout');
+
+    resolveFetch(Response.json(smartAlbum()));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(offered('album-riverton')).toBe(false);
   });
 });
 

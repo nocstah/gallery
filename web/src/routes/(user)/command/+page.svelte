@@ -22,6 +22,7 @@
   import { kindQuery, kindsOf } from '#lib/utils/curator-inbox.ts';
   import {
     curator,
+    safeInternalHref,
     type CuratorOverview,
     type HealthItem,
     type InboxGroup,
@@ -286,22 +287,24 @@
           {#each active.slice(0, 6) as job (job.id)}
             <li>
               <span class="job-kind">{jobTitle(job.kind)}</span>
-              <span class="job-note"
-                >{job.status === 'queued' ? $t('command_job_queued') : (job.progress?.note ?? '')}</span
-              >
+              <span class="job-note">
+                {job.status === 'queued' ? $t('command_job_queued') : (job.progress?.note ?? '')}
+              </span>
               <div class="ws-meter"><span style:width="{progress(job) * 100}%"></span></div>
             </li>
           {/each}
         </ul>
         {#if jobsAlert}
           <!-- Curator's words ("1 failed in the last 7 days; still failing: kiosk.sync."), leading to the failures -->
-          <a class="command-alert" href={jobsAlert.link ?? '/inbox?tab=jobs#failed'}>
+          <a class="command-alert" href={safeInternalHref(jobsAlert.link) ?? '/inbox?tab=jobs#failed'}>
             <Icon icon={mdiAlertCircleOutline} size="16" />
             <span>{jobsAlert.detail}</span>
           </a>
         {:else if jobsPast}
           <!-- failures behind it ("9 failed in the last 7 days; all have run fine since."): said, calmly -->
-          <a class="command-past" href={jobsPast.link ?? '/inbox?tab=jobs#failed'}>{jobsPast.detail}</a>
+          <a class="command-past" href={safeInternalHref(jobsPast.link) ?? '/inbox?tab=jobs#failed'}>
+            {jobsPast.detail}
+          </a>
         {/if}
         <button type="button" class="ws-btn-quiet command-run" onclick={runTonightNow}>
           <Icon icon={mdiPlayCircleOutline} size="16" />
@@ -316,8 +319,9 @@
         {#if attention.some((entry) => shown(entry))}
           <ul class="command-health">
             {#each attention.filter((entry) => shown(entry)) as entry (entry.key)}
+              {const link = $derived(safeInternalHref(entry.link))}
               <li>
-                <svelte:element this={entry.link ? 'a' : 'div'} href={entry.link ?? undefined} class="health-row">
+                <svelte:element this={link ? 'a' : 'div'} href={link} class="health-row">
                   <span class="health-value">{entry.value === null ? '–' : number(entry.value)}</span>
                   <span class="health-text">
                     <span class="health-title">{entry.title}</span>
@@ -335,10 +339,11 @@
                 <h3 class="calm-title" id="calm-{group.name}">{group.label}</h3>
                 <ul>
                   {#each group.items as entry (entry.key)}
+                    {const link = $derived(safeInternalHref(entry.link))}
                     <li>
                       <svelte:element
-                        this={entry.link ? 'a' : 'span'}
-                        href={entry.link ?? undefined}
+                        this={link ? 'a' : 'span'}
+                        href={link}
                         title={entry.detail}
                         class="calm-item"
                         data-zero={entry.value === 0 || undefined}

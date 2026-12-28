@@ -28,7 +28,11 @@ vi.mock('#lib/utils/curator.ts', async (importOriginal) => ({
 // a manager of its own for each test (it is a singleton that remembers asking Curator)
 const fresh = async () => {
   vi.resetModules();
-  return import('./film-video-manager.svelte');
+  const [manager, { eventManager }] = await Promise.all([
+    import('./film-video-manager.svelte'),
+    import('#lib/managers/event-manager.svelte.ts'),
+  ]);
+  return { ...manager, eventManager };
 };
 
 const plan = (photos = 3): FilmPlan =>
@@ -305,5 +309,42 @@ describe('saving a film', () => {
     mine.current = true;
     await vi.advanceTimersByTimeAsync(1500);
     expect(filmVideos.items[0]).toMatchObject({ status: 'ready' });
+  });
+
+  it('stops polling, clears items and availability, and aborts prepare() on AuthLogout', async () => {
+    curatorMock.kinds.mockResolvedValue([{ kind: 'film.render', title: '', heavy: false }]);
+    curatorMock.saveFilm.mockResolvedValue({ job: 41 });
+    curatorMock.film.mockResolvedValue(job({ status: 'running' }));
+    const { filmVideos, eventManager } = await fresh();
+    filmVideos.check();
+    await vi.waitFor(() => expect(filmVideos.available).toBe(true));
+
+    const preparing = filmVideos.prepare({ memoryId: 'memory-1', plan: plan() }, 'Siem Reap');
+    await vi.waitFor(() => expect(curatorMock.saveFilm).toHaveBeenCalled());
+
+    eventManager.emit('AuthLogout');
+    await expect(preparing).rejects.toThrow('Cancelled');
+
+    expect(filmVideos.items).toEqual([]);
+    expect(filmVideos.available).toBe(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(curatorMock.film).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale keepFilm completion after AuthLogout (M16)', async () => {
+    let resolveKeep!: (value: { assetId: string }) => void;
+    curatorMock.saveFilm.mockResolvedValue({ job: 41 });
+    curatorMock.film.mockResolvedValue(job({ status: 'done', result }));
+    curatorMock.keepFilm.mockReturnValueOnce(new Promise((resolve) => (resolveKeep = resolve)));
+    const { filmVideos, eventManager } = await fresh();
+    filmVideos.start({ memoryId: 'memory-1', plan: plan() }, 'Siem Reap', 'share');
+    await vi.advanceTimersByTimeAsync(1500);
+
+    eventManager.emit('AuthLogout');
+    resolveKeep({ assetId: 'private-film' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(showModal).not.toHaveBeenCalled();
+    expect(filmVideos.shareDialogOpen).toBe(false);
   });
 });

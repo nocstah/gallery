@@ -1,3 +1,4 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import AlbumHideFromMyTimelineConfirmModal from '#lib/modals/AlbumHideFromMyTimelineConfirmModal.svelte';
 import {
   getAlbumTimelineHidePreview,
@@ -131,5 +132,26 @@ describe('album folders', () => {
     expect(linkAlbum).toHaveBeenCalledWith({ id: 'library', albumId: 'to-do' });
     expect(unlinkAlbum).toHaveBeenCalledWith({ id: 'library', albumId: 'to-do' });
     expect(updateAlbumTimelineForMember).not.toHaveBeenCalled();
+  });
+
+  it('resets state on AuthLogout and discards stale in-flight loads', async () => {
+    let resolveSpaces!: (spaces: SharedSpaceResponseDto[]) => void;
+    vi.mocked(getAllSpaces).mockReturnValueOnce(
+      new Promise<SharedSpaceResponseDto[]>((resolve) => (resolveSpaces = resolve)),
+    );
+
+    const pending = albumFolders.load();
+    eventManager.emit('AuthLogout');
+
+    expect(albumFolders.spaceId).toBeUndefined();
+    expect(albumFolders.folders).toEqual([]);
+    expect(albumFolders.linked).toEqual([]);
+
+    resolveSpaces([space('stale-library', FOLDER_SPACE, 'me', '2026-10-10')]);
+    await pending;
+
+    expect(albumFolders.spaceId).toBeUndefined();
+    expect(albumFolders.folders).toEqual([]);
+    expect(albumFolders.linked).toEqual([]);
   });
 });

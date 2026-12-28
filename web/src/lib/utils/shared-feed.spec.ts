@@ -23,6 +23,13 @@ import {
   type FeedPerson,
 } from './shared-feed';
 
+const auth = vi.hoisted(() => ({
+  authenticated: true,
+  isSharedLink: false,
+  user: { id: 'me' } as { id: string } | undefined,
+}));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: auth }));
+
 const user = (id: string, name: string): UserResponseDto => ({
   id,
   name,
@@ -255,7 +262,12 @@ describe('withoutPhotos', () => {
 describe('takeSharedVisit', () => {
   const HOUR = 3600 * 1000;
   const now = Date.parse('2026-10-16T12:00:00.000Z');
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    auth.authenticated = true;
+    auth.isSharedLink = false;
+    auth.user = { id: 'me' };
+  });
 
   it('counts the last week as new on the first look, then what came since the previous look', () => {
     expect(takeSharedVisit(now)).toBe(now - 7 * 24 * HOUR);
@@ -279,7 +291,30 @@ describe('takeSharedVisit', () => {
   });
 
   it('treats a damaged mark as a first look', () => {
-    localStorage.setItem('gallery.sharedVisit', '{nope');
+    localStorage.setItem('gallery.sharedVisit.v2.me', '{nope');
     expect(takeSharedVisit(now)).toBe(now - 7 * 24 * HOUR);
+  });
+
+  it('isolates seen timestamps across users, cleans up legacy keys, and fails closed when signed out', () => {
+    localStorage.setItem('gallery.sharedVisit', JSON.stringify({ seen: now, since: now, start: now }));
+    expect(takeSharedVisit(now)).toBe(now - 7 * 24 * HOUR);
+    expect(localStorage.getItem('gallery.sharedVisit')).toBeNull();
+
+    // User B starts with a clean first look rather than inheriting User A's timestamp
+    auth.user = { id: 'user-b' };
+    expect(takeSharedVisit(now + 5 * HOUR)).toBe(now + 5 * HOUR - 7 * 24 * HOUR);
+
+    // Unauthenticated and shared link skip storage
+    localStorage.clear();
+    auth.authenticated = false;
+    auth.user = undefined;
+    expect(takeSharedVisit(now)).toBe(now - 7 * 24 * HOUR);
+    expect(localStorage.length).toBe(0);
+
+    auth.authenticated = true;
+    auth.user = { id: 'me' };
+    auth.isSharedLink = true;
+    expect(takeSharedVisit(now)).toBe(now - 7 * 24 * HOUR);
+    expect(localStorage.length).toBe(0);
   });
 });

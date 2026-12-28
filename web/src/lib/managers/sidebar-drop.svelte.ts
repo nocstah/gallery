@@ -13,6 +13,7 @@
 // hand) offers nothing.
 import { MAX_SPACE_ASSETS_PER_REQUEST } from '#lib/constants.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import type { SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { locale } from '#lib/stores/preferences.store.ts';
@@ -163,6 +164,19 @@ class SidebarDrop {
   #leaveTimer: ReturnType<typeof setTimeout> | undefined;
   #arrivedTimer: ReturnType<typeof setTimeout> | undefined;
   #opened: { row: Element; spring: Spring }[] = [];
+  #epoch = 0;
+
+  constructor() {
+    eventManager.on({ AuthLogout: () => this.reset() });
+  }
+
+  reset() {
+    this.#epoch++;
+    this.end(false);
+    clearTimeout(this.#arrivedTimer);
+    this.#arrivedTimer = undefined;
+    this.arrived = undefined;
+  }
 
   /** The sidebar is on screen (expanded, or the rail, which opens under the pointer): photos can go there. */
   available() {
@@ -174,7 +188,10 @@ class SidebarDrop {
   /** Photos start to move: the sidebar takes drops until `end`. */
   begin(carry: Omit<Carry, 'me'>) {
     this.end();
-    this.carrying = { ...carry, me: authManager.authenticated ? authManager.user.id : undefined };
+    this.carrying = {
+      ...carry,
+      me: authManager.authenticated && !authManager.isSharedLink ? authManager.user.id : undefined,
+    };
   }
 
   /** The row that takes the photos if they are dropped now, and what it is. */
@@ -260,9 +277,11 @@ class SidebarDrop {
   /** An album a drop made: lit in the tree for a moment (services/sidebar-drop). */
   arrive(albumId: string, ms = 2400) {
     clearTimeout(this.#arrivedTimer);
+    const epoch = this.#epoch;
     this.arrived = albumId;
     this.#arrivedTimer = setTimeout(() => {
-      if (this.arrived === albumId) {
+      this.#arrivedTimer = undefined;
+      if (epoch === this.#epoch && this.arrived === albumId) {
         this.arrived = undefined;
       }
     }, ms);
@@ -294,9 +313,10 @@ class SidebarDrop {
     if (!row || !spring || spring.isOpen()) {
       return;
     }
+    const epoch = this.#epoch;
     this.#springTimer = setTimeout(() => {
       this.#springTimer = undefined;
-      if (this.carrying && this.#springRow === row && !spring.isOpen()) {
+      if (epoch === this.#epoch && this.carrying && this.#springRow === row && !spring.isOpen()) {
         spring.open();
         this.#opened.push({ row, spring });
       }
@@ -308,9 +328,12 @@ class SidebarDrop {
     if (this.#opened.length === 0 || this.#leaveTimer) {
       return;
     }
+    const epoch = this.#epoch;
     this.#leaveTimer = setTimeout(() => {
       this.#leaveTimer = undefined;
-      this.#close(() => false);
+      if (epoch === this.#epoch) {
+        this.#close(() => false);
+      }
     }, LEAVE_MS);
   }
 

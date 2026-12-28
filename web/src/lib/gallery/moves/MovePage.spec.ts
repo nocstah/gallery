@@ -5,6 +5,7 @@ import {
   secondLibrary,
   serving,
 } from '#test/kioku/factories/library-context-factory.ts';
+import { resetPage, setPage } from '#test/unit/mocks/app-state.svelte.ts';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import MovePage from './MovePage.svelte';
@@ -16,7 +17,6 @@ import { MOVER_ORIGIN } from './mover';
 // where the page conditions fail. A fake receiver answers through fetch. Synthetic libraries, ids and keys only.
 
 const mocks = vi.hoisted(() => ({
-  page: { url: new URL('about:blank') },
   auth: { authenticated: true, isSharedLink: false, user: { id: 'owner-id', isAdmin: true } },
   goto: vi.fn(),
   createApiKey: vi.fn(),
@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   getApiKeys: vi.fn(),
   getPerson: vi.fn(),
 }));
-vi.mock('$app/state', () => ({ page: mocks.page }));
+vi.mock('$app/state', async () => await import('#test/unit/mocks/app-state.svelte.ts'));
 vi.mock('$app/navigation', () => ({ goto: mocks.goto, invalidateAll: vi.fn() }));
 vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.auth }));
 vi.mock('#lib/managers/asset-multi-select-manager.svelte.ts', () => ({ assetMultiSelectManager: { clear: vi.fn() } }));
@@ -101,11 +101,12 @@ const serves = (move: Record<string, unknown> | undefined) => (request: Route) =
 const load = (features: Record<string, boolean> = {}) =>
   loadLibraryContext(serving(libraryContextFile(mainLibrary, [mainLibrary, secondLibrary], features)));
 
-const at = (address: string) => (mocks.page.url = new URL(address));
+const at = (address: string) => setPage({ url: new URL(address) });
 const showMove = () => at(`${mainLibrary.url}/moves?move=${MOVE}&from=second`);
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  resetPage();
   resetLibraryContext();
   await load();
   moveManager.reset();
@@ -387,5 +388,45 @@ describe('MovePage', () => {
     expect(screen.getByTestId('move-list')).toHaveTextContent('moves_done_from');
     expect(requests.map(({ path }) => path)).toEqual(['/v1/moves']);
     expect(String(vi.mocked(fetch).mock.calls[0][0])).toBe(`${MOVER_ORIGIN}/v1/moves`);
+  });
+
+  it('reacts to ?move= transitions without hanging, resets force flags, and returns cleanly to list view', async () => {
+    const MOVE_B = '11111111-2222-4333-8444-555555555555';
+    const byId = new Map<string, Record<string, unknown>>([
+      [MOVE, status({ move: MOVE, state: 'ready' })],
+      [MOVE_B, status({ move: MOVE_B, state: 'ready', person: { id: 'p2', name: 'Person B', archived: true } })],
+    ]);
+    routes = (request) => {
+      if (request.path === '/v1/moves') {
+        return Response.json({ v: 1, moves: [...byId.values()] });
+      }
+      const id = request.path.split('/').at(-1) ?? '';
+      const found = byId.get(id);
+      return found ? Response.json(found) : Response.json({ error: 'unknown' }, { status: 404 });
+    };
+
+    // Start on /moves list
+    at(`${mainLibrary.url}/moves`);
+    render(MovePage);
+    expect(await screen.findByTestId('move-list')).toBeInTheDocument();
+
+    // Navigate to ?move=MOVE: must start polling Move A immediately (no hang)
+    at(`${mainLibrary.url}/moves?move=${MOVE}`);
+    await screen.findByTestId('move-confirm');
+    const forceBox = screen.getByTestId('move-force-deleted-in-main');
+    await fireEvent.click(forceBox);
+    expect(forceBox).toBeChecked();
+
+    // Navigate to ?move=MOVE_B: must reset status & force checkboxes cleanly
+    at(`${mainLibrary.url}/moves?move=${MOVE_B}`);
+    await screen.findByTestId('move-archived-note');
+    expect(screen.getByTestId('move-force-deleted-in-main')).not.toBeChecked();
+    expect(requests.some(({ path }) => path === `/v1/moves/${MOVE_B}`)).toBe(true);
+
+    // Navigate back to /moves list: must stop polling and load the list
+    const beforeBack = requests.length;
+    at(`${mainLibrary.url}/moves`);
+    expect(await screen.findByTestId('move-list')).toBeInTheDocument();
+    expect(requests.slice(beforeBack).map(({ path }) => path)).toContain('/v1/moves');
   });
 });

@@ -2,7 +2,9 @@ import TestWrapper from '#lib/components/TestWrapper.svelte';
 import { reactivePageMock as mockPage } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
 import { addAssetsToAlbumWithOutcome } from '#lib/gallery/album/album-add.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { getAlbumAssetsActions } from '#lib/services/album.service.ts';
+import { quickTrash } from '#lib/utils/quick-trash.ts';
 import { preferencesFactory } from '#test/kioku/factories/preferences-factory.ts';
 import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
 import { getAnimateMock } from '#test/kioku/mocks/animate.mock.ts';
@@ -12,6 +14,8 @@ import {
   SharedSpaceRole,
   getAlbumInfo,
   getFilterSuggestions,
+  removeAssetFromAlbum,
+  deleteAssets as sdkDeleteAssets,
   searchSmartFacets,
   type AlbumResponseDto,
   type SharedSpaceMemberResponseDto,
@@ -151,8 +155,10 @@ vi.mock('@immich/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@immich/sdk')>();
   return {
     ...actual,
+    deleteAssets: vi.fn(),
     getAlbumInfo: vi.fn(),
     getFilterSuggestions: vi.fn(),
+    removeAssetFromAlbum: vi.fn(),
     searchSmartFacets: vi.fn(),
   };
 });
@@ -1567,6 +1573,59 @@ describe('Space album detail page', () => {
       await rerender(rerenderWith(makeAlbum({ id: 'album-2' })));
 
       expect(screen.getByTestId('smart-search-results')).toHaveAttribute('data-album-ids', 'album-2');
+    });
+  });
+
+  describe('quick trash (Shift + middle-click)', () => {
+    const fireQuickTrash = (asset: TimelineAsset) => {
+      const tile = document.createElement('div');
+      tile.dataset.asset = asset.id;
+      const image = document.createElement('img');
+      tile.append(image);
+      document.body.append(tile);
+      const event = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1, shiftKey: true });
+      Object.defineProperty(event, 'target', { value: image });
+      const onDelete = vi.fn();
+      quickTrash(event, () => asset, onDelete);
+      tile.remove();
+      return { event, onDelete };
+    };
+
+    it('removes the photo from the space album for an editor instead of trashing it from the library', async () => {
+      vi.mocked(removeAssetFromAlbum).mockResolvedValue([{ id: 'asset-1', success: true }]);
+      renderPage({ members: [makeMember(SharedSpaceRole.Editor)] });
+
+      const asset = { id: 'asset-1', ownerId: 'current-user-id', isTrashed: false } as TimelineAsset;
+      const { event, onDelete } = fireQuickTrash(asset);
+
+      expect(event.defaultPrevented).toBe(true);
+      await waitFor(() =>
+        expect(removeAssetFromAlbum).toHaveBeenCalledWith({ id: 'album-1', bulkIdsDto: { ids: ['asset-1'] } }),
+      );
+      expect(sdkDeleteAssets).not.toHaveBeenCalled();
+      expect(onDelete).not.toHaveBeenCalled();
+    });
+
+    it('does nothing for a space viewer and never trashes their own or another member’s photo', () => {
+      renderPage({
+        album: makeAlbum({
+          albumUsers: [
+            {
+              user: { id: 'other-owner', email: 'other@example.com', name: 'Other' } as never,
+              role: AlbumUserRole.Owner,
+            },
+          ],
+        }),
+        members: [makeMember(SharedSpaceRole.Viewer)],
+      });
+
+      const ownAsset = { id: 'asset-own', ownerId: 'current-user-id', isTrashed: false } as TimelineAsset;
+      const { event, onDelete } = fireQuickTrash(ownAsset);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(removeAssetFromAlbum).not.toHaveBeenCalled();
+      expect(sdkDeleteAssets).not.toHaveBeenCalled();
+      expect(onDelete).not.toHaveBeenCalled();
     });
   });
 });

@@ -14,6 +14,7 @@
     subjectOfAsset,
     subjectOfTimelineAsset,
   } from '#lib/managers/inspector-link.svelte.ts';
+  import { AssetVisibility } from '@immich/sdk';
   import { shortcut } from '@immich/ui';
   import { untrack } from 'svelte';
   import { goto } from '$app/navigation';
@@ -28,11 +29,13 @@
     untrack(() =>
       inspectorFeed.start({
         viewer: () =>
-          assetViewerManager.isViewing && assetViewerManager.asset
+          assetViewerManager.isViewing &&
+          assetViewerManager.asset &&
+          assetViewerManager.asset.visibility !== AssetVisibility.Locked
             ? subjectOfAsset(assetViewerManager.asset)
             : undefined,
         selection: () => {
-          const assets = assetMultiSelectManager.assets;
+          const assets = assetMultiSelectManager.assets.filter((asset) => asset.visibility !== AssetVisibility.Locked);
           const last = assets.at(-1);
           return last ? { subject: subjectOfTimelineAsset(last), count: assets.length } : undefined;
         },
@@ -49,9 +52,11 @@
     // what an inspector shows changes with these (read here only to follow them)
     void assetViewerManager.isViewing;
     void assetViewerManager.asset?.id;
+    void assetViewerManager.asset?.visibility;
     const assets = assetMultiSelectManager.assets;
     void assets.length;
     void assets.at(-1)?.id;
+    void assets.at(-1)?.visibility;
     untrack(() => inspectorFeed.changed());
   });
 </script>

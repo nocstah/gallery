@@ -22,6 +22,7 @@ class PlaceStatsManager {
   #queue: PlaceKey[] = [];
   #running = 0;
   #listening = false;
+  #epoch = 0;
   // who waits for answers (settle): woken as each place comes in, and on sign-out
   #waiters = new Set<() => void>();
 
@@ -63,14 +64,17 @@ class PlaceStatsManager {
   /** Ask for these places and wait until they are all in, or `patience` milliseconds are up. */
   async settle(places: PlaceKey[], patience: number): Promise<void> {
     this.request(places);
+    const epoch = this.#epoch;
     const deadline = Date.now() + patience;
-    while (!this.settledAll(places) && Date.now() < deadline && authManager.authenticated) {
+    while (!this.settledAll(places) && Date.now() < deadline && authManager.authenticated && epoch === this.#epoch) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
-        this.#waiters.add(() => {
+        const wake = () => {
           clearTimeout(timer);
+          this.#waiters.delete(wake);
           resolve();
-        });
+        };
+        const timer = setTimeout(wake, Math.max(0, deadline - Date.now()));
+        this.#waiters.add(wake);
       });
     }
   }
@@ -78,19 +82,22 @@ class PlaceStatsManager {
   #pump() {
     while (this.#running < AT_ONCE && this.#queue.length > 0) {
       const place = this.#queue.shift()!;
+      const epoch = this.#epoch;
       this.#running++;
-      void this.#load(place).finally(() => {
-        this.#running--;
-        this.#wake();
-        this.#pump();
+      void this.#load(place, epoch).finally(() => {
+        if (epoch === this.#epoch) {
+          this.#running = Math.max(0, this.#running - 1);
+          this.#wake();
+          this.#pump();
+        }
       });
     }
   }
 
-  async #load(place: PlaceKey) {
+  async #load(place: PlaceKey, epoch: number) {
     const key = placeKey(place);
     const userId = authManager.authenticated ? authManager.user.id : undefined;
-    if (!userId) {
+    if (!userId || epoch !== this.#epoch) {
       return;
     }
     try {
@@ -99,9 +106,14 @@ class PlaceStatsManager {
         userId,
       );
       const buckets = await getTimeBuckets({ ...authManager.params, ...options, bucketSize: TimeBucketSize.Year });
+      if (epoch !== this.#epoch) {
+        return;
+      }
       this.#stats.set(key, placeStatsOf(buckets));
     } catch {
-      this.#stats.set(key, null);
+      if (epoch === this.#epoch) {
+        this.#stats.set(key, null);
+      }
     }
   }
 
@@ -114,9 +126,11 @@ class PlaceStatsManager {
   }
 
   #clear() {
+    this.#epoch++;
     this.#stats.clear();
     this.#asked.clear();
     this.#queue = [];
+    this.#running = 0;
     this.#wake();
   }
 }

@@ -110,9 +110,9 @@ class AuthManager {
     const response = await executeMutation(logoutMutation, []);
     const redirectUri = response?.redirectUri || Route.login();
 
-    if (redirectUri.startsWith('/')) {
-      eventManager.emit('AuthLogout');
+    eventManager.emit('AuthLogout');
 
+    if (redirectUri.startsWith('/')) {
       await goto(redirectUri);
     } else {
       location.assign(redirectUri);

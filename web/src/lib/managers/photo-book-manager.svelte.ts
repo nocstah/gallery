@@ -6,6 +6,7 @@
 // and then the files to open or save. Like the videos for sharing, it lives as long as the page, so a book is still
 // followed while the user goes elsewhere in Gallery.
 import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import PhotoBookModal from '#lib/modals/PhotoBookModal.svelte';
 import {
   BOOK_PHOTOS,
@@ -121,6 +122,23 @@ class PhotoBookManager {
   items = $state<BookItem[]>([]);
   #available = $state(false);
   #checked = false;
+  #epoch = 0;
+  #nextRun = 0;
+  #runs = new Map<string, number>();
+  #timers = new Set<{ timer: ReturnType<typeof setTimeout>; wake: () => void }>();
+
+  constructor() {
+    eventManager.on({ AuthLogout: () => this.reset() });
+  }
+
+  reset() {
+    this.#epoch++;
+    this.items = [];
+    this.#available = false;
+    this.#checked = false;
+    this.#runs.clear();
+    this.#abortTimers();
+  }
 
   /** Curator answers, makes books and works for whoever is signed in (curatorIsMine), where this library's Curator
   makes them (gallery/libraries): until then the menus and the palette leave them out */
@@ -135,19 +153,32 @@ class PhotoBookManager {
       return;
     }
     this.#checked = true;
+    const epoch = this.#epoch;
     curator
       .kinds()
-      .then((kinds) => (this.#available = kinds.some(({ kind }) => kind === 'book.make')))
-      .catch(() => (this.#available = false));
+      .then((kinds) => {
+        if (epoch === this.#epoch) {
+          this.#available = kinds.some(({ kind }) => kind === 'book.make');
+        }
+      })
+      .catch(() => {
+        if (epoch === this.#epoch) {
+          this.#available = false;
+        }
+      });
   }
 
   /** An album's book: the dialog starts from its name, and from as many photos as it has, up to a book's usual. */
   async askForAlbum(album: AlbumResponseDto) {
+    const epoch = this.#epoch;
     const photos = Math.min(BOOK_PHOTOS.standard, Math.max(BOOK_PHOTOS.least, album.assetCount));
     const choice = await modalManager.show<BookDialog>(PhotoBookModal, {
       title: albumBookTitle(album.albumName),
       photos,
     });
+    if (epoch !== this.#epoch) {
+      return;
+    }
     if (choice) {
       this.start({ album_id: album.id }, choice, choice.title || albumBookTitle(album.albumName));
     }
@@ -155,12 +186,18 @@ class PhotoBookManager {
 
   /** A year's book: the dialog offers the years with photos, starting from the last full one. */
   async askForYear() {
+    const epoch = this.#epoch;
     let years: BookYear[];
     try {
       years = await photoYears();
     } catch (error) {
-      const translate = await getFormatter();
-      handleError(error, translate('errors.something_went_wrong'));
+      if (epoch === this.#epoch) {
+        const translate = await getFormatter();
+        handleError(error, translate('errors.something_went_wrong'));
+      }
+      return;
+    }
+    if (epoch !== this.#epoch) {
       return;
     }
     const year = bookYear(years);
@@ -173,6 +210,9 @@ class PhotoBookManager {
       years,
       year,
     });
+    if (epoch !== this.#epoch) {
+      return;
+    }
     if (choice?.year) {
       this.start({ year: choice.year }, choice, choice.title || String(choice.year));
     }
@@ -188,20 +228,54 @@ class PhotoBookManager {
       { key, subject, title, label, photos, status: 'making', stage: 'waiting', done: 0, total: 0, progress: 0 },
       ...this.items.filter((item) => item.key !== key),
     ];
-    void this.#make(key);
+    const epoch = this.#epoch;
+    const runId = ++this.#nextRun;
+    this.#runs.set(key, runId);
+    void this.#make(key, runId, epoch);
   }
 
   #item(key: string) {
     return this.items.find((item) => item.key === key);
   }
 
-  async #make(key: string) {
+  #isCurrent(key: string, runId: number, epoch: number) {
+    return epoch === this.#epoch && this.#runs.get(key) === runId;
+  }
+
+  #sleep(ms: number, epoch: number): Promise<boolean> {
+    if (epoch !== this.#epoch) {
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>((resolve) => {
+      const entry = {
+        timer: undefined as unknown as ReturnType<typeof setTimeout>,
+        wake: () => {
+          clearTimeout(entry.timer);
+          this.#timers.delete(entry);
+          resolve(epoch === this.#epoch);
+        },
+      };
+      entry.timer = setTimeout(entry.wake, ms);
+      this.#timers.add(entry);
+    });
+  }
+
+  #abortTimers() {
+    for (const entry of this.#timers) {
+      entry.wake();
+    }
+  }
+
+  async #make(key: string, runId: number, epoch: number) {
     const item = this.#item(key);
-    if (!item) {
+    if (!item || !this.#isCurrent(key, runId, epoch)) {
       return;
     }
     try {
       const { job } = await curator.makeBook(item.subject, item.title || undefined, item.photos);
+      if (!this.#isCurrent(key, runId, epoch)) {
+        return;
+      }
       const started = this.#item(key);
       if (!started) {
         return;
@@ -209,7 +283,9 @@ class PhotoBookManager {
       started.jobId = job;
       let misses = 0;
       for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        if (!(await this.#sleep(POLL_MS, epoch)) || !this.#isCurrent(key, runId, epoch)) {
+          return;
+        }
         // while another account is signed in in the tab, the owner's book is not asked about; it is followed again once
         // Curator's owner is back (curatorIsMine)
         if (!curatorIsMine()) {
@@ -220,10 +296,16 @@ class PhotoBookManager {
           row = await curator.book(job);
           misses = 0;
         } catch (error) {
+          if (!this.#isCurrent(key, runId, epoch)) {
+            return;
+          }
           if (++misses >= MISSES) {
             throw error;
           }
           continue;
+        }
+        if (!this.#isCurrent(key, runId, epoch)) {
+          return;
         }
         const live = this.#item(key);
         if (live?.jobId !== job) {
@@ -244,6 +326,9 @@ class PhotoBookManager {
         }
       }
     } catch (error) {
+      if (!this.#isCurrent(key, runId, epoch)) {
+        return;
+      }
       const live = this.#item(key);
       if (live) {
         live.status = 'failed';

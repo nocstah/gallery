@@ -371,19 +371,21 @@ const movePath = (id: string, tail = '') => {
 
 /** The moves that involve this library: the one under way, and those that ended in the last 7 days. */
 export const listMoves = async (): Promise<MoveStatus[]> => {
-  const { data } = await read('/v1/moves');
-  const moves = isRecord(data) && Array.isArray(data.moves) ? data.moves : [];
-  return moves.map((move) => parseStatus(move)).filter((move): move is MoveStatus => !!move);
+  const { status, data } = await read('/v1/moves');
+  if (!isRecord(data) || !Array.isArray(data.moves)) {
+    throw new MoverError('failed', status);
+  }
+  return data.moves.map((move) => parseStatus(move)).filter((move): move is MoveStatus => !!move);
 };
 
 /** One move, as this library's side may see it. */
 export const moveStatus = async (id: string): Promise<MoveStatus> => {
-  const { data } = await read(movePath(id));
-  const status = parseStatus(data);
-  if (!status) {
-    throw new MoverError('failed');
+  const { status, data } = await read(movePath(id));
+  const parsed = parseStatus(data);
+  if (!parsed) {
+    throw new MoverError('failed', status);
   }
-  return status;
+  return parsed;
 };
 
 /** The source's hand-off (POST /v1/moves). Its 202 means the receiver checks the move, and owns the key. */

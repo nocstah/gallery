@@ -163,8 +163,11 @@
     stackExpandManager.spotlight = stackGroup;
     onMouseEvent?.({ isMouseOver: true, selectedGroupIndex: groupIndex });
     // Local Omarchy layer: the photo under the pointer (or with the keyboard focus, onfocus below) is the one the
-    // inspector shows (managers/inspector-link); with no inspector open this only remembers it
-    inspectorFeed.point(asset);
+    // inspector shows (managers/inspector-link); with no inspector open this only remembers it. Locked photos never
+    // reach the inspector.
+    if (asset.visibility !== AssetVisibility.Locked) {
+      inspectorFeed.point(asset);
+    }
   };
 
   const onMouseLeave = () => {
@@ -286,7 +289,11 @@
   style:height="{height}px"
   onmouseenter={onMouseEnter}
   onmouseleave={onMouseLeave}
-  onfocus={() => inspectorFeed.point(asset)}
+  onfocus={() => {
+    if (asset.visibility !== AssetVisibility.Locked) {
+      inspectorFeed.point(asset);
+    }
+  }}
   onblur={() => inspectorFeed.unpoint(asset.id)}
   {@attach longPress({ onLongPress: () => onSelect?.($state.snapshot(asset)) })}
   onkeydown={(evt) => {

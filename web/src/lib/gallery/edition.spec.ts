@@ -75,17 +75,57 @@ describe('Kioku edition', () => {
     }
   });
 
+  it('decodes percent-encoding, repeated slashes, dot-segments, and fails closed on malformed encoding', () => {
+    for (const path of [
+      '/%6cocked',
+      '/%6Cocked/photos/asset-1',
+      '/admin/%73torage-migration',
+      '/%73haring',
+      '/%69nbox',
+      '/utilities/%73lips',
+      '/admin/storage%2dmigration',
+      '//locked',
+      '///admin///%73torage-migration',
+      '/a/%2e%2e/locked',
+      '/%2e/sharing',
+      '/%ZZ',
+      '/%E0%A4%A',
+      '/photos/%',
+    ]) {
+      expect(leftOutOfVaults(path), path).toBe(true);
+    }
+    expect(leftOutOfVaults('/%70hotos')).toBe(false);
+  });
+
+  it('also matches SvelteKit route ids, stripping route groups', () => {
+    expect(leftOutOfVaults('/anything', '/(user)/locked/[[photos=photos]]/[[assetId=id]]')).toBe(true);
+    expect(leftOutOfVaults('/anything', '/admin/users/(list)/new')).toBe(true);
+    expect(leftOutOfVaults('/anything', '/admin/storage-migration')).toBe(true);
+    expect(leftOutOfVaults('/photos', '/(user)/photos/[[assetId=id]]')).toBe(false);
+    expect(leftOutOfVaults('/photos', null)).toBe(false);
+  });
+
   it("sends a vault's Gallery from each page it leaves out to Photos, and from nowhere else", () => {
     vi.stubEnv('VITE_KIOKU_EDITION', 'vault');
     expect(vaultEdition()).toBe(true);
-    let thrown: unknown;
-    try {
-      notInVaults(new URL('https://vault-0123456789.localhost:2299/spaces/space-1'));
-    } catch (error) {
-      thrown = error;
+    for (const [url, routeId] of [
+      ['https://vault-0123456789.localhost:2299/spaces/space-1', undefined],
+      ['https://vault-0123456789.localhost:2299/%6cocked', undefined],
+      ['https://vault-0123456789.localhost:2299/admin/%73torage-migration', undefined],
+      ['https://vault-0123456789.localhost:2299/%ZZ', undefined],
+      ['https://vault-0123456789.localhost:2299/photos', '/(user)/locked/[[photos=photos]]/[[assetId=id]]'],
+    ] as const) {
+      let thrown: unknown;
+      try {
+        notInVaults(new URL(url), routeId);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, url).toMatchObject({ status: 307, location: '/photos' });
     }
-    expect(thrown).toMatchObject({ status: 307, location: '/photos' });
-    expect(() => notInVaults(new URL('https://vault-0123456789.localhost:2299/photos'))).not.toThrow();
+    expect(() =>
+      notInVaults(new URL('https://vault-0123456789.localhost:2299/photos'), '/(user)/photos/[[assetId=id]]'),
+    ).not.toThrow();
   });
 
   it('offers no map or email in a vault, and gives its maps an empty style that asks no tile server', () => {

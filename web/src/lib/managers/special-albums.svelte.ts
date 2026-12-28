@@ -174,6 +174,7 @@ export class SpecialAlbumManager {
   count = $state<number | undefined>();
   #looking: Promise<string | undefined> | undefined;
   #checked = false;
+  #epoch = 0;
 
   constructor({
     name,
@@ -197,6 +198,15 @@ export class SpecialAlbumManager {
     this.words = words;
     this.ownerOnly = ownerOnly;
     this.iconCover = iconCover;
+    eventManager.on({ AuthLogout: () => this.reset() });
+  }
+
+  reset() {
+    this.#epoch++;
+    this.albumId = undefined;
+    this.count = undefined;
+    this.#looking = undefined;
+    this.#checked = false;
   }
 
   /**
@@ -210,6 +220,7 @@ export class SpecialAlbumManager {
     return (
       !vaultEdition() &&
       libraryHas('specialAlbums') &&
+      !authManager.isSharedLink &&
       (!this.ownerOnly || (authManager.authenticated && authManager.user.isAdmin))
     );
   }
@@ -228,13 +239,18 @@ export class SpecialAlbumManager {
   }
 
   /** The album by its name (the user's own), so a renamed or deleted one is noticed; throws when Gallery can't say. */
-  async #fetch() {
+  async #fetch(epoch = this.#epoch) {
     if (!this.offered) {
-      this.albumId = undefined;
-      this.count = undefined;
+      if (epoch === this.#epoch) {
+        this.albumId = undefined;
+        this.count = undefined;
+      }
       return;
     }
     const [album] = await getAllAlbums({ name: this.name, isOwned: true });
+    if (epoch !== this.#epoch) {
+      return;
+    }
     this.albumId = album?.id;
     this.count = album?.assetCount;
     return album?.id;
@@ -242,32 +258,42 @@ export class SpecialAlbumManager {
 
   /** Looks the album up for the sidebar and the album picker; a failed lookup keeps what was known. */
   lookUp() {
-    this.#looking ??= this.#fetch()
-      .catch(() => this.albumId)
-      .finally(() => {
-        this.#looking = undefined;
-      });
+    const epoch = this.#epoch;
+    if (!this.#looking) {
+      const task = this.#fetch(epoch)
+        .catch(() => (epoch === this.#epoch ? this.albumId : undefined))
+        .finally(() => {
+          if (this.#looking === task) {
+            this.#looking = undefined;
+          }
+        });
+      this.#looking = task;
+    }
     return this.#looking;
   }
 
   /** The album, looked up once per page load (the user layout asks at start). */
   async ready() {
+    const epoch = this.#epoch;
     if (!this.#checked) {
       this.#checked = true;
       await this.lookUp();
     }
-    return this.albumId;
+    return epoch === this.#epoch ? this.albumId : undefined;
   }
 
-  async #album() {
+  async #album(epoch = this.#epoch) {
     // a lookup that failed must not make a second album
-    const id = await this.#fetch();
-    if (id) {
+    const id = await this.#fetch(epoch);
+    if (id || epoch !== this.#epoch) {
       return id;
     }
     const album = await createAlbum({ createAlbumDto: { albumName: this.name } });
     // newest first, as in Photos
     await updateAlbumInfo({ id: album.id, updateAlbumDto: { order: AssetOrder.Desc } }).catch(() => undefined);
+    if (epoch !== this.#epoch) {
+      return;
+    }
     this.albumId = album.id;
     this.count = 0;
     return album.id;
@@ -282,17 +308,24 @@ export class SpecialAlbumManager {
   async #visibilities(assets: SpecialAsset[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const known = new Map<string, string | undefined>();
+    const me = authManager.authenticated ? authManager.user.id : undefined;
+    if (!me) {
+      return known;
+    }
     const unknown: string[] = [];
-    for (const { id, visibility } of assets) {
-      known.set(id, visibility);
-      if (!visibility) {
+    for (const { id, visibility, ownerId } of assets) {
+      if (ownerId && ownerId !== me) {
+        known.set(id, undefined);
+      } else if (visibility && ownerId === me) {
+        known.set(id, visibility);
+      } else {
+        known.set(id, undefined);
         unknown.push(id);
       }
     }
     const read = await readEach(unknown, (id) => getAssetInfo({ ...authManager.params, id }));
     for (const [id, asset] of read) {
-      const own = asset && (!authManager.authenticated || asset.ownerId === authManager.user.id);
-      known.set(id, own ? asset.visibility : undefined);
+      known.set(id, asset && asset.ownerId === me ? asset.visibility : undefined);
     }
     return known;
   }
@@ -321,7 +354,13 @@ export class SpecialAlbumManager {
 
   /** Whether taking this photo out would put it back in Photos (the viewer moves on first when it would). */
   async wouldReturn(asset: SpecialAsset) {
+    if (!this.offered || !authManager.authenticated) {
+      return false;
+    }
     const visibility = await this.#visibilities([asset]);
+    if (visibility.get(asset.id) === undefined) {
+      return false;
+    }
     const { mine, elsewhere } = await this.#notes([asset.id]);
     return planDone([asset.id], visibility, mine, elsewhere).length > 0;
   }
@@ -331,12 +370,16 @@ export class SpecialAlbumManager {
   undo. Resolves with what it did, or undefined when nothing moved.
   */
   async move(assets: SpecialAsset[], { quiet = false }: { quiet?: boolean } = {}) {
-    if (!this.offered) {
+    if (!this.offered || !authManager.authenticated) {
       return;
     }
+    const epoch = this.#epoch;
     const translate = get(t);
     try {
       const visibility = await this.#visibilities(assets);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const ids = assets
         .map(({ id }) => id)
         .filter((id) => {
@@ -349,8 +392,14 @@ export class SpecialAlbumManager {
         }
         return;
       }
-      const albumId = await this.#album();
+      const albumId = await this.#album(epoch);
+      if (!albumId || epoch !== this.#epoch) {
+        return;
+      }
       const tagId = await this.#tag();
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const results = await addAssetsToAlbum({ ...authManager.params, id: albumId, bulkIdsDto: { ids } });
       // eslint-disable-next-line svelte/prefer-svelte-reactivity
       const added = new Set(succeeded(results));
@@ -361,6 +410,9 @@ export class SpecialAlbumManager {
       const { elsewhere } = await this.#notes(
         there.filter((id) => added.has(id) && visibility.get(id) === AssetVisibility.Archive),
       );
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const { notes, archive } = planMove(there, visibility, added, elsewhere);
       if (notes.length > 0) {
         await updateBulkAssetMetadata({
@@ -373,10 +425,16 @@ export class SpecialAlbumManager {
       if (archive.length > 0) {
         await updateAssets({ assetBulkUpdateDto: { ids: archive, visibility: AssetVisibility.Archive } });
       }
+      if (epoch !== this.#epoch) {
+        return;
+      }
       this.count = (this.count ?? 0) + added.size;
       eventManager.emit('AlbumAddAssets', { assetIds: [...added], albumIds: [albumId] });
       // every live view catches up, whichever way the photos came (the album picker tells no page)
       await refreshAssets(archive);
+      if (epoch !== this.#epoch) {
+        return;
+      }
 
       if (!quiet && there.length > 0) {
         const label = translate(this.words.moved, { values: { count: there.length } });
@@ -402,7 +460,9 @@ export class SpecialAlbumManager {
                 assetMetadataBulkDeleteDto: { items: notes.map(({ id }) => ({ assetId: id, key: this.key })) },
               });
             }
-            this.count = Math.max(0, (this.count ?? 0) - added.size);
+            if (epoch === this.#epoch) {
+              this.count = Math.max(0, (this.count ?? 0) - added.size);
+            }
             await refreshAssets(free);
             return free.length > 0 ? translate('back_in_photos_count', { values: { count: free.length } }) : undefined;
           },
@@ -412,22 +472,37 @@ export class SpecialAlbumManager {
       }
       return { albumId, added: [...added], archived: archive, count: there.length };
     } catch (error) {
-      handleError(error, translate(this.words.failed));
+      if (epoch === this.#epoch) {
+        handleError(error, translate(this.words.failed));
+      }
     }
   }
 
   /** Takes photos out: out of the album and the tag, back where they came from. Resolves with what it did. */
   async done(assets: SpecialAsset[]) {
+    if (!this.offered || !authManager.authenticated) {
+      return;
+    }
+    const epoch = this.#epoch;
     const translate = get(t);
     try {
       const visibility = await this.#visibilities(assets);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const ids = assets.map(({ id }) => id).filter((id) => visibility.get(id) !== undefined);
       if (ids.length === 0) {
         return;
       }
-      const albumId = await this.#fetch();
+      const albumId = await this.#fetch(epoch);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const tagId = await this.#tag();
       const { mine: notes, elsewhere } = await this.#notes(ids);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const back = planDone(ids, visibility, notes, elsewhere);
       const removed = albumId ? succeeded(await removeAssetFromAlbum({ id: albumId, bulkIdsDto: { ids } })) : [];
       const untagged = succeeded(await untagAssets({ id: tagId, bulkIdsDto: { ids } }));
@@ -440,11 +515,17 @@ export class SpecialAlbumManager {
           assetMetadataBulkDeleteDto: { items: noted.map((id) => ({ assetId: id, key: this.key })) },
         });
       }
+      if (epoch !== this.#epoch) {
+        return;
+      }
       this.count = Math.max(0, (this.count ?? 0) - removed.length);
       if (albumId && removed.length > 0) {
         eventManager.emit('AlbumRemoveAssets', { assetIds: removed, albumIds: [albumId] });
       }
       await refreshAssets(back);
+      if (epoch !== this.#epoch) {
+        return;
+      }
 
       const label =
         back.length === ids.length
@@ -470,7 +551,9 @@ export class SpecialAlbumManager {
               },
             });
           }
-          this.count = (this.count ?? 0) + removed.length;
+          if (epoch === this.#epoch) {
+            this.count = (this.count ?? 0) + removed.length;
+          }
           await refreshAssets(back);
           return translate(this.words.moved, { values: { count: ids.length } });
         },
@@ -479,7 +562,9 @@ export class SpecialAlbumManager {
       toastUndoable(label, entry);
       return { back, removed };
     } catch (error) {
-      handleError(error, translate(this.words.failed));
+      if (epoch === this.#epoch) {
+        handleError(error, translate(this.words.failed));
+      }
     }
   }
 }

@@ -25,6 +25,8 @@ class MemoryFactsManager {
   #queued = false;
   // the sign-out that forgets them is listened for from the first request on, so importing this costs nothing
   #listening = false;
+  #epoch = 0;
+  #timers = new Set<{ timer: ReturnType<typeof setTimeout>; wake: () => void }>();
   // who waits for answers (settle): woken whenever a batch is answered or given up on, and on sign-out
   #waiters = new Set<() => void>();
 
@@ -55,7 +57,8 @@ class MemoryFactsManager {
   /** Ask for these memories' facts and wait until Curator has answered for all of them, or its patience is up (a
   memory's page waits so before it checks which card the photo in its address belongs to). */
   async settle(memoryIds: string[]): Promise<void> {
-    while (!this.settledAll(memoryIds)) {
+    const epoch = this.#epoch;
+    while (!this.settledAll(memoryIds) && epoch === this.#epoch) {
       const answered = new Promise<void>((resolve) => this.#waiters.add(resolve));
       this.request(memoryIds);
       await answered;
@@ -80,7 +83,8 @@ class MemoryFactsManager {
     }
     if (this.#queue.size > 0 && !this.#queued) {
       this.#queued = true;
-      queueMicrotask(() => void this.#flush());
+      const epoch = this.#epoch;
+      queueMicrotask(() => void this.#flush(epoch));
     }
   }
 
@@ -91,19 +95,28 @@ class MemoryFactsManager {
     this.request([memoryId]);
   }
 
-  async #flush() {
+  async #flush(epoch: number) {
+    if (epoch !== this.#epoch) {
+      return;
+    }
     this.#queued = false;
     const ids = [...this.#queue];
     this.#queue.clear();
+    if (ids.length === 0) {
+      return;
+    }
     await Promise.all(
       Array.from({ length: Math.ceil(ids.length / BATCH) }, (_, index) =>
-        this.#ask(ids.slice(index * BATCH, (index + 1) * BATCH)),
+        this.#ask(ids.slice(index * BATCH, (index + 1) * BATCH), epoch),
       ),
     );
   }
 
-  async #ask(batch: string[]) {
+  async #ask(batch: string[], epoch: number) {
     const unknown = () => {
+      if (epoch !== this.#epoch) {
+        return;
+      }
       for (const id of batch) {
         if (!this.#facts.has(id)) {
           this.#facts.set(id, null);
@@ -113,13 +126,34 @@ class MemoryFactsManager {
     const answered = curator
       .memoryFacts(batch)
       .then(({ memories }) => {
+        if (epoch !== this.#epoch) {
+          return;
+        }
         for (const id of batch) {
           this.#facts.set(id, memories?.[id] ?? null);
         }
       })
       // Curator not answering: these memories are titled by what they say of themselves
       .catch(unknown);
-    await Promise.race([answered, new Promise((resolve) => setTimeout(resolve, PATIENCE_MS))]);
+    let patienceEntry: { timer: ReturnType<typeof setTimeout>; wake: () => void } | undefined;
+    const patience = new Promise<void>((resolve) => {
+      const entry = {
+        timer: undefined as unknown as ReturnType<typeof setTimeout>,
+        wake: () => {
+          clearTimeout(entry.timer);
+          this.#timers.delete(entry);
+          resolve();
+        },
+      };
+      entry.timer = setTimeout(entry.wake, PATIENCE_MS);
+      this.#timers.add(entry);
+      patienceEntry = entry;
+    });
+    await Promise.race([answered, patience]);
+    patienceEntry?.wake();
+    if (epoch !== this.#epoch) {
+      return;
+    }
     unknown();
     this.#wake();
   }
@@ -133,9 +167,14 @@ class MemoryFactsManager {
   }
 
   #clear() {
+    this.#epoch++;
     this.#facts.clear();
     this.#asked.clear();
     this.#queue.clear();
+    this.#queued = false;
+    for (const entry of this.#timers) {
+      entry.wake();
+    }
     this.#wake();
   }
 }

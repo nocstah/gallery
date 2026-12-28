@@ -3,6 +3,7 @@
 // asset, drop it and put it back, so the tile leaves at once instead of when the server's trash event reaches the page.
 // Inside an album the gesture takes the photo out of that album only, as Delete does in a Mac Photos album (the owner
 // chose it: "remove from this album"); the album page says which album is on screen.
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
@@ -34,14 +35,14 @@ export const quickTrashInAlbum = (takeOut: TakeOut | undefined) => {
 };
 
 /** Takes photos out of an album, with an Undo (utils/undoable); the grids drop their tiles on AlbumRemoveAssets. */
-export const takeOutOfAlbum = async (albumId: string, ids: string[]) => {
+export const takeOutOfAlbum = async (albumId: string, ids: string[]): Promise<string[]> => {
   const $t = await getFormatter();
   try {
     const results = await removeAssetFromAlbum({ id: albumId, bulkIdsDto: { ids } });
     const removed = results.filter(({ success }) => success).map(({ id }) => id);
     if (removed.length === 0) {
       toastManager.warning($t('assets_remove_failed_count', { values: { count: ids.length } }));
-      return;
+      return [];
     }
     eventManager.emit('AlbumRemoveAssets', { assetIds: removed, albumIds: [albumId] });
     removedFromAlbumDone(
@@ -49,8 +50,10 @@ export const takeOutOfAlbum = async (albumId: string, ids: string[]) => {
       removed,
       $t('remove_from_album_action_prompt', { values: { count: removed.length } }),
     );
+    return removed;
   } catch (error) {
     handleError(error, $t('errors.error_removing_assets_from_album'));
+    return [];
   }
 };
 
@@ -98,7 +101,13 @@ export const quickTrash = (
     }
     return;
   }
-  if (!featureFlagsManager.value.trash || asset.isTrashed) {
+  if (
+    !featureFlagsManager.value.trash ||
+    asset.isTrashed ||
+    !authManager.authenticated ||
+    authManager.isSharedLink ||
+    asset.ownerId !== authManager.user.id
+  ) {
     return;
   }
   handlePromiseError(deleteAssets(false, onDelete, [asset], onUndo));
