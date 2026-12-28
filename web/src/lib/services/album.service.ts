@@ -232,6 +232,7 @@ export const getAlbumAssetActions = (
   const PinToTop: ActionItem = {
     title: pinned ? $t('album_photo_unpin') : $t('album_photo_pin'),
     icon: pinned ? mdiPinOffOutline : mdiPinOutline,
+    shortcuts: [{ key: 'p', shift: true }],
     $if: () => canPin,
     onAction: () => void albumPins.toggle(album.id, [asset.id]),
   };

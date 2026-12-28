@@ -797,6 +797,7 @@
   "album_people_more": "{count, plural, one {# more person} other {# more people}}",
   "album_photo_pin": "Pin to top",
   "album_photo_pin_failed": "Couldn't update pinned photos",
+  "album_photo_pin_shortcut": "Pin or unpin to top",
   "album_photo_pinned": "Pinned",
   "album_photo_pinned_count": "{count, plural, one {# photo pinned to top} other {# photos pinned to top}}",
   "album_photo_unpin": "Unpin from top",

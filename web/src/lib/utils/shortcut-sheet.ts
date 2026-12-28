@@ -145,6 +145,7 @@ export const shortcutSections = ($t: MessageFormatter, account: SheetAccount): S
             [
               ['L'],
               ['Shift', 'L'],
+              ['Shift', 'P'],
               ...(tags ? [['T']] : []),
               ['Shift', 'A'],
               ['Shift', 'D'],
@@ -160,12 +161,14 @@ export const shortcutSections = ($t: MessageFormatter, account: SheetAccount): S
       ],
     },
     {
-      // routes/(user)/albums/[albumId=id]: Escape's steps, utils/quick-trash (out of the album, with Undo)
+      // routes/(user)/albums/[albumId=id]: Escape's steps, utils/quick-trash (out of the album, with Undo),
+      // TimelineKeyboardActions & AssetViewerNavBar (⇧P pin/unpin to top)
       id: 'album',
       title: $t('shortcut_section_album'),
       rows: [
         ...only(
           signedIn,
+          row([['Shift', 'P']], $t('album_photo_pin_shortcut'), $t('shortcut_note_pointer')),
           row([['Shift', 'middle-click']], $t('shortcut_album_take_out')),
           row([['Ctrl', 'Z']], $t('shortcut_undo')),
         ),

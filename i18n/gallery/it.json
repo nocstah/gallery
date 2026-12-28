@@ -797,6 +797,7 @@
   "album_people_more": "{count, plural, one {Ancora # persona} other {Altre # persone}}",
   "album_photo_pin": "Fissa in alto",
   "album_photo_pin_failed": "Impossibile aggiornare le foto fissate",
+  "album_photo_pin_shortcut": "Fissa o rimuovi dall’alto",
   "album_photo_pinned": "Fissate",
   "album_photo_pinned_count": "{count, plural, one {# foto fissata in alto} other {# foto fissate in alto}}",
   "album_photo_unpin": "Rimuovi dai fissati in alto",

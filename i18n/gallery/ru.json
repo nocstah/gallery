@@ -797,6 +797,7 @@
   "album_people_more": "{count, plural, one {Ещё # человек} few {Ещё # человека} many {Ещё # человек} other {Ещё # человека}}",
   "album_photo_pin": "Закрепить вверху",
   "album_photo_pin_failed": "Не удалось обновить закреплённые фото",
+  "album_photo_pin_shortcut": "Закрепить или открепить сверху",
   "album_photo_pinned": "Закреплено",
   "album_photo_pinned_count": "{count, plural, one {# фото закреплено вверху} few {# фото закреплены вверху} many {# фото закреплено вверху} other {# фото закреплено вверху}}",
   "album_photo_unpin": "Открепить сверху",

@@ -810,6 +810,7 @@
   "album_people_more": "還有 {count} 人",
   "album_photo_pin": "釘選至頂端",
   "album_photo_pin_failed": "無法更新已釘選的相片",
+  "album_photo_pin_shortcut": "置頂或取消置頂",
   "album_photo_pinned": "已釘選",
   "album_photo_pinned_count": "{count, plural, other {已將 # 張相片釘選至頂端}}",
   "album_photo_unpin": "從頂端取消釘選",

@@ -850,6 +850,7 @@
   {assetInteraction}
   {onEscape}
   {album}
+  {isSelectionMode}
   grouping={activeGrouping}
   onGrouping={onGroupingChange}
 />

@@ -799,6 +799,7 @@
   "album_people_more": "{count, plural, one {# weitere Person} other {# weitere Personen}}",
   "album_photo_pin": "Oben anheften",
   "album_photo_pin_failed": "Angeheftete Fotos konnten nicht aktualisiert werden",
+  "album_photo_pin_shortcut": "Oben anheften oder lösen",
   "album_photo_pinned": "Angeheftet",
   "album_photo_pinned_count": "{count, plural, one {# Foto oben angeheftet} other {# Fotos oben angeheftet}}",
   "album_photo_unpin": "Von oben lösen",

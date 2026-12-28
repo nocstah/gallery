@@ -56,7 +56,9 @@ describe('shortcutSections', () => {
     expect(keysFor(family, 'selection', 'deselect_all')).toEqual([['Ctrl', 'D']]);
     expect(keysFor(family, 'selection', 'add_to_album')).toEqual([['L']]);
     expect(keysFor(family, 'selection', 'new_album_from_selection')).toEqual([['N']]);
+    expect(keysFor(family, 'album', 'album_photo_pin_shortcut')).toEqual([['Shift', 'P']]);
     expect(keysFor(family, 'album', 'shortcut_album_take_out')).toEqual([['Shift', 'middle-click']]);
+    expect(keysFor(family, 'viewer', 'shortcut_viewer_as_selection')).toContainEqual(['Shift', 'P']);
   });
 
   it("gives the owner Villa, QR and the AI inbox's keys, and a family account none of them", () => {
@@ -101,6 +103,7 @@ describe('shortcutSections', () => {
       'shortcut_copy_link',
     ]);
     expect(actions(visitor, 'selection')).toEqual(['download', 'deselect_all']);
+    expect(actions(visitor, 'album')).not.toContain('album_photo_pin_shortcut');
     expect(actions(visitor, 'viewer')).not.toContain('favorite_or_unfavorite_photo');
   });
 });

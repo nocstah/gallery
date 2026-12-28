@@ -108,6 +108,7 @@
   const Actions = $derived(
     getAssetActions($t, { ...asset, stackPrimaryAssetId: stack?.primaryAssetId }, album, { space }),
   );
+  const AlbumActions = $derived(album ? getAlbumAssetActions($t, album, asset) : undefined);
   const StackActions = $derived(getStackActions($t, stack, asset, !!viewerAlbumId(album)));
   const SpatialActions = $derived(getSpatialSceneActions($t, asset));
   const sharedLink = getSharedLink();
@@ -268,10 +269,9 @@
   <ActionMenuItem action={StackActions.SetPrimaryAsset} />
   <ActionMenuItem action={StackActions.RemoveAsset} />
 
-  {#if album}
-    {const { SetCover, PinToTop } = $derived(getAlbumAssetActions($t, album, asset))}
-    <ActionMenuItem action={PinToTop} />
-    <ActionMenuItem action={SetCover} />
+  {#if AlbumActions}
+    <ActionMenuItem action={AlbumActions.PinToTop} hint />
+    <ActionMenuItem action={AlbumActions.SetCover} />
   {/if}
   {#if person}
     {const { SetFeaturedPhoto } = $derived(getPersonAssetActions($t, person, asset))}
@@ -313,6 +313,7 @@
     Close,
     Cast,
     ...Object.values(Actions),
+    ...(AlbumActions ? [AlbumActions.PinToTop] : []),
     Adjust,
     RemoveObjects,
     LiveEffects,

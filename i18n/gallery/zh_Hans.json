@@ -801,6 +801,7 @@
   "album_people_more": "还有 {count} 人",
   "album_photo_pin": "置顶",
   "album_photo_pin_failed": "无法更新已置顶的照片",
+  "album_photo_pin_shortcut": "置顶或取消置顶",
   "album_photo_pinned": "已置顶",
   "album_photo_pinned_count": "{count, plural, other {已将 # 张照片置顶}}",
   "album_photo_unpin": "取消置顶",

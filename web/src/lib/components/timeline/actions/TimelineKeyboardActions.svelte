@@ -4,6 +4,7 @@
     setFocusToAsset as setFocusAssetInit,
     setFocusTo as setFocusToInit,
   } from '#lib/components/timeline/actions/focus-actions.ts';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -26,6 +27,7 @@
   import { searchStore } from '#lib/stores/search.svelte.ts';
   import { handlePromiseError } from '#lib/utils.ts';
   import { deleteAssets } from '#lib/utils/actions.ts';
+  import { isAlbumEditor } from '#lib/utils/album-utils.ts';
   import { selectAllAssets } from '#lib/utils/asset-utils.ts';
   import { revealDelta, rowNeighbour, rowOf } from '#lib/utils/grid-rows.ts';
   import { holdQuickTrash, quickTrash } from '#lib/utils/quick-trash.ts';
@@ -40,6 +42,8 @@
     scrollToAsset: (asset: TimelineAsset) => boolean;
     /** the album the timeline shows, if any (inside a special album its key takes photos out) */
     album?: AlbumResponseDto | null;
+    /** true in asset/cover picker modes (suppresses album pin shortcut) */
+    isSelectionMode?: boolean;
     /** Local Omarchy layer: the grouping shown and the page's way to change it, for O (where the page offers the
     Years and Months overviews) */
     grouping?: TimelineGrouping;
@@ -52,6 +56,7 @@
     onEscape,
     scrollToAsset,
     album = null,
+    isSelectionMode = false,
     grouping = 'day',
     onGrouping,
   }: Props = $props();
@@ -113,14 +118,56 @@
     assetInteraction.clear();
   };
 
-  // Local Omarchy layer: with nothing selected, a special album's key acts on the photo under the pointer (its tile
-  // wears the accent border: hover is focus here), or else on the one keyboard focus is on
+  // Local Omarchy layer: with nothing selected, a special album's key or Shift+P acts on the photo under the pointer
+  // (its tile wears the accent border: hover is focus here), or else on the one keyboard focus is on
+  const pointedTile = () =>
+    document.querySelector<HTMLElement>('[data-thumbnail-focus-container][data-asset]:hover') ??
+    document.activeElement?.closest<HTMLElement>('[data-thumbnail-focus-container][data-asset]');
+
   const pointedAsset = () => {
-    const tile =
-      document.querySelector<HTMLElement>('[data-thumbnail-focus-container][data-asset]:hover') ??
-      document.activeElement?.closest<HTMLElement>('[data-thumbnail-focus-container][data-asset]');
-    const id = tile?.dataset.asset;
+    const id = pointedTile()?.dataset.asset;
     return id ? timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) : undefined;
+  };
+
+  const canPinInAlbum = $derived(
+    !!album &&
+      !isSelectionMode &&
+      authManager.authenticated &&
+      !authManager.isSharedLink &&
+      Array.isArray(album.albumUsers) &&
+      isAlbumEditor(album, authManager.user.id),
+  );
+
+  // Local Omarchy layer: Shift+P pins/unpins the selected photos (or the photo under the pointer/focus) to the top of
+  // this album (gallery/album-pins). Handles tiles in the top Pinned strip even before their chronological month loads.
+  const togglePinAlbumAssets = async () => {
+    if (!album || !canPinInAlbum) {
+      return;
+    }
+    const selected = assetInteraction.selectionActive;
+    if (selected) {
+      const ownedIds = assetInteraction.getOwnedAssets().map(({ id }) => id);
+      if (ownedIds.length === 0) {
+        return;
+      }
+      if (await albumPins.toggle(album.id, ownedIds)) {
+        assetInteraction.clear();
+      }
+      return;
+    }
+    const id = pointedTile()?.dataset.asset;
+    if (!id) {
+      return;
+    }
+    const asset = timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id });
+    if (asset) {
+      if (asset.ownerId !== authManager.user.id) {
+        return;
+      }
+    } else if (!albumPins.has(album.id, id)) {
+      return;
+    }
+    await albumPins.toggle(album.id, [id]);
   };
 
   // Local Omarchy layer: a special album's key (B To do, V Villa: managers/special-albums) moves the selection, or the
@@ -322,6 +369,9 @@
     // Local Omarchy layer: the special albums' keys, for the selection or the photo under the pointer
     for (const special of offeredSpecialAlbums()) {
       shortcuts.push({ shortcut: { key: special.shortcut }, onShortcut: () => toggleSpecial(special) });
+    }
+    if (canPinInAlbum) {
+      shortcuts.push({ shortcut: { key: 'P', shift: true }, onShortcut: () => togglePinAlbumAssets() });
     }
 
     if (assetInteraction.selectionActive) {

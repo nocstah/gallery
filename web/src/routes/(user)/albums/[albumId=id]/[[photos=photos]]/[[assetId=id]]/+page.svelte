@@ -1440,7 +1440,7 @@
       <FavoriteAction removeFavorite={assetMultiSelectManager.isAllFavorite} onFavorite={handleBulkFavorite}
       ></FavoriteAction>
       {#if isEditor && assetMultiSelectManager.isAllUserOwned}
-        <PinAlbumAssetsAction albumId={album.id} />
+        <PinAlbumAssetsAction albumId={album.id} bindShortcut={showSearchResults} />
       {/if}
     </SelectionGroup>
     <!-- Local Omarchy layer: in a special album its way out (Mark done, Remove from Villa) puts the photos back
