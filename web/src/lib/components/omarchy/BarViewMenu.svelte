@@ -8,8 +8,16 @@
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { inspectorFeed, inspectorFits } from '#lib/managers/inspector-link.svelte.ts';
-  import { ZOOM_MAX, ZOOM_MIN, thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
+  import {
+    HOVER_ZOOM_MAX_PX,
+    HOVER_ZOOM_MIN_PX,
+    ZOOM_MAX,
+    ZOOM_MIN,
+    thumbnailZoomManager,
+    type HoverZoomMode,
+  } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
   import { getGlobalActions } from '#lib/services/app.service.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { corners } from '#lib/theme/corners.svelte.ts';
   import { FOLLOW_OMARCHY, galleryThemes } from '#lib/theme/theme-manager.svelte.ts';
   import { getSearchablePageState } from '#lib/utils/searchable-page-search.ts';
@@ -21,11 +29,13 @@
   let open = $state(false);
   let box = $state<HTMLElement>();
   let hasGrid = $state(false);
+  let hasTiles = $state(false);
 
   const searchable = $derived(getSearchablePageState(page.url));
   const order = $derived(searchable.sortOrder === 'asc' ? 'asc' : 'desc');
   const { Cast } = $derived(getGlobalActions($t));
   const canCast = $derived(Cast.$if?.() ?? true);
+  const canHoverZoom = $derived(hasTiles && !mediaQueryManager.pointerCoarse);
   // the inspector goes on a second screen: a phone or a touch-first tablet has none, so it is not offered there (one
   // that is open, opened from a wider window, can still be switched off)
   const canInspect = $derived(
@@ -38,6 +48,7 @@
 
   const toggle = () => {
     hasGrid = document.querySelector('#asset-grid') !== null;
+    hasTiles = hasGrid || document.querySelector('[data-thumbnail-focus-container]') !== null;
     // an inspector not heard from lately is gone, so the switch says what is there
     inspectorFeed.refresh();
     open = !open;
@@ -74,6 +85,12 @@
       on: thumbnailZoomManager.compact,
       set: (v: boolean) => (thumbnailZoomManager.compact = v),
     },
+  ]);
+
+  const hoverZoomModes = $derived<{ value: HoverZoomMode; label: string }[]>([
+    { value: 'off', label: $t('hover_zoom_off') },
+    { value: 'small', label: $t('hover_zoom_small') },
+    { value: 'on', label: $t('hover_zoom_always') },
   ]);
 </script>
 
@@ -129,6 +146,42 @@
             <span class="ws-view-switch" aria-hidden="true"></span>
           </button>
         {/each}
+      {/if}
+
+      {#if canHoverZoom}
+        <div class="ws-view-hover-group">
+          <div class="ws-view-row ws-view-hover-head">
+            <span>{$t('hover_zoom')}</span>
+            {#if thumbnailZoomManager.hoverZoom === 'small'}
+              <span class="ws-view-value">≤ {thumbnailZoomManager.hoverZoomMaxPx} px</span>
+            {/if}
+          </div>
+          <div class="ws-view-seg ws-view-hover" role="radiogroup" aria-label={$t('hover_zoom')}>
+            {#each hoverZoomModes as option (option.value)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={thumbnailZoomManager.hoverZoom === option.value}
+                onclick={() => (thumbnailZoomManager.hoverZoom = option.value)}
+              >
+                {option.label}
+              </button>
+            {/each}
+          </div>
+          {#if thumbnailZoomManager.hoverZoom === 'small'}
+            <label class="ws-view-row ws-view-size">
+              <span>{$t('hover_zoom_max_size')}</span>
+              <input
+                type="range"
+                min={HOVER_ZOOM_MIN_PX}
+                max={HOVER_ZOOM_MAX_PX}
+                step="10"
+                value={thumbnailZoomManager.hoverZoomMaxPx}
+                oninput={(event) => (thumbnailZoomManager.hoverZoomMaxPx = Number(event.currentTarget.value))}
+              />
+            </label>
+          {/if}
+        </div>
       {/if}
 
       <hr />
@@ -291,6 +344,26 @@
     width: 7.5rem;
     accent-color: var(--immich-ui-dark);
     cursor: pointer;
+  }
+  .ws-view-hover-group {
+    display: grid;
+    gap: 2px;
+    margin-top: 2px;
+  }
+  .ws-view-hover-head {
+    min-height: 1.75rem;
+    padding-block: 0.2rem 0.1rem;
+  }
+  .ws-view-hover {
+    grid-template-columns: repeat(3, 1fr);
+    margin-bottom: 0;
+  }
+  .ws-view-value {
+    font-family: var(--ws-font-data);
+    font-size: var(--ws-text-data);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--immich-ui-muted);
   }
   /* a switch drawn square, as every switch in the layer (omarchy-world.css): an outlined track whose muted knob fills
      its height but for an even 2px, inverted (ink track, surface knob) when on. A small translucent knob in a faint

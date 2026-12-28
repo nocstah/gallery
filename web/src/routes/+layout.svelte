@@ -15,6 +15,7 @@
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
+  import { thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
   import ServerRestartingModal from '#lib/modals/ServerRestartingModal.svelte';
   import { queryClient } from '#lib/queries/client.ts';
   import { Route } from '#lib/route.ts';
@@ -29,7 +30,7 @@
   import { maintenanceShouldRedirect } from '#lib/utils/maintenance.ts';
   import { installQuerySync } from '#lib/utils/query-sync.ts';
   import { searchShortcuts } from '#lib/utils/search-shortcut.ts';
-  import { installTileLift } from '#lib/utils/tile-lift.ts';
+  import { clearActiveTileLifts, installTileLift } from '#lib/utils/tile-lift.ts';
   import { closePeek, installTilePeek } from '#lib/utils/tile-peek.ts';
   import { getUiTranslations } from '#lib/utils/ui-translations.ts';
   import { getServerConfig } from '@immich/sdk';
@@ -189,6 +190,12 @@
   setupMotion();
   // Local Omarchy layer: a hovered photo lifts by its size, so a small one grows to where it can be made out (utils/tile-lift)
   onMount(installTileLift);
+  $effect(() => {
+    void thumbnailZoomManager.hoverZoom;
+    void thumbnailZoomManager.hoverZoomMaxPx;
+    void thumbnailZoomManager.scale;
+    clearActiveTileLifts();
+  });
   // Local Omarchy layer: Space shows the photo under the pointer large over the page (utils/tile-peek)
   onMount(installTilePeek);
   // Local Omarchy layer: Kioku's own album and shared-link writes refresh upstream's queries too (utils/query-sync)

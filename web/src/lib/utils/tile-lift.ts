@@ -17,6 +17,11 @@
 // a second time, for a transform origin and a date lift Kioku does not use, so they are not installed
 // (lib/gallery/motion/index.ts), and the settling mark Gallery's stacking rules key off is set here.
 import { SETTLE_MS, SETTLING_ATTR } from '#lib/gallery/motion/thumbnail-lift.ts';
+import {
+  HOVER_ZOOM_DEFAULT_PX,
+  thumbnailZoomManager,
+  type HoverZoomMode,
+} from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
 
 /** About how large a lifted photo stands, in CSS px on a side (the square root of its area): one you can make out. */
 export const LIFT_TARGET_PX = 300;
@@ -33,6 +38,8 @@ export const LIFT_MARGIN_PX = 8;
 /** From this scale on, what sits on the photo keeps its own size rather than growing with it. */
 export const LIFT_BIG_FROM = 1.3;
 
+/** The frame's mark while hover zoom is active on this tile (omarchy-world.css gates the lift rules on it). */
+export const LIFT_ACTIVE_ATTR = 'data-ws-lift-active';
 /** The frame's mark for a lift that keeps what sits on the photo at its own size. */
 export const LIFT_ATTR = 'data-ws-lift';
 
@@ -40,9 +47,24 @@ const THUMBNAIL = '[data-thumbnail-focus-container]';
 
 type Box = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>;
 
+export interface LiftOptions {
+  mode?: HoverZoomMode;
+  maxPx?: number;
+}
+
 /** How many times a photo of this size grows, inside an area of this size. */
-export const liftScale = (width: number, height: number, roomWidth: number, roomHeight: number): number => {
-  if (width <= 0 || height <= 0) {
+export const liftScale = (
+  width: number,
+  height: number,
+  roomWidth: number,
+  roomHeight: number,
+  options: LiftOptions = {},
+): number => {
+  const { mode = 'on', maxPx = HOVER_ZOOM_DEFAULT_PX } = options;
+  if (width <= 0 || height <= 0 || mode === 'off') {
+    return 1;
+  }
+  if (mode === 'small' && height > maxPx) {
     return 1;
   }
   const full = Math.min(LIFT_MAX, Math.max(LIFT_MIN, LIFT_TARGET_PX / Math.sqrt(width * height)));
@@ -67,8 +89,8 @@ export const liftOffset = (start: number, size: number, lo: number, hi: number, 
 };
 
 /** The lift of a photo inside an area: how far its top left corner moves, and how many times it grows. */
-export const liftBox = (photo: Box, area: Box) => {
-  const scale = liftScale(photo.width, photo.height, area.width, area.height);
+export const liftBox = (photo: Box, area: Box, options?: LiftOptions) => {
+  const scale = liftScale(photo.width, photo.height, area.width, area.height, options);
   return {
     x: liftOffset(photo.left, photo.width, area.left, area.right, scale),
     y: liftOffset(photo.top, photo.height, area.top, area.bottom, scale),
@@ -158,13 +180,39 @@ const px = (value: number) => `${value.toFixed(1)}px`;
 const crossing = (event: MouseEvent, thumbnail: Element) =>
   !(event.relatedTarget instanceof Node && thumbnail.contains(event.relatedTarget));
 
+const currentOptions = (): LiftOptions => ({
+  mode: thumbnailZoomManager.hoverZoom,
+  maxPx: thumbnailZoomManager.hoverZoomMaxPx,
+});
+
 const readLift = (thumbnail: HTMLElement) => {
   // the frame keeps its place and size while its photo grows, so its box is the photo's at rest
   const rect = thumbnail.getBoundingClientRect();
-  return liftBox(rect, clipBox(thumbnail));
+  return liftBox(rect, clipBox(thumbnail), currentOptions());
+};
+
+const clearLiftAttrs = (thumbnail: HTMLElement) => {
+  clearTimeout(timers.get(thumbnail));
+  timers.delete(thumbnail);
+  if (thumbnail.hasAttribute(LIFT_ACTIVE_ATTR)) {
+    thumbnail.removeAttribute(LIFT_ACTIVE_ATTR);
+  }
+  if (thumbnail.hasAttribute(LIFT_ATTR)) {
+    thumbnail.removeAttribute(LIFT_ATTR);
+  }
+  if (thumbnail.hasAttribute(SETTLING_ATTR)) {
+    thumbnail.removeAttribute(SETTLING_ATTR);
+  }
 };
 
 const writeLift = (thumbnail: HTMLElement, lift: { x: number; y: number; scale: number }) => {
+  const active = lift.scale > 1;
+  if (!active) {
+    clearLiftAttrs(thumbnail);
+    return;
+  }
+  clearTimeout(timers.get(thumbnail));
+  timers.delete(thumbnail);
   const { style } = thumbnail;
   const x = px(lift.x);
   const y = px(lift.y);
@@ -178,6 +226,9 @@ const writeLift = (thumbnail: HTMLElement, lift: { x: number; y: number; scale: 
   if (style.getPropertyValue('--ws-lift-s') !== scale) {
     style.setProperty('--ws-lift-s', scale);
   }
+  if (!thumbnail.hasAttribute(LIFT_ACTIVE_ATTR)) {
+    thumbnail.setAttribute(LIFT_ACTIVE_ATTR, '');
+  }
   const big = lift.scale >= LIFT_BIG_FROM;
   if (thumbnail.hasAttribute(LIFT_ATTR) !== big) {
     thumbnail.toggleAttribute(LIFT_ATTR, big);
@@ -190,6 +241,11 @@ let preparedClearPending = false;
 const onMouseOver = (event: MouseEvent) => {
   const thumbnail = event.target instanceof Element ? event.target.closest<HTMLElement>(THUMBNAIL) : null;
   if (!thumbnail || !crossing(event, thumbnail)) {
+    return;
+  }
+  if (thumbnailZoomManager.hoverZoom === 'off') {
+    preparedFor = null;
+    clearLiftAttrs(thumbnail);
     return;
   }
   if (preparedFor === thumbnail) {
@@ -208,20 +264,28 @@ const onMouseOut = (event: MouseEvent) => {
   if (!thumbnail || !crossing(event, thumbnail)) {
     return;
   }
+  const enabled = thumbnailZoomManager.hoverZoom !== 'off';
+  const wasLifted = thumbnail.hasAttribute(LIFT_ACTIVE_ATTR);
   // When crossing directly onto another tile, read its geometry BEFORE mutating SETTLING_ATTR on
   // the leaving tile so all layout reads finish before any DOM writes (no forced reflow).
-  const next = event.relatedTarget instanceof Element ? event.relatedTarget.closest<HTMLElement>(THUMBNAIL) : null;
+  const next =
+    enabled && event.relatedTarget instanceof Element ? event.relatedTarget.closest<HTMLElement>(THUMBNAIL) : null;
   const nextLift = next && next !== thumbnail ? readLift(next) : undefined;
 
-  clearTimeout(timers.get(thumbnail));
-  thumbnail.setAttribute(SETTLING_ATTR, '');
-  timers.set(
-    thumbnail,
-    setTimeout(() => {
-      thumbnail.removeAttribute(SETTLING_ATTR);
-      timers.delete(thumbnail);
-    }, SETTLE_MS),
-  );
+  if (wasLifted) {
+    clearTimeout(timers.get(thumbnail));
+    thumbnail.setAttribute(SETTLING_ATTR, '');
+    timers.set(
+      thumbnail,
+      setTimeout(() => {
+        thumbnail.removeAttribute(SETTLING_ATTR);
+        thumbnail.removeAttribute(LIFT_ACTIVE_ATTR);
+        timers.delete(thumbnail);
+      }, SETTLE_MS),
+    );
+  } else {
+    clearLiftAttrs(thumbnail);
+  }
 
   if (next && nextLift) {
     writeLift(next, nextLift);
@@ -233,6 +297,15 @@ const onMouseOut = (event: MouseEvent) => {
         preparedFor = null;
       });
     }
+  }
+};
+
+/** Clears any currently lifted or settling tiles (e.g., when hover zoom settings or timeline scale change). */
+export const clearActiveTileLifts = (target: Document = document) => {
+  preparedFor = null;
+  const selector = `[${CSS.escape(LIFT_ACTIVE_ATTR)}], [${CSS.escape(SETTLING_ATTR)}]`;
+  for (const el of target.querySelectorAll<HTMLElement>(selector)) {
+    clearLiftAttrs(el);
   }
 };
 

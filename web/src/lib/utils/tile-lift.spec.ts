@@ -1,11 +1,14 @@
 import { SETTLING_ATTR } from '#lib/gallery/motion/thumbnail-lift.ts';
+import { HOVER_ZOOM_DEFAULT_PX, thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
 import {
+  LIFT_ACTIVE_ATTR,
   LIFT_FULL_BELOW_PX,
   LIFT_GALLERY_FROM_PX,
   LIFT_MARGIN_PX,
   LIFT_MAX,
   LIFT_MIN,
   LIFT_TARGET_PX,
+  clearActiveTileLifts,
   installTileLift,
   liftBox,
   liftOffset,
@@ -51,6 +54,15 @@ describe('liftScale', () => {
     expect(liftScale(100, 100, 216, 800)).toBeCloseTo(2);
     expect(liftScale(990, 790, 1000, 800)).toBe(1);
     expect(liftScale(0, 100, 1000, 800)).toBe(1);
+  });
+
+  it('disables lifting when mode is off and gates by height when mode is small', () => {
+    expect(liftScale(80, 80, 1000, 800, { mode: 'off' })).toBe(1);
+    expect(liftScale(80, 80, 1000, 800, { mode: 'small', maxPx: 200 })).toBeGreaterThan(1);
+    expect(liftScale(200, 200, 1000, 800, { mode: 'small', maxPx: 200 })).toBe(LIFT_MIN);
+    expect(liftScale(200, 201, 1000, 800, { mode: 'small', maxPx: 200 })).toBe(1);
+    expect(liftScale(160, 160, 1000, 800, { mode: 'small', maxPx: 140 })).toBe(1);
+    expect(liftScale(300, 240, 1000, 800, { mode: 'small', maxPx: 260 })).toBe(LIFT_MIN);
   });
 });
 
@@ -99,6 +111,8 @@ describe('installTileLift', () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    thumbnailZoomManager.hoverZoom = 'small';
+    thumbnailZoomManager.hoverZoomMaxPx = HOVER_ZOOM_DEFAULT_PX;
     uninstall = installTileLift();
   });
 
@@ -114,30 +128,79 @@ describe('installTileLift', () => {
     const scale = Number(frame.style.getPropertyValue('--ws-lift-s'));
     expect(80 * scale).toBeCloseTo(LIFT_TARGET_PX, 0);
     expect(frame.style.getPropertyValue('--ws-lift-x')).toMatch(/px$/);
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(true);
     expect(frame.dataset.wsLift).toBe('');
   });
 
-  it('leaves the mark off a photo that lifts as Gallery’s do', () => {
+  it('skips lifting larger thumbnails in small mode until the max size is raised or mode is always', () => {
     const { frame, photo } = tile(300, 240);
     frame.dataset.wsLift = '';
     photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(false);
+    expect(frame.dataset.wsLift).toBeUndefined();
+
+    photo.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    expect(frame.hasAttribute(SETTLING_ATTR)).toBe(false);
+
+    thumbnailZoomManager.hoverZoomMaxPx = 260;
+    photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(true);
     expect(Number(frame.style.getPropertyValue('--ws-lift-s'))).toBeCloseTo(LIFT_MIN);
     expect(frame.dataset.wsLift).toBeUndefined();
   });
 
+  it('leaves the mark off a photo that lifts as Gallery’s do in always mode', () => {
+    thumbnailZoomManager.hoverZoom = 'on';
+    const { frame, photo } = tile(300, 240);
+    frame.dataset.wsLift = '';
+    photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(true);
+    expect(Number(frame.style.getPropertyValue('--ws-lift-s'))).toBeCloseTo(LIFT_MIN);
+    expect(frame.dataset.wsLift).toBeUndefined();
+  });
+
+  it('does not lift or measure tiles when hover zoom is off', () => {
+    thumbnailZoomManager.hoverZoom = 'off';
+    const { frame, photo } = tile(80, 80);
+    const measure = vi.fn(() => DOMRect.fromRect({ x: 100, y: 100, width: 80, height: 80 }));
+    frame.getBoundingClientRect = measure;
+
+    photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(measure).not.toHaveBeenCalled();
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(false);
+    expect(frame.dataset.wsLift).toBeUndefined();
+
+    photo.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    expect(frame.hasAttribute(SETTLING_ATTR)).toBe(false);
+  });
+
   it('marks a photo settling back once the pointer leaves it, not while it moves within it', () => {
     const { frame, photo } = tile(80, 80);
+    photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     photo.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: frame }));
     expect(frame.hasAttribute(SETTLING_ATTR)).toBe(false);
     photo.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
     expect(frame.hasAttribute(SETTLING_ATTR)).toBe(true);
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(true);
     vi.runAllTimers();
     expect(frame.hasAttribute(SETTLING_ATTR)).toBe(false);
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(false);
+  });
+
+  it('clears active and settling lifts immediately when clearActiveTileLifts is called', () => {
+    const { frame, photo } = tile(80, 80);
+    photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(true);
+    clearActiveTileLifts();
+    expect(frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(false);
+    expect(frame.hasAttribute(SETTLING_ATTR)).toBe(false);
+    expect(frame.dataset.wsLift).toBeUndefined();
   });
 
   it('reads the incoming tile before writing settling state when crossing directly between tiles', () => {
     const first = tile(80, 80);
     const second = tile(80, 80);
+    first.photo.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     const order: string[] = [];
 
     const origSetAttr = first.frame.setAttribute.bind(first.frame);
@@ -157,6 +220,7 @@ describe('installTileLift', () => {
 
     expect(order).toEqual(['read:next', 'write:settling']);
     expect(first.frame.hasAttribute(SETTLING_ATTR)).toBe(true);
+    expect(second.frame.hasAttribute(LIFT_ACTIVE_ATTR)).toBe(true);
     expect(second.frame.dataset.wsLift).toBe('');
   });
 });

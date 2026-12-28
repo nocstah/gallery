@@ -404,7 +404,7 @@ div:has(> [data-testid='admin-page-header']) {
    While a photo is lifted or settling back, the frame lets it out: its clip-path and overflow step aside (the frame is a
    layout container, so its overflow would clip that absolute layer), the photo's layer rounds its own corners, and the
    photo's place in the grid is raised over its neighbours (the frame being a stacking context of its own) */
-[data-thumbnail-focus-container]:not([data-selected]):is(:hover, [data-motion-settling]) {
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling]) {
   overflow: visible;
   clip-path: none;
 }
@@ -428,27 +428,28 @@ div:has(> [data-testid='admin-page-header']) {
     translate 400ms var(--ease-settle),
     scale 400ms var(--ease-settle);
 }
-[data-thumbnail-focus-container]:not([data-selected]):hover .ws-tile-media {
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover .ws-tile-media {
   transition-duration: 600ms;
 }
-[data-thumbnail-focus-container]:not([data-selected]):hover::after {
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::after {
   transition-duration: 140ms, 600ms, 600ms;
 }
-[data-thumbnail-focus-container]:not([data-selected]):is(:hover, [data-motion-settling]) .ws-tile-media {
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling])
+  .ws-tile-media {
   border-radius: calc(var(--tile-radius, var(--ws-radius)) / var(--ws-lift-s, 1));
   overflow: clip;
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-thumbnail-focus-container]:not([data-selected]):hover .ws-tile-media,
-  [data-thumbnail-focus-container]:not([data-selected]):hover::after {
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover .ws-tile-media,
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::after {
     translate: var(--ws-lift-x, 0px) var(--ws-lift-y, 0px);
     scale: var(--ws-lift-s, 1);
   }
-  [data-thumbnail-focus-container]:not([data-selected]):hover::after {
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::after {
     border-radius: calc(var(--tile-radius, var(--ws-radius)) / var(--ws-lift-s, 1));
     box-shadow: inset 0 0 0 calc(var(--ws-border) / var(--ws-lift-s, 1)) var(--ws-accent);
   }
-  [data-thumbnail-focus-container][data-stack-member]:not([data-selected]):hover::after {
+  [data-thumbnail-focus-container][data-ws-lift-active][data-stack-member]:not([data-selected]):hover::after {
     box-shadow:
       inset 0 0 0 calc(4px / var(--ws-lift-s, 1)) var(--ws-accent),
       inset 0 0 0 calc(5px / var(--ws-lift-s, 1)) rgb(0 0 0 / 0.35);
@@ -468,7 +469,10 @@ div:has(> [data-testid='admin-page-header']) {
       translate 400ms var(--ease-settle),
       scale 400ms var(--ease-settle);
   }
-  [data-thumbnail-focus-container]:not([data-selected]):is(:hover, [data-motion-settling])::before {
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(
+      :hover,
+      [data-motion-settling]
+    )::before {
     border-radius: calc(var(--tile-radius, var(--ws-radius)) / var(--ws-lift-s, 1));
     box-shadow:
       0 0 0 calc(1px / var(--ws-lift-s, 1)) rgb(255 255 255 / 0.18),
@@ -478,7 +482,7 @@ div:has(> [data-testid='admin-page-header']) {
       0 calc(32px / var(--ws-lift-s, 1)) calc(64px / var(--ws-lift-s, 1)) calc(-6px / var(--ws-lift-s, 1))
         rgb(0 0 0 / 0.85);
   }
-  [data-thumbnail-focus-container]:not([data-selected]):hover::before {
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::before {
     translate: var(--ws-lift-x, 0px) var(--ws-lift-y, 0px);
     scale: var(--ws-lift-s, 1);
     opacity: 1;
@@ -486,7 +490,7 @@ div:has(> [data-testid='admin-page-header']) {
   }
   /* The hover link (a middle click opens the photo in a new tab) lives on the photo's layer but keeps the tile's place:
      moved and scaled back by as much as the photo moves and grows */
-  [data-thumbnail-focus-container]:not([data-selected]):hover .ws-tile-media > a {
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover .ws-tile-media > a {
     translate: calc(-1 * var(--ws-lift-x, 0px) / var(--ws-lift-s, 1))
       calc(-1 * var(--ws-lift-y, 0px) / var(--ws-lift-s, 1));
     scale: calc(1 / var(--ws-lift-s, 1));
@@ -556,10 +560,12 @@ div:has(> [data-testid='admin-page-header']) {
 /* A lifted photo covers its neighbours without taking the pointer from them: the pointer goes through it to the photo
    beneath, while the tile's own controls (the check, the hover link, a stack's badge) still answer. A click on the
    photo itself lands on its frame, which keeps its place */
-[data-thumbnail-focus-container]:not([data-selected]):is(:hover, [data-motion-settling]) > div {
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling]) > div {
   pointer-events: none;
 }
-[data-thumbnail-focus-container]:not([data-selected]):hover > div :is(button, a, input, [role='checkbox']) {
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover
+  > div
+  :is(button, a, input, [role='checkbox']) {
   pointer-events: auto;
 }
 /* Closing the viewer, Gallery flies the photo back into its tile and hides the tile's image until it lands
@@ -660,10 +666,13 @@ section[data-group][data-motion-title-lift] > div[data-image-grid]:first-child {
   translate: none;
 }
 [data-image-grid]
-  > [data-asset-id]:has([data-thumbnail-focus-container]:not([data-selected]):is(:hover, [data-motion-settling])) {
+  > [data-asset-id]:has(
+    [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling])
+  ) {
   z-index: 1;
 }
-[data-image-grid] > [data-asset-id]:has([data-thumbnail-focus-container]:not([data-selected]):hover) {
+[data-image-grid]
+  > [data-asset-id]:has([data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover) {
   z-index: 2;
 }
 [data-thumbnail-focus-container]:focus-visible {
