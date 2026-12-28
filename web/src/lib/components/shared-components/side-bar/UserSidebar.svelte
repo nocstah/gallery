@@ -7,19 +7,28 @@
   import NavbarGroup from '#lib/components/sidebar/sidebar-nav-group.svelte';
   import NavbarItem from '#lib/components/sidebar/sidebar-nav-item.svelte';
   import Sidebar from '#lib/components/sidebar/sidebar-shell.svelte';
+  import VillaTree from '#lib/components/sidebar/villa-tree.svelte';
   import { vaultEdition } from '#lib/gallery/edition.ts';
   import LibrariesNav from '#lib/gallery/libraries/LibrariesNav.svelte';
   import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
   import BottomInfo from '#lib/gallery/sidebar/SidebarBottomInfo.svelte';
   import { recentSpacesDropdown } from '#lib/gallery/stores/preferences.store.ts';
   import VaultsNav from '#lib/gallery/vaults/VaultsNav.svelte';
+  import { villaFolders } from '#lib/managers/album-folders.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
-  import { offeredSpecialAlbums, resolveSpecialAlbums, specialAlbums } from '#lib/managers/special-albums.svelte.ts';
+  import {
+    isVillaSubAlbum,
+    offeredSpecialAlbums,
+    resolveSpecialAlbums,
+    specialAlbums,
+    villaManager,
+    villaTotalCount,
+  } from '#lib/managers/special-albums.svelte.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
   import { Route } from '#lib/route.ts';
   import { pinnedAlbums } from '#lib/stores/pinned-albums.svelte.ts';
-  import { recentAlbumsDropdown } from '#lib/stores/preferences.store.ts';
+  import { recentAlbumsDropdown, villaTreeDropdown } from '#lib/stores/preferences.store.ts';
   import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
   import { sidebarRowsHidden } from '#lib/stores/sidebar-rows.ts';
   import { showSidebarRowMenu } from '#lib/utils/sidebar-row-menu.ts';
@@ -85,6 +94,18 @@
     const id = /^\/albums\/([^/]+)/.exec(page.url.pathname)?.[1];
     return !!id && pinnedAlbums.has(id);
   };
+
+  const currentAlbumId = $derived(/^\/albums\/([^/]+)/.exec(page.url.pathname)?.[1] ?? null);
+  const villaHasChildren = $derived(
+    villaFolders.folders.length > 0 || villaFolders.linked.some(({ id }) => !villaManager.isAlbum(id)),
+  );
+  const villaActive = () => {
+    const onRoot = page.url.pathname === villaManager.route || villaManager.isAlbumPath(page.url.pathname);
+    if (onRoot) {
+      return !villaHasChildren || !$villaTreeDropdown || collapsed || !page.url.searchParams.get('folder');
+    }
+    return isVillaSubAlbum(currentAlbumId) && !pinnedOnScreen() && (!$villaTreeDropdown || collapsed);
+  };
 </script>
 
 <!-- Local Omarchy layer: the rows in four groups, each headed as Library is: Browse (the views to wander in), Pinned and
@@ -137,19 +158,38 @@
 
   <NavbarItem title={$t('favorites')} href={Route.favorites()} icon={mdiHeartOutline} activeIcon={mdiHeart} />
 
-  <!-- Local Omarchy layer: the special albums, photos kept out of Photos (To do, Villa: managers/special-albums), with
-       how many each holds; the album itself lights its row, not Albums. Photos carried to one move there, as its key
-       moves them (managers/sidebar-drop) -->
+  <!-- Local Omarchy layer: the special albums, photos kept out of Photos (To do, Villa, QR: managers/special-albums),
+       with how many each holds; Villa also expands into its sub-albums and folders (components/sidebar/villa-tree) once
+       any exist. Photos carried to one move there, as its key moves them (managers/sidebar-drop) -->
   {#each offeredSpecialAlbums() as special (special.key)}
-    <NavbarItem
-      title={$t(special.words.label)}
-      href={special.route}
-      isActive={() => page.url.pathname === special.route || special.isAlbumPath(page.url.pathname)}
-      icon={special.icon}
-      activeIcon={special.activeIcon}
-      count={special.count}
-      drop={{ kind: 'special', special, name: $t(special.words.label) }}
-    />
+    {#if special === villaManager && villaHasChildren}
+      <NavbarItem
+        title={$t(special.words.label)}
+        href={special.route}
+        isActive={villaActive}
+        icon={special.icon}
+        activeIcon={special.activeIcon}
+        count={villaTotalCount()}
+        drop={{ kind: 'special', special, name: $t(special.words.label) }}
+        bind:expanded={$villaTreeDropdown}
+      >
+        {#snippet items()}
+          <span in:fly={{ y: -20 }} class="hidden md:block">
+            <VillaTree />
+          </span>
+        {/snippet}
+      </NavbarItem>
+    {:else}
+      <NavbarItem
+        title={$t(special.words.label)}
+        href={special.route}
+        isActive={() => page.url.pathname === special.route || special.isAlbumPath(page.url.pathname)}
+        icon={special.icon}
+        activeIcon={special.activeIcon}
+        count={special === villaManager ? villaTotalCount() : special.count}
+        drop={{ kind: 'special', special, name: $t(special.words.label) }}
+      />
+    {/if}
   {/each}
 
   <!-- Local Omarchy layer: Albums opens into the albums' tree (folders and albums, like the Mac's My Albums), whose
@@ -161,6 +201,7 @@
     isActive={() =>
       page.url.pathname.startsWith(Route.albums()) &&
       specialAlbums.every((special) => !special.isAlbumPath(page.url.pathname)) &&
+      !isVillaSubAlbum(currentAlbumId) &&
       !pinnedOnScreen() &&
       (!$recentAlbumsDropdown ||
         collapsed ||

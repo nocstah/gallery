@@ -1,7 +1,8 @@
 import { notifyAddToAlbum } from '#lib/gallery/album/notify-add-to-album.ts';
+import { villaFolders } from '#lib/managers/album-folders.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
-import { specialAlbumOf, specialAlbums } from '#lib/managers/special-albums.svelte.ts';
+import { isVillaSubAlbum, specialAlbumOf, specialAlbums, villaManager } from '#lib/managers/special-albums.svelte.ts';
 import {
   addAssetsToAlbumsMutation,
   createAlbumMutation,
@@ -36,14 +37,24 @@ export const addAssetsToAlbumWithOutcome = async (
 ): Promise<{ ok: boolean; addedIds: string[]; deniedIds: string[] }> => {
   const $t = await getFormatter();
 
-  // Local Omarchy layer: a special album (To do, Villa) takes photos its own way, tagged and out of Photos too
-  // (managers/special-albums); an upload into it (no notice) goes quietly
-  await Promise.all(specialAlbums.map((album) => album.ready()));
+  // Local Omarchy layer: a special album (To do, Villa, or a Villa sub-album) takes photos its own way, tagged and out
+  // of Photos too (managers/special-albums); an upload into it (no notice) goes quietly
+  await Promise.all([
+    ...specialAlbums.map((album) => album.ready()),
+    ...(villaManager.offered ? [villaFolders.ready()] : []),
+  ]);
   const special = specialAlbumOf(albumId);
   if (special) {
     const moved = await special.move(
       assetIds.map((id) => ({ id })),
       { quiet: !notify },
+    );
+    return moved ? { ok: true, addedIds: moved.added, deniedIds: [] } : { ok: false, addedIds: [], deniedIds: [] };
+  }
+  if (isVillaSubAlbum(albumId)) {
+    const moved = await villaManager.move(
+      assetIds.map((id) => ({ id })),
+      { quiet: !notify, targetAlbumId: albumId, targetAlbumName: albumName },
     );
     return moved ? { ok: true, addedIds: moved.added, deniedIds: [] } : { ok: false, addedIds: [], deniedIds: [] };
   }
@@ -99,8 +110,8 @@ export const addAssetsToAlbums = async (
     return ok;
   }
 
-  // Local Omarchy layer: a special album among several still takes its photos its own way
-  const special = albumIds.find((id) => specialAlbumOf(id));
+  // Local Omarchy layer: a special album (or Villa sub-album) among several still takes its photos its own way
+  const special = albumIds.find((id) => specialAlbumOf(id) || isVillaSubAlbum(id));
   if (special) {
     const [moved, rest] = await Promise.all([
       addAssetsToAlbumWithOutcome(special, assetIds, { notify }),

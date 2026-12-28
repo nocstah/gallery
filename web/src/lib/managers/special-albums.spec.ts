@@ -1,19 +1,26 @@
 import '#lib/gallery/__mocks__/sdk.mock.ts';
 import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import { villaFolders } from '#lib/managers/album-folders.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
+  isAnyVillaAlbum,
+  isVillaSubAlbum,
   offeredSpecialAlbums,
   planDone,
   planMove,
   qrManager,
   resolveSpecialAlbums,
+  specialOwnerOf,
   todoManager,
   villaManager,
+  villaTotalCount,
   type From,
 } from '#lib/managers/special-albums.svelte.ts';
-import { AssetVisibility } from '@immich/sdk';
+import { AssetVisibility, type SharedSpaceLinkedAlbumDto } from '@immich/sdk';
 
-const auth = vi.hoisted(() => ({ authManager: { authenticated: true, user: { isAdmin: true, id: 'me' } } }));
+const auth = vi.hoisted(() => ({
+  authManager: { authenticated: true, isSharedLink: false, user: { isAdmin: true, id: 'me' }, params: {} },
+}));
 vi.mock('#lib/managers/auth-manager.svelte.ts', () => auth);
 
 // Local Omarchy layer: To do is everyone's; Villa and QR are the owner's own ("Hide Villa and QR, keep To do")
@@ -215,5 +222,108 @@ describe('ownership enforcement in move() and done() (M4)', () => {
     ).resolves.toBeUndefined();
     expect(sdkMock.getAllAlbums).not.toHaveBeenCalled();
     expect(sdkMock.removeAssetFromAlbum).not.toHaveBeenCalled();
+  });
+});
+
+describe('Villa sub-albums: move, fileBetween, and multi-album done()', () => {
+  beforeEach(() => {
+    eventManager.emit('AuthLogout');
+    vi.clearAllMocks();
+    auth.authManager.authenticated = true;
+    auth.authManager.user = { isAdmin: true, id: 'me' };
+    villaManager.albumId = 'villa-root';
+    villaManager.count = 10;
+    villaFolders.spaceId = 'villa-space';
+    villaFolders.linked = [
+      { id: 'sub-construction', albumName: 'Construction', folderId: null, assetCount: 4 } as SharedSpaceLinkedAlbumDto,
+      { id: 'sub-design', albumName: 'Design', folderId: null, assetCount: 3 } as SharedSpaceLinkedAlbumDto,
+    ];
+    sdkMock.upsertTags.mockResolvedValue([{ id: 'tag-villa', name: 'Villa' }] as never);
+    sdkMock.tagAssets.mockImplementation(
+      ({ bulkIdsDto }) => Promise.resolve(bulkIdsDto.ids.map((id: string) => ({ id, success: true }))) as never,
+    );
+    sdkMock.untagAssets.mockImplementation(
+      ({ bulkIdsDto }) => Promise.resolve(bulkIdsDto.ids.map((id: string) => ({ id, success: true }))) as never,
+    );
+    sdkMock.addAssetsToAlbum.mockImplementation(
+      ({ bulkIdsDto }) => Promise.resolve(bulkIdsDto.ids.map((id: string) => ({ id, success: true }))) as never,
+    );
+    sdkMock.removeAssetFromAlbum.mockImplementation(
+      ({ bulkIdsDto }) => Promise.resolve(bulkIdsDto.ids.map((id: string) => ({ id, success: true }))) as never,
+    );
+    sdkMock.getAssetMetadata.mockResolvedValue([{ key: 'omarchy-villa', value: { from: 'timeline' } }] as never);
+    sdkMock.updateAssets.mockResolvedValue(undefined as never);
+    sdkMock.updateBulkAssetMetadata.mockResolvedValue(undefined as never);
+    sdkMock.deleteBulkAssetMetadata.mockResolvedValue(undefined as never);
+    sdkMock.getSharedSpaceAlbumFolders.mockResolvedValue([] as never);
+    sdkMock.getSharedSpaceAlbums.mockResolvedValue(villaFolders.linked as never);
+  });
+
+  it('identifies Villa sub-albums and computes combined total count', () => {
+    expect(isVillaSubAlbum('sub-construction')).toBe(true);
+    expect(isVillaSubAlbum('villa-root')).toBe(false);
+    expect(isAnyVillaAlbum('villa-root')).toBe(true);
+    expect(isAnyVillaAlbum('sub-construction')).toBe(true);
+    expect(specialOwnerOf('sub-construction')).toBe(villaManager);
+    expect(villaTotalCount()).toBe(17);
+  });
+
+  it('archives and tags photos when moving straight into a Villa sub-album', async () => {
+    const moved = await villaManager.move([{ id: 'p1', visibility: AssetVisibility.Timeline, ownerId: 'me' }], {
+      targetAlbumId: 'sub-construction',
+      targetAlbumName: 'Construction',
+    });
+
+    expect(moved?.albumId).toBe('sub-construction');
+    expect(sdkMock.addAssetsToAlbum).toHaveBeenCalledWith({
+      id: 'sub-construction',
+      bulkIdsDto: { ids: ['p1'] },
+    });
+    expect(sdkMock.updateAssets).toHaveBeenCalledWith({
+      assetBulkUpdateDto: { ids: ['p1'], visibility: AssetVisibility.Archive },
+    });
+    expect(villaManager.count).toBe(10);
+  });
+
+  it('files photos from root Villa to Construction without flashing back to Photos', async () => {
+    const filed = await villaManager.fileBetween('villa-root', 'sub-construction', 'Construction', [
+      { id: 'p1', visibility: AssetVisibility.Archive, ownerId: 'me' },
+    ]);
+
+    expect(filed).toEqual({ added: ['p1'], removed: ['p1'], count: 1 });
+    expect(sdkMock.addAssetsToAlbum).toHaveBeenCalledWith({ id: 'sub-construction', bulkIdsDto: { ids: ['p1'] } });
+    expect(sdkMock.removeAssetFromAlbum).toHaveBeenCalledWith({ id: 'villa-root', bulkIdsDto: { ids: ['p1'] } });
+    expect(sdkMock.updateAssets).not.toHaveBeenCalled();
+    expect(villaManager.count).toBe(9);
+  });
+
+  it('keeps a photo archived and tagged Villa in done() while another Villa album still holds it', async () => {
+    sdkMock.getAllAlbums.mockResolvedValue([{ id: 'sub-construction' }, { id: 'sub-design' }] as never);
+
+    const result = await villaManager.done([{ id: 'p1', visibility: AssetVisibility.Archive, ownerId: 'me' }], {
+      fromAlbumId: 'sub-construction',
+    });
+
+    expect(result).toEqual({ back: [], removed: ['p1'] });
+    expect(sdkMock.removeAssetFromAlbum).toHaveBeenCalledWith({
+      id: 'sub-construction',
+      bulkIdsDto: { ids: ['p1'] },
+    });
+    expect(sdkMock.untagAssets).not.toHaveBeenCalled();
+    expect(sdkMock.updateAssets).not.toHaveBeenCalled();
+  });
+
+  it('returns a photo to Photos in done() once removed from the last Villa album holding it', async () => {
+    sdkMock.getAllAlbums.mockResolvedValue([{ id: 'sub-construction' }] as never);
+
+    const result = await villaManager.done([{ id: 'p1', visibility: AssetVisibility.Archive, ownerId: 'me' }], {
+      fromAlbumId: 'sub-construction',
+    });
+
+    expect(result).toEqual({ back: ['p1'], removed: ['p1'] });
+    expect(sdkMock.untagAssets).toHaveBeenCalledWith({ id: 'tag-villa', bulkIdsDto: { ids: ['p1'] } });
+    expect(sdkMock.updateAssets).toHaveBeenCalledWith({
+      assetBulkUpdateDto: { ids: ['p1'], visibility: AssetVisibility.Timeline },
+    });
   });
 });

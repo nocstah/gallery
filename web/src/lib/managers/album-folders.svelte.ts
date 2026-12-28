@@ -10,8 +10,11 @@ import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import AlbumHideFromMyTimelineConfirmModal from '#lib/modals/AlbumHideFromMyTimelineConfirmModal.svelte';
 import SpaceAlbumFolderPickerModal from '#lib/modals/SpaceAlbumFolderPickerModal.svelte';
+import { invalidateAlbums } from '#lib/queries/album.query.ts';
 import { handleError } from '#lib/utils/handle-error.ts';
 import {
+  AssetOrder,
+  createAlbum,
   createSharedSpaceAlbumFolder,
   createSpace,
   deleteSharedSpaceAlbumFolder,
@@ -22,6 +25,7 @@ import {
   linkAlbum,
   setSharedSpaceAlbumFolder,
   unlinkAlbum,
+  updateAlbumInfo,
   updateAlbumTimelineForMember,
   updateSharedSpaceAlbumFolder,
   type AlbumResponseDto,
@@ -30,10 +34,14 @@ import {
 } from '@immich/sdk';
 import { modalManager } from '@immich/ui';
 import { t, type Translations } from 'svelte-i18n';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { get } from 'svelte/store';
 
 /** The Space whose folders are the Albums page's (Curator files its albums into it by this name too). */
 export const FOLDER_SPACE = 'Library';
+
+/** Local Omarchy layer: the personal Space holding Villa's sub-albums and nested folders. */
+export const VILLA_SPACE = 'Villa';
 
 /** Where an album sits on the Albums page: its folder (null at the top) and whether I hid it from my timeline. */
 export type AlbumPlace = { folderId: string | null; hidden: boolean };
@@ -41,16 +49,21 @@ export type AlbumPlace = { folderId: string | null; hidden: boolean };
 /** Me, or undefined when signed out (a shared link's page, a test), where `authManager.user` throws. */
 const myId = () => (authManager.authenticated && !authManager.isSharedLink ? authManager.user.id : undefined);
 
-class AlbumFolderManager {
+export class AlbumFolderManager {
+  readonly spaceName: string;
+  readonly spaceDescription: string;
   spaceId = $state<string | undefined>();
   folders = $state<SharedSpaceAlbumFolderDto[]>([]);
   linked = $state<SharedSpaceLinkedAlbumDto[]>([]);
-  #folderIds = $derived(new Set(this.folders.map(({ id }) => id)));
-  #albumFolders = $derived(new Map(this.linked.map(({ id, folderId = null }) => [id, folderId])));
+  #folderIds = $derived(new SvelteSet(this.folders.map(({ id }) => id)));
+  #albumFolders = $derived(new SvelteMap(this.linked.map(({ id, folderId = null }) => [id, folderId])));
   #loading?: Promise<void>;
+  #creatingSpace?: Promise<string | undefined>;
   #epoch = 0;
 
-  constructor() {
+  constructor(spaceName: string, spaceDescription: string) {
+    this.spaceName = spaceName;
+    this.spaceDescription = spaceDescription;
     eventManager.on({ AuthLogout: () => this.reset() });
   }
 
@@ -60,6 +73,12 @@ class AlbumFolderManager {
     this.folders = [];
     this.linked = [];
     this.#loading = undefined;
+    this.#creatingSpace = undefined;
+  }
+
+  /** Whether this album belongs to this Space's folder tree (at root or inside a folder). */
+  hasAlbum(albumId: string | null | undefined): boolean {
+    return !!albumId && this.#albumFolders.has(albumId);
   }
 
   /** The folder an album sits in: its folder in the Space, or the top (null) for anything else. */
@@ -89,7 +108,7 @@ class AlbumFolderManager {
         return;
       }
       const space = spaces
-        .filter(({ name, createdById }) => name === FOLDER_SPACE && createdById === me)
+        .filter(({ name, createdById }) => name === this.spaceName && createdById === me)
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
       this.spaceId = space?.id;
       await this.reload(epoch);
@@ -120,6 +139,31 @@ class AlbumFolderManager {
     }
     this.folders = folders;
     this.linked = linked;
+  }
+
+  /** Creates a new album inside this Space (at root when folderId is null, or inside a folder). */
+  async createAlbumIn(name: string, folderId: string | null): Promise<AlbumResponseDto | undefined> {
+    const epoch = this.#epoch;
+    try {
+      const spaceId = await this.#space(epoch);
+      if (!spaceId || epoch !== this.#epoch) {
+        return;
+      }
+      const album = await createAlbum({ createAlbumDto: { albumName: name } });
+      await updateAlbumInfo({ id: album.id, updateAlbumDto: { order: AssetOrder.Desc } }).catch(() => undefined);
+      if (epoch !== this.#epoch) {
+        return;
+      }
+      await linkAlbum({ id: spaceId, albumId: album.id, folderId: folderId ?? undefined });
+      await this.#settle(epoch);
+      await invalidateAlbums();
+      eventManager.emit('AlbumCreate', album);
+      return album;
+    } catch (error) {
+      if (epoch === this.#epoch) {
+        handleError(error, this.#t('errors.failed_to_create_album'));
+      }
+    }
   }
 
   async createFolder(name: string, parentId: string | null) {
@@ -326,18 +370,35 @@ class AlbumFolderManager {
     await this.#settle(epoch);
   }
 
-  /** The Space, made the first time a folder is wanted and there is none. */
-  async #space(epoch = this.#epoch) {
-    if (!this.spaceId) {
-      const space = await createSpace({
-        sharedSpaceCreateDto: { name: FOLDER_SPACE, description: 'Albums organised by Curator' },
-      });
-      if (epoch !== this.#epoch) {
-        return undefined;
-      }
-      this.spaceId = space.id;
+  /** The Space, made the first time a folder is wanted and there is none (waits for any load and deduplicates). */
+  async #space(epoch = this.#epoch): Promise<string | undefined> {
+    if (this.spaceId) {
+      return this.spaceId;
     }
-    return this.spaceId;
+    await this.ready();
+    if (epoch !== this.#epoch) {
+      return undefined;
+    }
+    if (this.spaceId) {
+      return this.spaceId;
+    }
+    if (!this.#creatingSpace) {
+      this.#creatingSpace = (async () => {
+        const space = await createSpace({
+          sharedSpaceCreateDto: { name: this.spaceName, description: this.spaceDescription },
+        });
+        if (epoch !== this.#epoch) {
+          return undefined;
+        }
+        this.spaceId = space.id;
+        return this.spaceId;
+      })().finally(() => {
+        if (epoch === this.#epoch) {
+          this.#creatingSpace = undefined;
+        }
+      });
+    }
+    return this.#creatingSpace;
   }
 
   /** Back to what the server holds, after a change or a failed one. */
@@ -359,15 +420,30 @@ class AlbumFolderManager {
   }
 }
 
-export const albumFolders = new AlbumFolderManager();
+export const albumFolders = new AlbumFolderManager(FOLDER_SPACE, 'Albums organised by Curator');
+
+/** Local Omarchy layer: sub-albums and nested folders living under the Villa special album. */
+export const villaFolders = new AlbumFolderManager(VILLA_SPACE, 'Sub-albums and folders inside Villa');
+
+const isOwnerAdmin = () => authManager.authenticated && !authManager.isSharedLink && authManager.user.isAdmin;
+
+/** Whether this Space is the owner's hidden engine Space for Villa's sub-albums and folders. */
+export const isVillaSpace = (space: { id: string; name?: string | null; createdById?: string | null }) => {
+  if (!isOwnerAdmin()) {
+    return false;
+  }
+  return villaFolders.spaceId
+    ? space.id === villaFolders.spaceId
+    : space.name === VILLA_SPACE && (!space.createdById || space.createdById === myId());
+};
 
 /**
-Library, the Space that holds the album folders, is the Albums page's engine rather than a Space of its own (plan A,
-"Let's go with A"): every list of Spaces leaves it out, so its folders are seen once, under Albums, and an album is
-never taken out of its folder by unlinking "Library" somewhere. Matched by the id the folders came from, or before
-they have loaded, by its name and maker.
+Library (and Villa for the owner), the Spaces that hold album folders, are UI engines rather than Spaces of their own
+(plan A, "Let's go with A"): every list of Spaces leaves them out, so their folders are seen once, under Albums / Villa,
+and an album is never taken out of its folder by unlinking an engine Space somewhere. Matched by the id the folders
+came from, or before they have loaded, by name and maker.
 */
 export const isLibrarySpace = (space: { id: string; name?: string | null; createdById?: string | null }) =>
-  albumFolders.spaceId
+  (albumFolders.spaceId
     ? space.id === albumFolders.spaceId
-    : space.name === FOLDER_SPACE && (!space.createdById || space.createdById === myId());
+    : space.name === FOLDER_SPACE && (!space.createdById || space.createdById === myId())) || isVillaSpace(space);

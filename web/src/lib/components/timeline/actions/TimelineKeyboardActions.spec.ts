@@ -36,6 +36,7 @@ vi.mock('#lib/managers/special-albums.svelte.ts', () => ({
   specialAlbums: [todo, villa],
   offeredSpecialAlbums: () => [todo, villa],
   specialAlbumOf: (id?: string | null) => [todo, villa].find((album) => album.isAlbum(id)),
+  specialOwnerOf: (id?: string | null) => [todo, villa].find((album) => album.isAlbum(id)),
 }));
 
 describe('TimelineKeyboardActions: special album keys', () => {

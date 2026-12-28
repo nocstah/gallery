@@ -1,6 +1,9 @@
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import AlbumHideFromMyTimelineConfirmModal from '#lib/modals/AlbumHideFromMyTimelineConfirmModal.svelte';
 import {
+  AssetOrder,
+  createAlbum,
+  createSpace,
   getAlbumTimelineHidePreview,
   getAllSpaces,
   getSharedSpaceAlbumFolders,
@@ -8,18 +11,32 @@ import {
   linkAlbum,
   setSharedSpaceAlbumFolder,
   unlinkAlbum,
+  updateAlbumInfo,
   updateAlbumTimelineForMember,
+  type AlbumResponseDto,
   type SharedSpaceAlbumFolderDto,
   type SharedSpaceLinkedAlbumDto,
   type SharedSpaceResponseDto,
 } from '@immich/sdk';
 import { modalManager } from '@immich/ui';
-import { FOLDER_SPACE, albumFolders } from './album-folders.svelte';
+import {
+  FOLDER_SPACE,
+  VILLA_SPACE,
+  albumFolders,
+  isLibrarySpace,
+  isVillaSpace,
+  villaFolders,
+} from './album-folders.svelte';
+
+const auth = vi.hoisted(() => ({
+  authManager: { authenticated: true, isSharedLink: false, user: { id: 'me', isAdmin: true } },
+}));
 
 // Local Omarchy layer: the Albums page's folders are the personal Space "Library"'s (managers/album-folders)
-vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: { authenticated: true, user: { id: 'me' } } }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => auth);
 vi.mock('@immich/sdk', async () => ({
   ...(await vi.importActual<typeof import('@immich/sdk')>('@immich/sdk')),
+  createAlbum: vi.fn(),
   createSpace: vi.fn(),
   getAlbumTimelineHidePreview: vi.fn(),
   getAllSpaces: vi.fn(),
@@ -28,6 +45,7 @@ vi.mock('@immich/sdk', async () => ({
   linkAlbum: vi.fn(),
   setSharedSpaceAlbumFolder: vi.fn(),
   unlinkAlbum: vi.fn(),
+  updateAlbumInfo: vi.fn(),
   updateAlbumTimelineForMember: vi.fn(),
 }));
 vi.mock('@immich/ui', async (importOriginal) => ({
@@ -153,5 +171,74 @@ describe('album folders', () => {
     expect(albumFolders.spaceId).toBeUndefined();
     expect(albumFolders.folders).toEqual([]);
     expect(albumFolders.linked).toEqual([]);
+  });
+});
+
+describe('villaFolders engine Space', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    auth.authManager.user = { id: 'me', isAdmin: true };
+    villaFolders.reset();
+    vi.mocked(getAllSpaces).mockResolvedValue([
+      space('library', FOLDER_SPACE, 'me', '2026-10-10'),
+      space('villa-space', VILLA_SPACE, 'me', '2026-12-28'),
+      space('family', 'Family', 'me', '2026-10-11'),
+    ]);
+    vi.mocked(getSharedSpaceAlbumFolders).mockResolvedValue([
+      {
+        id: 'f-construction',
+        name: 'Construction',
+        parentId: null,
+        spaceId: 'villa-space',
+      } as SharedSpaceAlbumFolderDto,
+    ]);
+    vi.mocked(getSharedSpaceAlbums).mockResolvedValue([linked('a-design', null), linked('a-pool', 'f-construction')]);
+    await villaFolders.load();
+  });
+
+  it('loads Villa folders and recognizes linked sub-albums via hasAlbum()', () => {
+    expect(villaFolders.spaceId).toBe('villa-space');
+    expect(villaFolders.hasAlbum('a-design')).toBe(true);
+    expect(villaFolders.hasAlbum('a-pool')).toBe(true);
+    expect(villaFolders.hasAlbum('unrelated')).toBe(false);
+    expect(villaFolders.folderOf('a-pool')).toBe('f-construction');
+    expect(villaFolders.folderOf('a-design')).toBeNull();
+  });
+
+  it('hides the owner Villa Space from Shared Spaces via isVillaSpace/isLibrarySpace, but never for non-admins', () => {
+    expect(isVillaSpace({ id: 'villa-space', name: VILLA_SPACE, createdById: 'me' })).toBe(true);
+    expect(isLibrarySpace({ id: 'villa-space', name: VILLA_SPACE, createdById: 'me' })).toBe(true);
+    expect(isLibrarySpace({ id: 'family', name: 'Family', createdById: 'me' })).toBe(false);
+
+    auth.authManager.user = { id: 'me', isAdmin: false };
+    expect(isVillaSpace({ id: 'villa-space', name: VILLA_SPACE, createdById: 'me' })).toBe(false);
+  });
+
+  it('creates a sub-album newest-first and links it into the target Villa folder', async () => {
+    const created = { id: 'a-docs', albumName: 'Documents' } as AlbumResponseDto;
+    vi.mocked(createAlbum).mockResolvedValue(created);
+    vi.mocked(updateAlbumInfo).mockResolvedValue(created);
+
+    const result = await villaFolders.createAlbumIn('Documents', 'f-construction');
+    expect(result).toBe(created);
+    expect(createAlbum).toHaveBeenCalledWith({ createAlbumDto: { albumName: 'Documents' } });
+    expect(updateAlbumInfo).toHaveBeenCalledWith({ id: 'a-docs', updateAlbumDto: { order: AssetOrder.Desc } });
+    expect(linkAlbum).toHaveBeenCalledWith({ id: 'villa-space', albumId: 'a-docs', folderId: 'f-construction' });
+  });
+
+  it('deduplicates Space creation across concurrent first-time creations', async () => {
+    villaFolders.reset();
+    vi.mocked(getAllSpaces).mockResolvedValue([]);
+    vi.mocked(createSpace).mockResolvedValue(space('villa-new', VILLA_SPACE, 'me', '2026-12-28'));
+    vi.mocked(createAlbum)
+      .mockResolvedValueOnce({ id: 'a-1', albumName: 'Construction' } as AlbumResponseDto)
+      .mockResolvedValueOnce({ id: 'a-2', albumName: 'Design' } as AlbumResponseDto);
+    vi.mocked(updateAlbumInfo).mockResolvedValue({} as AlbumResponseDto);
+
+    await Promise.all([villaFolders.createAlbumIn('Construction', null), villaFolders.createAlbumIn('Design', null)]);
+
+    expect(createSpace).toHaveBeenCalledTimes(1);
+    expect(linkAlbum).toHaveBeenCalledWith({ id: 'villa-new', albumId: 'a-1', folderId: undefined });
+    expect(linkAlbum).toHaveBeenCalledWith({ id: 'villa-new', albumId: 'a-2', folderId: undefined });
   });
 });

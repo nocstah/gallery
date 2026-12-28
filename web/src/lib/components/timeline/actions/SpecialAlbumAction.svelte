@@ -17,9 +17,11 @@
     menuItem?: boolean;
     /** inside the album: take the photos out */
     done?: boolean;
+    /** when inside a Villa sub-album, pass its ID so removing takes photos out of this sub-album */
+    fromAlbumId?: string;
   };
 
-  let { special, onArchive, menuItem = false, done = false }: Props = $props();
+  let { special, onArchive, menuItem = false, done = false, fromAlbumId }: Props = $props();
 
   const text = $derived($t(done ? special.words.done : special.words.move));
   const icon = $derived(done ? special.doneIcon : special.icon);
@@ -34,7 +36,7 @@
     loading = true;
     try {
       if (done) {
-        if (await special.done(assets)) {
+        if (await special.done(assets, { fromAlbumId })) {
           assetMultiSelectManager.clear();
         }
         return;

@@ -9,9 +9,9 @@
   import GroupTab from '#lib/elements/GroupTab.svelte';
   import SearchBar from '#lib/elements/SearchBar.svelte';
   import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
-  import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
+  import { albumFolders, villaFolders } from '#lib/managers/album-folders.svelte.ts';
   import { folderFaces } from '#lib/managers/folder-faces.svelte.ts';
-  import { specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
+  import { isVillaSubAlbum, specialAlbumOf, villaManager } from '#lib/managers/special-albums.svelte.ts';
   import SpaceAlbumFolderNameModal from '#lib/modals/SpaceAlbumFolderNameModal.svelte';
   import SpaceAlbumFolderPickerModal from '#lib/modals/SpaceAlbumFolderPickerModal.svelte';
   import { getAllAlbumsQuery } from '#lib/queries/album.query.ts';
@@ -36,6 +36,7 @@
   import type { AlbumResponseDto, SharedSpaceAlbumFolderDto, SharedSpaceLinkedAlbumDto } from '@immich/sdk';
   import { Button, modalManager } from '@immich/ui';
   import { mdiFolderPlusOutline } from '@mdi/js';
+  import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -64,6 +65,12 @@
   let searchQuery = $state('');
   let albumGroups: string[] = $state([]);
 
+  onMount(() => {
+    if (villaManager.offered) {
+      void villaFolders.ready();
+    }
+  });
+
   // Local Omarchy layer: album folders (managers/album-folders). The page lists one level at a time: the folders in
   // it, then its albums; ?folder= is the level, the top when absent. A search, or the Shared filter, lists every
   // album at once, as before.
@@ -72,10 +79,11 @@
   const folderId = $derived(
     browsing && requested && albumFolders.folders.some(({ id }) => id === requested) ? requested : null,
   );
-  // the special albums (To do, Villa, QR) have their own rows in the sidebar: a level of the page leaves them out, and a
-  // search still finds them
+  // the special albums (To do, Villa, QR) and Villa's sub-albums have their own rows in the sidebar: a level of the
+  // page leaves them out, and a search still finds them
   const inLevel = (album: AlbumResponseDto) =>
-    !browsing || (albumFolders.folderOf(album.id) === folderId && !specialAlbumOf(album.id));
+    !browsing ||
+    (albumFolders.folderOf(album.id) === folderId && !specialAlbumOf(album.id) && !isVillaSubAlbum(album.id));
   const ownedHere = $derived(ownedAlbums.filter((album) => inLevel(album)));
   const sharedHere = $derived(sharedAlbums.filter((album) => inLevel(album)));
   const summaries = $derived(buildFolderSummaries(albumFolders.folders, albumFolders.linked));

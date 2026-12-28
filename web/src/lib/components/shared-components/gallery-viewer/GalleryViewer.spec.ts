@@ -14,7 +14,12 @@ import GalleryViewer from './GalleryViewer.svelte';
 const { specialDone, specialMove } = vi.hoisted(() => ({ specialDone: vi.fn(), specialMove: vi.fn() }));
 vi.mock('#lib/managers/special-albums.svelte.ts', () => {
   const specialAlbums = [{ key: 'omarchy-todo', shortcut: 'b', move: specialMove, done: specialDone }];
-  return { specialAlbums, offeredSpecialAlbums: () => specialAlbums, specialAlbumOf: () => undefined };
+  return {
+    specialAlbums,
+    offeredSpecialAlbums: () => specialAlbums,
+    specialAlbumOf: () => undefined,
+    specialOwnerOf: () => undefined,
+  };
 });
 
 const { assetViewerPropsCalls, mockAssetInteraction, mockAssetViewerManager } = vi.hoisted(() => {

@@ -2,10 +2,10 @@ import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
 import { addAssetsToAlbums } from '#lib/gallery/album/album-add.ts';
 import { vaultEdition } from '#lib/gallery/edition.ts';
 import { albumSeriesAction } from '#lib/gallery/series/series-album.svelte.ts';
-import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
+import { albumFolders, villaFolders } from '#lib/managers/album-folders.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { photoBooks } from '#lib/managers/photo-book-manager.svelte.ts';
-import { specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
+import { isVillaSubAlbum, specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import AddUsersModal from '#lib/modals/AddUsersModal.svelte';
 import AlbumEditModal from '#lib/modals/AlbumEditModal.svelte';
@@ -123,20 +123,22 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     onAction: () => handleLeaveAlbum(album),
   };
 
-  // Local Omarchy layer: album folders (managers/album-folders), from the album's right-click menu and its ⋮ menu
+  // Local Omarchy layer: album folders (managers/album-folders), from the album's right-click menu and its ⋮ menu;
+  // Villa sub-albums move within Villa's own folders instead of Library's
+  const inVilla = isVillaSubAlbum(album.id);
   const MoveToFolder: ActionItem = {
     title: $t('space_album_folder_move'),
     icon: mdiFolderMoveOutline,
-    $if: () => isOwned,
-    onAction: () => albumFolders.pickFolder(album.id),
+    $if: () => isOwned && !specialAlbumOf(album.id),
+    onAction: () => (inVilla ? villaFolders.pickFolder(album.id) : albumFolders.pickFolder(album.id)),
   };
 
   // Local Omarchy layer: Merge into… (utils/album-merge): its photos join another album, then it goes, with an Undo;
-  // never To do, Villa or QR, whose photos also carry a tag and the archive
+  // never To do, Villa, QR, or Villa sub-albums, whose photos also carry a tag and the archive
   const Merge: ActionItem = {
     title: $t('album_merge_into'),
     icon: mdiCallMerge,
-    $if: () => isOwned && !specialAlbumOf(album.id),
+    $if: () => isOwned && !specialAlbumOf(album.id) && !inVilla,
     onAction: () => void pickAndMerge(album),
   };
 
@@ -145,7 +147,7 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
   const ToggleTimeline: ActionItem = {
     title: hiddenFromTimeline ? $t('space_albums_show_in_my_timeline') : $t('space_albums_hide_from_my_timeline'),
     icon: hiddenFromTimeline ? mdiEyeOutline : mdiEyeOffOutline,
-    $if: () => isOwned,
+    $if: () => isOwned && !specialAlbumOf(album.id) && !inVilla,
     onAction: () => albumFolders.toggleTimeline(album),
   };
 

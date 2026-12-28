@@ -7,10 +7,12 @@
     title: string;
     /** Pre-filled when renaming; empty when creating. */
     initialName?: string;
+    /** Optional modal icon override (defaults to folder-plus). */
+    icon?: string;
     onClose: (name?: string) => void;
   };
 
-  const { title, initialName = '', onClose }: Props = $props();
+  const { title, initialName = '', icon = mdiFolderPlusOutline, onClose }: Props = $props();
 
   let value = $state(initialName);
 
@@ -22,7 +24,7 @@
   };
 </script>
 
-<FormModal {title} icon={mdiFolderPlusOutline} {onClose} {onSubmit} size="small" submitText={$t('save')}>
+<FormModal {title} {icon} {onClose} {onSubmit} size="small" submitText={$t('save')}>
   <Field label={$t('space_album_folder_name_label')}>
     <Input bind:value />
   </Field>

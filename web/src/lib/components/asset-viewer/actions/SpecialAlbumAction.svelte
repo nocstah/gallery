@@ -6,7 +6,7 @@
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { eventManager } from '#lib/managers/event-manager.svelte.ts';
-  import type { SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
+  import { isVillaSubAlbum, villaManager, type SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
   import { refreshAssets } from '#lib/utils/asset-refresh.ts';
   import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { AssetVisibility, type AlbumResponseDto, type AssetResponseDto } from '@immich/sdk';
@@ -21,22 +21,23 @@
 
   let { special, asset, album }: Props = $props();
 
-  const inAlbum = $derived(special.isAlbum(album?.id));
+  const inAlbum = $derived(special.isAlbum(album?.id) || (special === villaManager && isVillaSubAlbum(album?.id)));
   const inside = $derived(inAlbum || (asset.tags ?? []).some((tag) => tag.value === special.name));
 
   let busy = false;
 
   const takeOut = async () => {
     const target = { id: asset.id, visibility: asset.visibility, ownerId: asset.ownerId };
+    const fromAlbumId = inAlbum ? album?.id : undefined;
     if (inAlbum) {
-      await special.done([target]);
+      await special.done([target], { fromAlbumId });
       return;
     }
-    const returning = await special.wouldReturn(target);
+    const returning = await special.wouldReturn(target, { fromAlbumId });
     if (returning) {
       assetViewerManager.emit('AssetLeave', { asset, reason: 'archive' });
     }
-    const result = await special.done([target]);
+    const result = await special.done([target], { fromAlbumId });
     if (result && returning) {
       eventManager.emit('AssetsUnarchive', [{ ...toTimelineAsset(asset), visibility: AssetVisibility.Timeline }]);
     }

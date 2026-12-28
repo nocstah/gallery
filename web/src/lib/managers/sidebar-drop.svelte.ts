@@ -14,7 +14,7 @@
 import { MAX_SPACE_ASSETS_PER_REQUEST } from '#lib/constants.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { eventManager } from '#lib/managers/event-manager.svelte.ts';
-import type { SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
+import { isVillaSubAlbum, type SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
 import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
 import { locale } from '#lib/stores/preferences.store.ts';
 import { suggestAlbumName } from '#lib/utils/album-naming.ts';
@@ -113,7 +113,11 @@ export const accepts = (target: DropTarget, carry: Carry): boolean => {
   }
   switch (target.kind) {
     case 'album': {
-      return target.writable && target.id !== carry.source.albumId;
+      return (
+        target.writable &&
+        target.id !== carry.source.albumId &&
+        (!isVillaSubAlbum(target.id) || mineOf(carry).length > 0)
+      );
     }
     case 'special': {
       // the add path only: dropping To do's own photos back on To do would do nothing

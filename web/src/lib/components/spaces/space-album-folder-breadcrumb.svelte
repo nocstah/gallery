@@ -17,11 +17,13 @@
     folders?: SharedSpaceAlbumFolderDto[];
     albums?: SharedSpaceLinkedAlbumDto[];
     canManage?: boolean;
+    /** Optional custom root crumb label (defaults to "Albums"). */
+    rootLabel?: string;
     onNavigate?: (folderId: string | null) => void;
     onDropItem?: (payload: DragPayload, targetFolderId: string | null) => void;
   }
 
-  let { path, folders = [], albums = [], canManage = false, onNavigate, onDropItem }: Props = $props();
+  let { path, folders = [], albums = [], canManage = false, rootLabel, onNavigate, onDropItem }: Props = $props();
 
   const MAX_VISIBLE = 4;
 
@@ -87,7 +89,7 @@
     ondragleave={() => (dropTarget = null)}
     ondrop={(event) => handleDrop(event, null)}
   >
-    {$t('space_album_folder_root')}
+    {rootLabel ?? $t('space_album_folder_root')}
   </button>
 
   {#each visible as entry, index (entry.kind === 'crumb' ? entry.folder.id : `ellipsis-${index}`)}

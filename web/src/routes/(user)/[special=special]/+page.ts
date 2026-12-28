@@ -20,7 +20,11 @@ export const load = (async ({ params, url }) => {
   }
   const [album] = await getAllAlbums({ name: special.name, isOwned: true });
   if (album) {
-    redirect(307, Route.viewAlbum({ id: album.id }));
+    const folder = url.searchParams.get('folder');
+    const target = folder
+      ? `${Route.viewAlbum({ id: album.id })}?folder=${encodeURIComponent(folder)}`
+      : Route.viewAlbum({ id: album.id });
+    redirect(307, target);
   }
   const $t = await getFormatter();
 

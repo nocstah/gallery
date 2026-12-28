@@ -5,7 +5,7 @@
   import OnEvents from '#lib/components/OnEvents.svelte';
   import AlbumTree, { type TreeAlbum } from '#lib/components/sidebar/album-tree.svelte';
   import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
-  import { specialAlbums } from '#lib/managers/special-albums.svelte.ts';
+  import { isVillaSubAlbum, specialAlbums } from '#lib/managers/special-albums.svelte.ts';
   import { Route } from '#lib/route.ts';
   import { pinnedAlbums } from '#lib/stores/pinned-albums.svelte.ts';
   import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
@@ -43,7 +43,7 @@
       })),
       ...outside.map(({ id, albumName }) => ({ id, name: albumName, folderId: null })),
     ]
-      .filter(({ id }) => specialAlbums.every((special) => !special.isAlbum(id)))
+      .filter(({ id }) => specialAlbums.every((special) => !special.isAlbum(id)) && !isVillaSubAlbum(id))
       .map((album) => ({
         ...album,
         shared: shared.has(album.id),

@@ -166,6 +166,9 @@ export const slipsRule = persisted<SlipsRule>(
 
 export const recentAlbumsDropdown = persisted<boolean>('recent-albums-open', true, {});
 
+/** Local Omarchy layer: whether Villa's sub-album tree in the sidebar is expanded. */
+export const villaTreeDropdown = persisted<boolean>('villa-tree-open', true, {});
+
 export const hideBackupsReminder = persisted<boolean>('hide-backups-reminder', false, {});
 
 /**

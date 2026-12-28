@@ -13,7 +13,7 @@
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import {
     offeredSpecialAlbums,
-    specialAlbumOf,
+    specialOwnerOf,
     type SpecialAlbumManager,
   } from '#lib/managers/special-albums.svelte.ts';
   import type {
@@ -336,8 +336,11 @@
     if (picked.length === 0) {
       return;
     }
-    if (specialAlbumOf(page.params.albumId) === special) {
-      if ((await special.done(picked)) && selected) {
+    if (specialOwnerOf(page.params.albumId) === special) {
+      const done = special.isAlbum(page.params.albumId)
+        ? special.done(picked)
+        : special.done(picked, { fromAlbumId: page.params.albumId });
+      if ((await done) && selected) {
         assetInteraction.clear();
       }
       return;

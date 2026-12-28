@@ -43,6 +43,7 @@
   import { AlbumPageViewMode } from '#lib/constants.ts';
   import AlbumPinnedSection from '#lib/gallery/AlbumPinnedSection.svelte';
   import LinkAlbumToSpaceMenuOption from '#lib/gallery/LinkAlbumToSpaceMenuOption.svelte';
+  import VillaSubAlbumsSection from '#lib/gallery/VillaSubAlbumsSection.svelte';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
   import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import PinAlbumAssetsAction from '#lib/gallery/actions/PinAlbumAssetsAction.svelte';
@@ -55,14 +56,20 @@
   import { albumStackPreferences } from '#lib/gallery/stack/album-stack-preferences.svelte.ts';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
   import { authPreferences, authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
-  import { albumFolders } from '#lib/managers/album-folders.svelte.ts';
+  import { albumFolders, villaFolders } from '#lib/managers/album-folders.svelte.ts';
   import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { registerAlbumContext, registerSelectionContext } from '#lib/managers/command-context-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { onResourceDelete } from '#lib/managers/resource-manager.svelte.ts';
-  import { offeredSpecialAlbums, specialAlbumOf } from '#lib/managers/special-albums.svelte.ts';
+  import {
+    isVillaSubAlbum,
+    offeredSpecialAlbums,
+    specialAlbumOf,
+    specialOwnerOf,
+    villaManager,
+  } from '#lib/managers/special-albums.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import type {
     TimelineAsset,
@@ -110,6 +117,7 @@
     updateSearchResults,
   } from '#lib/utils/search-result-selection.ts';
   import { buildSearchablePageUrl, getSearchablePageState } from '#lib/utils/searchable-page-search.ts';
+  import { getFolderPath } from '#lib/utils/space-album-folders.ts';
   import {
     buildSmartSearchFacetKey,
     buildSmartSearchFacetsParams,
@@ -137,6 +145,7 @@
     mdiAccountEye,
     mdiAccountEyeOutline,
     mdiArrowLeft,
+    mdiChevronRight,
     mdiDotsVertical,
     mdiEyeOffOutline,
     mdiImageOutline,
@@ -336,13 +345,33 @@
     syncAlbumFilterUrl(albumFilters);
   };
 
+  const villaFolderHref = (folderId: string | null) => {
+    const base = villaManager.albumId ? Route.viewAlbum({ id: villaManager.albumId }) : villaManager.route;
+    return folderId ? `${base}?folder=${encodeURIComponent(folderId)}` : base;
+  };
+
   const backToAlbums = async () => {
+    if (isVillaRoot && villaFolderId) {
+      const parentId = villaFolders.folders.find(({ id }) => id === villaFolderId)?.parentId ?? null;
+      await goto(villaFolderHref(parentId));
+      return;
+    }
+    if (inVillaSubAlbum) {
+      await villaFolders.ready();
+      await goto(villaFolderHref(villaFolders.folderOf(album.id)));
+      return;
+    }
     await albumFolders.ready();
     await goto(Route.albums({ folder: albumFolders.folderOf(album.id) }));
   };
 
   // ...and the ⋮ menu's "hide this album from my timeline" says which way it goes, on a page opened straight from a link
-  onMount(() => void albumFolders.ready());
+  onMount(() => {
+    void albumFolders.ready();
+    if (villaManager.offered) {
+      void villaFolders.ready();
+    }
+  });
 
   const refreshAlbum = () => invalidateAlbum(album.id);
 
@@ -751,18 +780,33 @@
   const isEditor = $derived(!!authUser() && isAlbumEditor(album));
   // Local Omarchy layer: To do, Villa (managers/special-albums), when this album is one of them
   const special = $derived(specialAlbumOf(album.id));
+  const isVillaRoot = $derived(villaManager.offered && villaManager.isAlbum(album.id));
+  const inVillaSubAlbum = $derived(isVillaSubAlbum(album.id));
+  const specialOwner = $derived(specialOwnerOf(album.id));
+  const villaFolderId = $derived.by(() => {
+    const req = isVillaRoot ? page.url.searchParams.get('folder') : null;
+    return req && villaFolders.folders.some(({ id }) => id === req) ? req : null;
+  });
+  const villaSubAlbumPath = $derived(
+    inVillaSubAlbum ? getFolderPath(villaFolders.folders, villaFolders.folderOf(album.id)) : [],
+  );
 
   // Local Omarchy layer: Shift + middle-click on a photo here takes it out of this album only, like Delete in a Mac
-  // Photos album (utils/quick-trash); a special album takes it out its own way, tag and archive too. The Add photos
-  // picker shows the library instead, where the gesture still trashes.
+  // Photos album (utils/quick-trash); a special album (or Villa sub-album) takes it out its own way, tag and archive
+  // too. The Add photos picker shows the library instead, where the gesture still trashes.
   $effect(() => {
     if (viewMode === AlbumPageViewMode.SELECT_ASSETS) {
       return;
     }
     const albumId = album.id;
-    const out = special;
+    const out = specialOwner;
+    const fromAlbumId = inVillaSubAlbum ? albumId : undefined;
     return quickTrashInAlbum(
-      out ? (asset) => out.done([asset]) : isEditor ? (asset) => takeOutOfAlbum(albumId, [asset.id]) : undefined,
+      out
+        ? (asset) => out.done([asset], { fromAlbumId })
+        : isEditor
+          ? (asset) => takeOutOfAlbum(albumId, [asset.id])
+          : undefined,
     );
   });
 
@@ -1196,6 +1240,15 @@
               >
                 {#if viewMode !== AlbumPageViewMode.SELECT_ASSETS}
                   {#if viewMode !== AlbumPageViewMode.SELECT_THUMBNAIL}
+                    {#if inVillaSubAlbum}
+                      <nav class="ws-villa-crumb" aria-label={$t('villa')} data-testid="villa-subalbum-breadcrumb">
+                        <a href={villaFolderHref(null)}>{$t('villa')}</a>
+                        {#each villaSubAlbumPath as folder (folder.id)}
+                          <Icon icon={mdiChevronRight} size="14" aria-hidden={true} />
+                          <a href={villaFolderHref(folder.id)}>{folder.name}</a>
+                        {/each}
+                      </nav>
+                    {/if}
                     <!-- Local Omarchy layer: the album's details under the bar, scrolling away with its photos: how a smart,
                        special or hidden album works, its description, Curator's story, who it is shared with and the
                        people in it (its name, dates and count are in the bar) -->
@@ -1279,13 +1332,18 @@
                     </section>
 
                     {#if isBrowseTimeline && activeFilterCount === 0}
-                      <AlbumPinnedSection
-                        albumId={album.id}
-                        assetInteraction={assetMultiSelectManager}
-                        {albumUsers}
-                        {showArchiveIcon}
-                        onAssetsResolved={(resolved) => (pinnedMenuAssets = resolved)}
-                      />
+                      {#if isVillaRoot}
+                        <VillaSubAlbumsSection albumId={album.id} activeFolderId={villaFolderId} />
+                      {/if}
+                      {#if !villaFolderId}
+                        <AlbumPinnedSection
+                          albumId={album.id}
+                          assetInteraction={assetMultiSelectManager}
+                          {albumUsers}
+                          {showArchiveIcon}
+                          onAssetsResolved={(resolved) => (pinnedMenuAssets = resolved)}
+                        />
+                      {/if}
                     {/if}
                   {/if}
 
@@ -1361,11 +1419,16 @@
           <ActionMenuItem action={MenuActions.NewAlbum} hint />
           <ActionMenuItem action={MenuActions.CreateSharedLink} />
           {#if assetMultiSelectManager.isAllUserOwned}
-            {#if special}
-              <SpecialAlbumAction {special} done menuItem />
+            {#if specialOwner}
+              <SpecialAlbumAction
+                special={specialOwner}
+                fromAlbumId={inVillaSubAlbum ? album.id : undefined}
+                done
+                menuItem
+              />
             {/if}
             {#each offeredSpecialAlbums() as other (other.key)}
-              {#if other !== special}
+              {#if other !== specialOwner}
                 <SpecialAlbumAction special={other} menuItem onArchive={handleBulkArchive} />
               {/if}
             {/each}
@@ -1443,11 +1506,13 @@
         <PinAlbumAssetsAction albumId={album.id} bindShortcut={showSearchResults} />
       {/if}
     </SelectionGroup>
-    <!-- Local Omarchy layer: in a special album its way out (Mark done, Remove from Villa) puts the photos back
-             where they came from; its key does the same -->
-    {#if special && assetMultiSelectManager.isAllUserOwned}
+    <!-- Local Omarchy layer: in a special album (or Villa sub-album) its way out (Mark done, Remove from Villa) puts
+             the photos back where they came from; its key does the same -->
+    {#if specialOwner && assetMultiSelectManager.isAllUserOwned}
       <SelectionGroup>
-        <span class="ws-primary-action contents"><SpecialAlbumAction {special} done /></span>
+        <span class="ws-primary-action contents">
+          <SpecialAlbumAction special={specialOwner} fromAlbumId={inVillaSubAlbum ? album.id : undefined} done />
+        </span>
       </SelectionGroup>
     {/if}
     <SelectionGroup>
@@ -1461,7 +1526,7 @@
           <MoveToActions menuItem />
           <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} onArchive={handleBulkArchive} />
           {#each offeredSpecialAlbums() as other (other.key)}
-            {#if other !== special}
+            {#if other !== specialOwner}
               <SpecialAlbumAction special={other} menuItem onArchive={handleBulkArchive} />
             {/if}
           {/each}

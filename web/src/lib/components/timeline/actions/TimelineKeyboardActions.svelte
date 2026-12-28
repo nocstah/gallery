@@ -12,7 +12,7 @@
   import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
   import {
     offeredSpecialAlbums,
-    specialAlbumOf,
+    specialOwnerOf,
     type SpecialAlbumManager,
   } from '#lib/managers/special-albums.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
@@ -186,8 +186,9 @@
     if (assets.length === 0) {
       return;
     }
-    if (specialAlbumOf(album?.id) === special) {
-      if ((await special.done(assets)) && selected) {
+    if (specialOwnerOf(album?.id) === special) {
+      const done = special.isAlbum(album?.id) ? special.done(assets) : special.done(assets, { fromAlbumId: album?.id });
+      if ((await done) && selected) {
         assetInteraction.clear();
       }
       return;
