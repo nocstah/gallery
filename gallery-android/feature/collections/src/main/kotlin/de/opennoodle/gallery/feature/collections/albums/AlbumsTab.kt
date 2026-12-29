@@ -362,7 +362,16 @@ internal fun sortLabel(mode: AlbumSortMode) = when (mode) {
 /** How many photos, and whose. */
 @Composable
 internal fun albumLine(album: Album, state: AlbumsState): String {
+  if (album.id == state.villaRootId && state.villaSubAlbumCount > 0) {
+    val total = album.photos + state.villaSubAlbumPhotos
+    return listOf(
+      tr(S.items_count, "count" to total),
+      tr(S.space_album_folder_albums_count, "count" to state.villaSubAlbumCount),
+    ).joinToString(" · ")
+  }
   val count = tr(S.items_count, "count" to album.photos)
+  val villaPath = state.villaSubAlbumPaths[album.id]
+  if (villaPath != null) return "$count · $villaPath"
   val whose = when {
     album.owner?.id == state.context.viewer -> tr(S.owned)
     album.owner != null -> tr(S.shared_by_user, "user" to album.owner!!.name)
@@ -391,7 +400,8 @@ private fun AlbumCard(
       .focusRing(source, shape).pressed(source, Press.Card),
   ) {
     Box {
-      Thumbnail(album.cover?.ref?.remote, pictures, shape, Modifier.fillMaxWidth().aspectRatio(if (density == CardDensity.Large) 4f / 3f else 1f))
+      val cover = album.cover?.ref?.remote ?: state.villaFallbackCover.takeIf { album.id == state.villaRootId }
+      Thumbnail(cover, pictures, shape, Modifier.fillMaxWidth().aspectRatio(if (density == CardDensity.Large) 4f / 3f else 1f))
       if (album.isPinned) PinBadge(Modifier.align(Alignment.TopEnd).padding(6.dp))
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -418,7 +428,8 @@ private fun AlbumRow(album: Album, state: AlbumsState, pictures: CollectionPictu
   val deleteLabel = tr(S.delete_album)
   val actions = if (delete == CollectionAccess.Allowed) listOf(CustomAccessibilityAction(deleteLabel) { onDelete(); true }) else emptyList()
   CoverRow(album.name, albumLine(album, state), "album:${album.id}", onOpen, actions = actions, afterName = if (album.isPinned) ({ PinMark() }) else null) { modifier ->
-    Thumbnail(album.cover?.ref?.remote, pictures, MaterialTheme.shapes.small, modifier)
+    val cover = album.cover?.ref?.remote ?: state.villaFallbackCover.takeIf { album.id == state.villaRootId }
+    Thumbnail(cover, pictures, MaterialTheme.shapes.small, modifier)
   }
 }
 

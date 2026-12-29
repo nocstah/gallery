@@ -97,8 +97,9 @@ sealed interface Route {
   @Serializable
   data class Asset(val id: RemoteId, val album: RemoteId? = null, val space: RemoteId? = null) : Route
 
+  /** Kioku: [folder] opens Villa's sub-albums directly at a nested folder. */
   @Serializable
-  data class Album(val id: RemoteId) : Route
+  data class Album(val id: RemoteId, val folder: RemoteId? = null) : Route
 
   /** Of one photo in it where there is an [asset]. */
   @Serializable

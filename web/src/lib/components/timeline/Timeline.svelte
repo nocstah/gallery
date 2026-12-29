@@ -105,6 +105,8 @@
     beginning?: boolean;
     /** Local Omarchy layer: asset ids rendered above the grid (e.g. album pinned strip) and omitted below */
     leadingAssetIds?: string[];
+    /** Local Omarchy layer: album id for pin badges when the route withholds full album viewer actions (space albums) */
+    pinnedAlbumId?: string;
     /** Local Omarchy layer: resolves tiles rendered in the top slot (e.g. pinned photos) not yet loaded in months */
     fallbackAssetFor?: (id: string) => TimelineAsset | undefined;
     children?: Snippet;
@@ -151,6 +153,7 @@
     barHeading = true,
     beginning = false,
     leadingAssetIds,
+    pinnedAlbumId,
     fallbackAssetFor,
     children,
     empty,
@@ -186,7 +189,11 @@
   let timelineScrollPercent: number = $state(0);
   let scrubberWidth = $state(0);
 
-  const isEmpty = $derived(timelineManager.isInitialized && timelineManager.assetCount === 0);
+  const hasNoChronologicalAssets = $derived(timelineManager.isInitialized && timelineManager.assetCount === 0);
+  const isEmpty = $derived(
+    hasNoChronologicalAssets && (timelineManager.hiddenLoadedCount ?? 0) === 0 && (leadingAssetIds?.length ?? 0) === 0,
+  );
+  const activePinnedAlbumId = $derived(pinnedAlbumId ?? album?.id);
   const maxMd = $derived(mediaQueryManager.maxMd);
   const usingMobileDevice = $derived(mediaQueryManager.pointerCoarse);
   const activeGrouping = $derived(options?.grouping ?? timelineManager.grouping ?? grouping);
@@ -205,7 +212,7 @@
     },
   };
   $effect(() => {
-    if (!barHeading || activeGrouping !== 'day' || !timelineManager.isInitialized || isEmpty) {
+    if (!barHeading || activeGrouping !== 'day' || !timelineManager.isInitialized || hasNoChronologicalAssets) {
       return;
     }
     return timelineHeading.show(headingSource);
@@ -967,7 +974,7 @@
     {/if}
     <!-- Keyed on the month object, not its year-month: a reload rebuilds every month, so the month DOM remounts
          instead of patching, which on rapid filter changes left stale months overlapping the new results. -->
-    {#each isEmpty || activeGrouping !== 'day' ? [] : timelineManager.months as timelineMonth (timelineMonth)}
+    {#each hasNoChronologicalAssets || activeGrouping !== 'day' ? [] : timelineManager.months as timelineMonth (timelineMonth)}
       {const isInOrNearViewport = $derived(timelineMonth.isInOrNearViewport)}
       {const absoluteHeight = $derived(timelineMonth.top + timelineManager.renderOffset)}
 
@@ -1008,7 +1015,7 @@
               <Thumbnail
                 showStackedIcon={withStacked}
                 showFavoriteIcon={options?.isFavorite !== true}
-                pinned={!!album && albumPins.has(album.id, asset.id)}
+                pinned={!!activePinnedAlbumId && albumPins.has(activePinnedAlbumId, asset.id)}
                 {showArchiveIcon}
                 {asset}
                 {albumUsers}
@@ -1052,7 +1059,7 @@
       style:right="0"
       style:transform={`translate3d(0,${timelineManager.topSectionHeight + timelineManager.bodySectionHeight + timelineManager.renderOffset}px,0)`}
     >
-      {#if beginning && activeGrouping === 'day' && !isEmpty}
+      {#if beginning && activeGrouping === 'day' && !hasNoChronologicalAssets}
         <TimelineBeginning manager={timelineManager} />
       {/if}
     </div>

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Local Omarchy layer: "Move to Villa…" action for the right-click photo menu (with up to 6 direct one-click
-  // sub-album items right inside the menu for instant filing) and the selection control bar inside Villa / Villa
+  // Local Omarchy layer: "Move to Villa…" action for the right-click photo menu (with up to 8 direct one-click
+  // sub-album items inside the Move to submenu for instant filing) and the selection control bar inside Villa / Villa
   // sub-albums.
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import { villaFolders } from '#lib/managers/album-folders.svelte.ts';
@@ -21,7 +21,7 @@
 
   let { albumId, activeFolderId = null, menuItem = false }: Props = $props();
 
-  const MAX_QUICK_ITEMS = 6;
+  const MAX_QUICK_ITEMS = 8;
 
   // Touch reactive villaFolders state so the menu stays live when sub-albums are created or moved
   const quickTargets = $derived.by(() => {

@@ -35,6 +35,7 @@ beforeEach(async () => {
   assetMultiSelectManager.clear();
   addMessages('en', {
     menu: 'Menu',
+    edit: 'Edit',
     download: 'Download',
     change_date: 'Change date',
     change_location: 'Change location',
@@ -63,17 +64,15 @@ afterEach(() => {
   assetMultiSelectManager.clear();
 });
 
-it('offers the local photo actions and selects the right-clicked photo', async () => {
+it('offers the local photo actions with metadata edits grouped in Edit and selects the right-clicked photo', async () => {
   render(LockedPhotoContextMenu, { timelineManager, onRemove: vi.fn() });
   await fireEvent.contextMenu(screen.getByRole('button', { name: assets[1].id }));
   await screen.findByRole('menu');
-  for (const name of [
-    'Download',
-    'Change location',
-    'Change description',
-    'Move out of Locked Folder',
-    'Permanently delete',
-  ]) {
+  for (const name of ['Download', 'Edit', 'Move out of Locked Folder', 'Permanently delete']) {
+    expect(screen.getByRole('menuitem', { name })).toBeInTheDocument();
+  }
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+  for (const name of ['Change date', 'Change location', 'Change description']) {
     expect(screen.getByRole('menuitem', { name })).toBeInTheDocument();
   }
   expect(screen.queryByRole('menuitem', { name: /Copy subject|Download for|Share|album/i })).not.toBeInTheDocument();

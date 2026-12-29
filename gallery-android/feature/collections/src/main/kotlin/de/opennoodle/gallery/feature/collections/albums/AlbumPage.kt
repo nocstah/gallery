@@ -80,6 +80,8 @@ import de.opennoodle.gallery.ui.design.components.Confirm
 import de.opennoodle.gallery.ui.design.components.Group
 import de.opennoodle.gallery.ui.design.components.Icons
 import de.opennoodle.gallery.ui.design.components.Sheet
+import de.opennoodle.gallery.ui.design.shell.BackLayer
+import de.opennoodle.gallery.ui.design.shell.OnBack
 import de.opennoodle.gallery.ui.design.strings.LocalStrings
 import de.opennoodle.gallery.ui.design.strings.S
 import de.opennoodle.gallery.ui.design.strings.tr
@@ -110,7 +112,15 @@ class CollectionHooks(
 
 /** An album: its photos, and what its owner and members may do with it. */
 @Composable
-fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, pictures: CollectionPictures, hooks: CollectionHooks, onBack: () -> Unit) {
+fun AlbumPage(
+  model: AlbumModel,
+  collections: CollectionsPort,
+  grid: PhotoGrid,
+  pictures: CollectionPictures,
+  hooks: CollectionHooks,
+  initialFolder: RemoteId? = null,
+  onBack: () -> Unit,
+) {
   val state by model.state.collectAsStateWithLifecycle()
   val messages = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
@@ -120,8 +130,19 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
   var options by rememberSaveable { mutableStateOf(false) }
   var adding by rememberSaveable { mutableStateOf(false) }
   var choosingCover by rememberSaveable { mutableStateOf(false) }
+  var activeFolder by rememberSaveable(model.album, initialFolder) { mutableStateOf(initialFolder?.toString()) }
+  var villaAsk by remember { mutableStateOf<VillaAsk?>(null) }
   val details = state.details
   val album = details?.album
+  val villaTree = state.villa
+  val isVillaRoot = state.isVillaRoot
+  val inVillaSubAlbum = state.inVillaSubAlbum
+  val activeFolderId = remember(isVillaRoot, activeFolder, villaTree) {
+    if (!isVillaRoot) null else activeFolder?.let(RemoteId::parse)?.takeIf { villaTree?.spaceFolders?.get(it) != null }
+  }
+  val stepUpFolder: () -> Unit = { activeFolder = activeFolderId?.let { villaTree?.spaceFolders?.get(it)?.parent?.toString() } }
+  OnBack(BackLayer.Selection, activeFolderId != null, stepUpFolder)
+  val pageBack: () -> Unit = if (activeFolderId != null) stepUpFolder else onBack
   fun say(text: String) {
     scope.launch { messages.showSnackbar(text) }
   }
@@ -154,8 +175,10 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
   // The cover stands at once with what the list had, and counts the album's own photos once they came.
   val shownAlbum = album ?: model.known
   val count = shownCount(photos, shownAlbum?.photos)
+  val subAlbumCount = if (isVillaRoot) villaTree?.subAlbums?.size ?: 0 else 0
+  val subAlbumPhotos = if (isVillaRoot) villaTree?.subAlbumPhotos ?: 0 else 0
   PhotosPage(
-    shownAlbum?.name.orEmpty(), model.photos, grid, onBack, messages,
+    shownAlbum?.name.orEmpty(), model.photos, grid, pageBack, messages,
     docked = true,
     canSelect = album != null && !state.context.policy.readOnly,
     onOpen = hooks.openPhoto?.let { open -> { id: RemoteId -> open(id, model.album) } },
@@ -190,6 +213,15 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
           )
           MenuEntry(tr(S.options), Icons.Settings, "menu-options", onClick = pick { options = true })
           MenuEntry(tr(S.link_album_to_space), CollectionIcons.Group, "menu-link-space", state.access(AlbumOperation.LinkToSpace), pick { dialog = AlbumDialog.LinkSpace })
+          if (isVillaRoot && state.canManageVilla) {
+            MenuEntry(tr(S.villa_new_subalbum), CollectionIcons.Add, "menu-villa-new-subalbum", onClick = pick { villaAsk = VillaAsk.NewSubAlbum })
+            if (state.canManageVillaFolders) {
+              MenuEntry(tr(S.space_album_folder_new), CollectionIcons.Folder, "menu-villa-new-folder", onClick = pick { villaAsk = VillaAsk.NewFolder })
+            }
+          }
+          if (inVillaSubAlbum && villaTree != null && state.canManageVillaFolders) {
+            MenuEntry(tr(S.space_album_folder_move), CollectionIcons.Folder, "menu-villa-move-folder", onClick = pick { villaAsk = VillaAsk.MoveSubAlbum(album.id.toString()) })
+          }
           // What removes comes last, in red.
           if (state.access(AlbumOperation.Leave) != CollectionAccess.Hidden || state.access(AlbumOperation.Delete) != CollectionAccess.Hidden) HorizontalDivider()
           DangerEntry(tr(S.leave_album), CollectionIcons.Leave, "menu-leave", state.access(AlbumOperation.Leave), pick { dialog = AlbumDialog.Leave })
@@ -262,7 +294,14 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
         )
     },
     empty = {
-      if (album != null) {
+      if (isVillaRoot && villaTree != null && villaTree.isNotEmpty) {
+        VillaSubAlbumsGrid(
+          villaTree, activeFolderId, state.canManageVilla, state.canManageVillaFolders, pictures,
+          onOpenFolder = { activeFolder = it?.toString() },
+          onOpenSubAlbum = { hooks.open(Route.Album(it)) },
+          onAsk = { villaAsk = it },
+        )
+      } else if (album != null) {
         val add = state.access(AlbumOperation.AddPhotos)
         Note(
           CollectionIcons.AddPhoto, tr(S.space_album_empty_title), null, "album-empty", action = if (add != CollectionAccess.Hidden) tr(S.add_photos) else null, actionTag = "empty-add",
@@ -271,11 +310,34 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
       }
     },
     cover = shownAlbum?.takeIf { count > 0 }?.let { shown ->
-      PageCover(shown.cover?.ref?.remote, coverShade(shown.cover), MaterialTheme.colorScheme.primaryContainer, pictures) {
-        Words(shown, details?.members.orEmpty(), count, pictures) { options = true }
+      PageCover(
+        shown.cover?.ref?.remote, coverShade(shown.cover), MaterialTheme.colorScheme.primaryContainer, pictures,
+        lane = {
+          when {
+            isVillaRoot && villaTree != null && villaTree.isNotEmpty -> VillaSubAlbumsShelf(
+              villaTree, activeFolderId, state.canManageVilla, state.canManageVillaFolders, pictures,
+              onOpenFolder = { activeFolder = it?.toString() },
+              onOpenSubAlbum = { hooks.open(Route.Album(it)) },
+              onAsk = { villaAsk = it },
+            )
+            inVillaSubAlbum && album != null && villaTree != null && villaTree.rootAlbumId != null -> VillaSubAlbumBreadcrumb(
+              villaTree, album.id,
+              onOpenVilla = { folder -> hooks.open(Route.Album(villaTree.rootAlbumId, folder)) },
+            )
+          }
+        },
+      ) {
+        Words(shown, details?.members.orEmpty(), count, pictures, subAlbumCount) { options = true }
       }
     },
-  ) { if (details != null) Header(details, pictures) { options = true } }
+  ) {
+    if (details != null) Column(Modifier.fillMaxWidth()) {
+      if (inVillaSubAlbum && villaTree != null && villaTree.rootAlbumId != null) {
+        VillaSubAlbumBreadcrumb(villaTree, details.album.id, onOpenVilla = { folder -> hooks.open(Route.Album(villaTree.rootAlbumId, folder)) })
+      }
+      Header(details, pictures, subAlbumCount, subAlbumPhotos) { options = true }
+    }
+  }
 
   if (album != null) when (dialog) {
     AlbumDialog.Edit -> NameDialog(
@@ -325,18 +387,33 @@ fun AlbumPage(model: AlbumModel, collections: CollectionsPort, grid: PhotoGrid, 
     null -> Unit
   }
   if (options && details != null) AlbumOptions(state, model, pictures, { options = false }, ::say, onLeft = onBack)
+  if (album != null) {
+    VillaAskDialogs(
+      asked = villaAsk,
+      tree = villaTree,
+      activeFolder = activeFolderId,
+      model = model,
+      onDismiss = { villaAsk = null },
+      onOpenSubAlbum = { hooks.open(Route.Album(it)) },
+      onFolderDeleted = { deletedId, parentId ->
+        if (activeFolderId == deletedId) activeFolder = parentId?.toString()
+      },
+      say = ::say,
+    )
+  }
 }
 
 enum class AlbumDialog { Edit, Delete, Leave, Invite, LinkSpace }
 
 /** What the album is, in white on its cover (`AlbumPage.swift` `words`). */
 @Composable
-private fun Words(album: Album, members: List<AlbumMember>, count: Int, pictures: CollectionPictures, onPeople: () -> Unit) {
+private fun Words(album: Album, members: List<AlbumMember>, count: Int, pictures: CollectionPictures, subAlbumCount: Int = 0, onPeople: () -> Unit) {
   val locale = LocalStrings.current.locale.locale
   val range = remember(album.firstAt, album.lastAt, locale) { dateRange(album.firstAt, album.lastAt, locale) }
   Column(Modifier.testTag("album-header"), Arrangement.spacedBy(3.dp)) {
     CoverName(album.name)
-    CoverLine(listOfNotNull(tr(S.items_count, "count" to count), range).joinToString(" · "))
+    val subLine = if (subAlbumCount > 0) tr(S.space_album_folder_albums_count, "count" to subAlbumCount) else null
+    CoverLine(listOfNotNull(tr(S.items_count, "count" to count), subLine, range).joinToString(" · "))
     if (album.description.isNotBlank()) CoverLine(album.description, Modifier.testTag("album-description"), strength = .75f, lines = 2)
     if (members.size > 1) {
       CoverFaces(
@@ -355,13 +432,21 @@ private fun Words(album: Album, members: List<AlbumMember>, count: Int, pictures
 
 /** Under the bar, above the photos: what the album is and who is in it. */
 @Composable
-private fun Header(details: AlbumDetails, pictures: CollectionPictures, onPeople: () -> Unit) {
+private fun Header(details: AlbumDetails, pictures: CollectionPictures, subAlbumCount: Int = 0, subAlbumPhotos: Int = 0, onPeople: () -> Unit) {
   val album = details.album
   val locale = LocalStrings.current.locale.locale
   val range = remember(album.firstAt, album.lastAt, locale) { dateRange(album.firstAt, album.lastAt, locale) }
   Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 14.dp).testTag("album-header"), Arrangement.spacedBy(4.dp)) {
     Text(album.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-    val line = listOfNotNull(range, tr(S.items_count, "count" to album.photos)).joinToString(" · ")
+    val line = if (subAlbumCount > 0) {
+      listOfNotNull(
+        range,
+        tr(S.items_count, "count" to album.photos + subAlbumPhotos),
+        tr(S.space_album_folder_albums_count, "count" to subAlbumCount),
+      ).joinToString(" · ")
+    } else {
+      listOfNotNull(range, tr(S.items_count, "count" to album.photos)).joinToString(" · ")
+    }
     Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (album.description.isNotBlank()) Text(album.description, Modifier.padding(top = 4.dp).testTag("album-description"), style = MaterialTheme.typography.bodyLarge)
     if (details.members.size > 1) {

@@ -2541,6 +2541,7 @@
   "memory_type_video_moments_description": "Видео, снятые вами в этом месяце прошлого года.",
   "memory_video_moments_subtitle": "{count, plural, one {# видео} few {# видео} many {# видео} other {# видео}}",
   "memory_video_moments_title": "Видеомоменты за {monthYear}",
+  "menu_download_and_share": "Скачать и поделиться",
   "merge_error_conflict": "Во время объединения эти же люди были изменены другим действием. Попробуйте ещё раз.",
   "merge_error_not_accessible": "Одного или нескольких из этих людей нельзя объединить, так как они вам недоступны.",
   "merge_people_across_owners": "Объединять людей разных владельцев",

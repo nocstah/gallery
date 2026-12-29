@@ -2556,6 +2556,7 @@
   "memory_type_video_moments_description": "您在往年本月拍摄的视频。",
   "memory_video_moments_subtitle": "{count, plural, one {# 个视频} other {# 个视频}}",
   "memory_video_moments_title": "{monthYear}的视频时刻",
+  "menu_download_and_share": "下载和分享",
   "merge_error_conflict": "合并时这些人物被其他操作同时修改，请重试。",
   "merge_error_not_accessible": "其中一个或多个人物无法合并，因为您无权访问他们。",
   "merge_people_across_owners": "跨所有者合并人物",

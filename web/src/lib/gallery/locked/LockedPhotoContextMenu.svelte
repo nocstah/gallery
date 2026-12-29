@@ -3,6 +3,7 @@
   import DeleteAssets from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
   import ChangeDate from '#lib/gallery/timeline/actions/ChangeDateAction.svelte';
   import ChangeDescription from '#lib/gallery/timeline/actions/ChangeDescriptionAction.svelte';
   import ChangeLocation from '#lib/gallery/timeline/actions/ChangeLocationAction.svelte';
@@ -17,13 +18,18 @@
   findAsset={(id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id })}
   assetInteraction={assetMultiSelectManager}
   withStackItems={false}
+  hasDownload
+  editCount={2 + (vaultEdition() ? 0 : 1)}
 >
-  <DownloadAction menuItem />
-  {#snippet more()}
+  {#snippet downloads()}
+    <DownloadAction menuItem />
+  {/snippet}
+  {#snippet edit()}
     <ChangeDate menuItem />
     <ChangeLocation menuItem />
     <ChangeDescription menuItem />
-    <hr />
+  {/snippet}
+  {#snippet more()}
     <SetVisibilityAction menuItem unlock onVisibilitySet={onRemove} />
     <DeleteAssets menuItem force onAssetDelete={onRemove} />
   {/snippet}

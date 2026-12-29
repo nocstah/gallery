@@ -50,6 +50,7 @@
   import PinAlbumAssetsAction from '#lib/gallery/actions/PinAlbumAssetsAction.svelte';
   import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { vaultEdition } from '#lib/gallery/edition.ts';
+  import { countEnabledActions, countMoveLibraryTargets } from '#lib/gallery/menu/menu-counts.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import AlbumStackBulkActions from '#lib/gallery/stack/AlbumStackBulkActions.svelte';
   import AlbumStackEvents from '#lib/gallery/stack/AlbumStackEvents.svelte';
@@ -1350,6 +1351,11 @@
                           assetInteraction={assetMultiSelectManager}
                           {albumUsers}
                           {showArchiveIcon}
+                          viewportWidth={timelineManager?.viewportWidth}
+                          spacing={timelineManager?.justifiedLayoutOptions?.spacing}
+                          resolveAsset={(id) =>
+                            timelineManager?.getHiddenAsset?.(id) ??
+                            timelineManager?.getTimelineMonthByAssetId(id)?.findAssetById({ id })}
                           onAssetsResolved={(resolved) => (pinnedMenuAssets = resolved)}
                         />
                       {/if}
@@ -1403,35 +1409,99 @@
       </div>
 
       <!-- Local Omarchy layer: right-click menu on the album's photos (the owner: "a right click in albums that allows to
-         reveal original photo in the photo view"), acting on the selection like the bar below; Show in Photos leads -->
+         reveal original photo in the photo view"), acting on the selection like the bar below; grouped into submenus -->
       {#if viewMode === AlbumPageViewMode.VIEW && (showSearchResults || timelineManager)}
+        {const MenuActions = $derived(getAssetBulkActions($t, album))}
+        {const owned = $derived(assetMultiSelectManager.isAllUserOwned)}
+        {const canSetCover = $derived(isEditor && assetMultiSelectManager.assets.length === 1)}
+        {const inVillaMenu = $derived(specialOwner === villaManager && owned && villaManager.offered)}
+        {const otherSpecials = $derived(offeredSpecialAlbums().filter((other) => other !== specialOwner))}
+        {const menuAlbumsCount = $derived(
+          countEnabledActions(MenuActions.AddToAlbum, MenuActions.NewAlbum) + (canSetCover ? 1 : 0),
+        )}
+        {const menuMoveCount = $derived(
+          owned
+            ? (inVillaMenu ? 2 : 0) +
+                otherSpecials.length +
+                countMoveLibraryTargets(page.url, assetMultiSelectManager.assets) +
+                1 +
+                (vaultEdition() ? 0 : 1)
+            : 0,
+        )}
+        {const menuEditCount = $derived(
+          owned
+            ? 3 +
+                countEnabledActions(MenuActions.Tag, MenuActions.ChangeDate, MenuActions.ChangeDescription) +
+                (vaultEdition() ? 0 : countEnabledActions(MenuActions.ChangeLocation))
+            : 0,
+        )}
         <TileContextMenu
           grid={showSearchResults ? '[data-testid="gallery-viewer"]' : '#asset-grid'}
           findAsset={findMenuAsset}
           withStackItems={false}
           reveal
           assetInteraction={assetMultiSelectManager}
+          albumsCount={menuAlbumsCount}
+          moveCount={menuMoveCount}
+          moveShortcut={inVillaMenu ? '⇧V' : ''}
+          hasDownload
+          hasShare={countEnabledActions(MenuActions.CreateSharedLink) > 0}
+          editCount={menuEditCount}
         >
-          <!-- Local Omarchy layer: what a person does most leads (Favorite, Add to album, New album, Share, then the
-               special albums: a special album's way out, or the others); the menu puts its own downloads and copies
-               with Download, and the edits and the ways out of the album come last -->
-          {const MenuActions = $derived(getAssetBulkActions($t, album))}
           <FavoriteAction
             menuItem
             removeFavorite={assetMultiSelectManager.isAllFavorite}
             onFavorite={handleBulkFavorite}
           />
-          {#if isEditor && assetMultiSelectManager.isAllUserOwned}
+          {#if isEditor && owned}
             <PinAlbumAssetsAction albumId={album.id} menuItem />
           {/if}
-          {#if specialOwner === villaManager && assetMultiSelectManager.isAllUserOwned}
-            <VillaMoveMenuAction albumId={album.id} activeFolderId={villaFolderId} menuItem />
-          {/if}
-          <ActionMenuItem action={MenuActions.AddToAlbum} hint />
-          <ActionMenuItem action={MenuActions.NewAlbum} hint />
-          <ActionMenuItem action={MenuActions.CreateSharedLink} />
-          {#if assetMultiSelectManager.isAllUserOwned}
-            {#if specialOwner}
+          {#snippet albums()}
+            <ActionMenuItem action={MenuActions.AddToAlbum} hint />
+            <ActionMenuItem action={MenuActions.NewAlbum} hint />
+            {#if canSetCover}
+              <hr />
+              <MenuOption
+                text={$t('set_as_album_cover')}
+                icon={mdiImageOutline}
+                onClick={() => updateThumbnailUsingCurrentSelection()}
+              />
+            {/if}
+          {/snippet}
+          {#snippet move()}
+            {#if owned}
+              {#if inVillaMenu}
+                <VillaMoveMenuAction albumId={album.id} activeFolderId={villaFolderId} menuItem />
+                <hr />
+              {/if}
+              {#each otherSpecials as other (other.key)}
+                <SpecialAlbumAction special={other} menuItem onArchive={handleBulkArchive} />
+              {/each}
+              <hr />
+              <MoveToActions menuItem />
+              <hr />
+              <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} onArchive={handleBulkArchive} />
+              <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+            {/if}
+          {/snippet}
+          {#snippet downloads()}
+            <DownloadAction menuItem filename={album.albumName} />
+          {/snippet}
+          {#snippet share()}
+            <ActionMenuItem action={MenuActions.CreateSharedLink} />
+          {/snippet}
+          {#snippet edit()}
+            {#if owned}
+              <RotateAction />
+              <hr />
+              <ActionMenuItem action={MenuActions.Tag} hint />
+              <ActionMenuItem action={MenuActions.ChangeDate} />
+              <ActionMenuItem action={MenuActions.ChangeLocation} />
+              <ActionMenuItem action={MenuActions.ChangeDescription} />
+            {/if}
+          {/snippet}
+          {#snippet more()}
+            {#if owned && specialOwner}
               <SpecialAlbumAction
                 special={specialOwner}
                 fromAlbumId={inVillaSubAlbum ? album.id : undefined}
@@ -1439,37 +1509,8 @@
                 menuItem
               />
             {/if}
-            {#each offeredSpecialAlbums() as other (other.key)}
-              {#if other !== specialOwner}
-                <SpecialAlbumAction special={other} menuItem onArchive={handleBulkArchive} />
-              {/if}
-            {/each}
-          {/if}
-          {#snippet downloads()}
-            <DownloadAction menuItem filename={album.albumName} />
-          {/snippet}
-          {#snippet more()}
-            {const Edits = $derived(getAssetBulkActions($t, album))}
-            {#if isEditor && assetMultiSelectManager.assets.length === 1}
-              <MenuOption
-                text={$t('set_as_album_cover')}
-                icon={mdiImageOutline}
-                onClick={() => updateThumbnailUsingCurrentSelection()}
-              />
-            {/if}
-            {#if assetMultiSelectManager.isAllUserOwned}
-              <RotateAction />
-              <ActionMenuItem action={Edits.Tag} hint />
-              <ActionMenuItem action={Edits.ChangeDate} />
-              <ActionMenuItem action={Edits.ChangeLocation} />
-              <ActionMenuItem action={Edits.ChangeDescription} />
-            {/if}
-            <hr />
-            <ActionMenuItem action={Edits.RemoveFromAlbum} hint />
-            {#if assetMultiSelectManager.isAllUserOwned}
-              <MoveToActions menuItem />
-              <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} onArchive={handleBulkArchive} />
-              <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+            <ActionMenuItem action={MenuActions.RemoveFromAlbum} hint />
+            {#if owned}
               <DeleteAssetsAction menuItem onAssetDelete={handleRemoveAssets} onUndoDelete={handleUndoRemoveAssets} />
             {/if}
           {/snippet}

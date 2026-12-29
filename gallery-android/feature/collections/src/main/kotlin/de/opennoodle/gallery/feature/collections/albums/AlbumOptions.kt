@@ -88,10 +88,11 @@ internal fun AlbumOptionsContent(state: AlbumState, model: AlbumModel, pictures:
       }
     }
     val links = state.links.content(state.context.isOnline)
-    if (state.isOwner && links is Content.Shown && links.value.isNotEmpty()) {
+    val visibleLinks = (links as? Content.Shown)?.value?.filter { it.space != state.villa?.spaceId }.orEmpty()
+    if (state.isOwner && visibleLinks.isNotEmpty()) {
       GroupHeading(tr(S.linked_spaces))
       Group {
-        for (link in links.value) {
+        for (link in visibleLinks) {
           val unlink = state.access(AlbumOperation.UnlinkFromSpace)
           ActionRow(
             CollectionIcons.Group, link.spaceName, "linked:${link.space}", sub = if (link.showsInSpace) null else tr(S.space_albums_hidden_from_space_photos),

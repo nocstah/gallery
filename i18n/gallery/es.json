@@ -2542,6 +2542,7 @@
   "memory_type_video_moments_description": "Vídeos que grabaste en este mes de un año pasado.",
   "memory_video_moments_subtitle": "{count, plural, one {# vídeo} other {# vídeos}}",
   "memory_video_moments_title": "Momentos en vídeo de {monthYear}",
+  "menu_download_and_share": "Descargar y compartir",
   "merge_error_conflict": "Esta fusión ha coincidido con otro cambio simultáneo sobre las mismas personas. Inténtalo de nuevo.",
   "merge_error_not_accessible": "Una o varias de estas personas no se pueden fusionar porque no tienes acceso a ellas.",
   "merge_people_across_owners": "Fusionar personas entre propietarios",

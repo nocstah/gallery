@@ -91,6 +91,7 @@ describe('TimelineManager hidden assets (album pinned strip)', () => {
     expect(loadedIds(manager)).toEqual(['a2']);
     expect(manager.assetCount).toBe(1);
     expect(manager.hiddenLoadedCount).toBe(1);
+    expect(manager.getHiddenAsset('a1')?.id).toBe('a1');
     expect(manager.reloadToken).toBe(reloadTokenBefore);
 
     // Editing / favoriting a1 while hidden never re-inserts it below and updates the stashed copy.
@@ -102,6 +103,7 @@ describe('TimelineManager hidden assets (album pinned strip)', () => {
     manager.setHiddenAssets([]);
     expect(loadedIds(manager)).toEqual(['a1', 'a2']);
     expect(manager.months[0].findAssetById({ id: 'a1' })?.isFavorite).toBe(true);
+    expect(manager.getHiddenAsset('a1')).toBeUndefined();
     expect(manager.hiddenLoadedCount).toBe(0);
 
     manager.destroy();

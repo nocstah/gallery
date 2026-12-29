@@ -1935,7 +1935,8 @@ section.ws-filter-sheet-panel {
    opacity, measured 3.5 to 4.0:1 in the dark face and 3.6 to 4.2:1 in the light one over Photos, 2.8:1 over the bank
    slips. Worked out for all 79 Omarchy themes in both faces over pure white and black, the worst hint is now 4.6:1
    (sakura-hanagumori, dark); 94% of plain muted ink would leave 157 of 158 under AA, 3.8:1 at worst */
-div.z-70:has(> ul[role='menu']) {
+div.z-70:has(> ul[role='menu']),
+div.ws-submenu-panel:has(> ul[role='menu']) {
   --ws-menu-muted: color-mix(in oklab, var(--immich-ui-muted) 70%, var(--immich-ui-dark));
   background: color-mix(in oklab, var(--immich-ui-light) 94%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
@@ -1946,10 +1947,28 @@ div.z-70:has(> ul[role='menu']) {
   padding: 6px;
 }
 /* the list inside the sheet is no second frame (the general [role='menu'] rule would draw one) */
-div.z-70 > ul[role='menu'] {
+div.z-70 > ul[role='menu'],
+div.ws-submenu-panel > ul[role='menu'] {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+}
+/* submenu trigger chevron stays quiet at rest and lights up when hovered or open */
+ul[role='menu'] [role='menuitem'] .ws-submenu-chevron {
+  width: 15px;
+  height: 15px;
+  opacity: 0.52;
+  transition:
+    opacity 90ms,
+    color 90ms;
+}
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) .ws-submenu-chevron,
+ul[role='menu'] [role='menuitem'][data-submenu-open='true'] .ws-submenu-chevron {
+  color: var(--ws-accent);
+  opacity: 0.95;
+}
+ul[role='menu'] [role='menuitem'][data-submenu-open='true'] {
+  background: color-mix(in oklab, var(--ws-accent) 14%, transparent);
 }
 ul[role='menu'] [role='menuitem'] {
   gap: 0.6rem;
@@ -3431,18 +3450,45 @@ label.ws-sheet-title {
   opacity: 0.75;
 }
 .ws-album-pinned-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ws-tile-gap, 4px);
+  position: relative;
+  width: 100%;
+  overflow: clip;
+  user-select: none;
 }
 .ws-album-pinned-tile {
-  position: relative;
-  flex: 0 0 auto;
-  overflow: hidden;
-  border-radius: var(--ws-tile-radius, 0px);
+  position: absolute;
 }
 .ws-pin-badge {
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.65));
+  transition:
+    inset-inline-start 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms;
+}
+/* past the selection check (24px icon 8px in): 1.75rem + 0.5rem badge margin = 2.25rem, matching .ws-month-mark */
+.ws-pin-badge[data-aside] {
+  inset-inline-start: 1.75rem;
+}
+/* on a month's first tile (e.g. filtered album view), sit right beneath the month mark so both stay visible */
+.ws-pin-badge[data-below-mark] {
+  top: 1.625rem;
+}
+.ws-pin-badge[data-below-mark][data-aside] {
+  inset-inline-start: 0;
+}
+@container (max-width: 7.5rem) {
+  .ws-pin-badge[data-aside]:not([data-below-mark]) {
+    inset-inline-start: 0;
+    opacity: 0;
+  }
+}
+@container (max-width: 5rem) {
+  .ws-pin-badge[data-below-mark] {
+    top: 1.375rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-pin-badge {
+    transition: none;
+  }
 }
 
 /* ---- Villa sub-albums & nested folders (gallery/VillaSubAlbumsSection.svelte) ---- */

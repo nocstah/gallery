@@ -25,6 +25,8 @@
   import SelectionToolbar from '#lib/components/timeline/SelectionToolbar.svelte';
   import Timeline from '#lib/components/timeline/Timeline.svelte';
   import TimelineGroupingControl from '#lib/components/timeline/TimelineGroupingControl.svelte';
+  import AlbumPinnedSection from '#lib/gallery/AlbumPinnedSection.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { addAssetsToAlbumWithOutcome } from '#lib/gallery/album/album-add.ts';
   import SpacePhotoMenu from '#lib/gallery/photo-menu/SpacePhotoMenu.svelte';
   import AlbumStackEvents from '#lib/gallery/stack/AlbumStackEvents.svelte';
@@ -190,6 +192,13 @@
   let searchIsLoading = $state(false);
   // Bumped to force a re-run of the current search (undo-delete restores the removed assets).
   let searchReloadToken = $state(0);
+  // Local Omarchy layer: pinned photos loaded for the top strip, so right-clicking one finds it even before its month loads
+  let pinnedMenuAssets: Record<string, TimelineAsset> = {};
+  $effect(() => {
+    if (authUser()) {
+      void albumPins.load(album.id);
+    }
+  });
   let pickerFilters = $state(createFilterState());
   const browsePersonNames = new SvelteMap<string, string>();
   const browseTagNames = new SvelteMap<string, string>();
@@ -328,7 +337,7 @@
       browseTagNames,
     );
   });
-  const browseTotal = $derived(timelineManager?.assetCount ?? 0);
+  const browseTotal = $derived((timelineManager?.assetCount ?? 0) + (timelineManager?.hiddenLoadedCount ?? 0));
   const browseHasMonths = $derived((timelineManager?.months?.length ?? 0) > 0);
   const browseActive = $derived(getActiveFilterCount(browseFilters));
   const isBrowseEmpty = $derived(
@@ -381,6 +390,10 @@
     // build buckets. The top-level <Timeline grouping={...}> prop alone does not re-group.
     grouping: timelineGrouping,
   });
+  // Local Omarchy layer: show the album's pinned photos in one strip at the top during unfiltered day browsing and
+  // omit those same photos from the chronological grid below so they never appear twice.
+  const showAlbumPinnedStrip = $derived(mode === 'browse' && browseActive === 0 && timelineGrouping === 'day');
+  const leadingPinnedIds = $derived(showAlbumPinnedStrip ? albumPins.idsFor(album.id) : []);
 
   $effect(() => globalSearchManager.registerSearchablePageFilters(() => browseFilters));
 
@@ -495,6 +508,7 @@
   // bulk action has to mutate the results array instead, or it silently no-ops and the asset stays
   // on screen (#908, same split the space timeline makes).
   const handleRemoveAssets = (assetIds: string[]) => {
+    albumPins.forgetAssets(album.id, assetIds);
     // Prune the browse timeline immediately so removed photos don't linger.
     // The remove-from-album action clears the selection after firing onRemove, so we only need to
     // defensively clear here.
@@ -541,6 +555,7 @@
   // space-person page's identical reasoning — so force a data reload here to keep
   // album.assetCount in sync with the server.
   const handleAssetDelete = (assetIds: string[]) => {
+    albumPins.forgetAssets(album.id, assetIds);
     if (showSearchResults) {
       removeSearchResults(searchResults, assetIds);
     } else {
@@ -557,9 +572,10 @@
       // Undo hands back TimelineAssets; the results list holds full AssetResponseDtos, so
       // re-running the search is how they come back.
       searchReloadToken++;
-      return;
+    } else {
+      timelineManager?.upsertAssets(assets);
     }
-    timelineManager?.upsertAssets(assets);
+    void albumPins.load(album.id);
   };
 
   // Cover setter for the full toolbar's "set_as_album_cover" menu item (canManage-gated, single
@@ -618,6 +634,7 @@
     }
 
     album = data.album;
+    pinnedMenuAssets = {};
     mode = 'browse';
     // Re-seed from the URL, not from a blank slate: the sibling album's own URL carries its query
     // and filters, and a bare reset would drop a ⌘K search the moment it navigated.
@@ -843,6 +860,9 @@
           <Timeline
             beginning={browseActive === 0}
             enableRouting={true}
+            leadingAssetIds={leadingPinnedIds}
+            pinnedAlbumId={album.id}
+            fallbackAssetFor={(id) => pinnedMenuAssets[id]}
             options={browseOptions}
             bind:timelineManager
             assetInteraction={assetMultiSelectManager}
@@ -882,6 +902,19 @@
                 <AlbumStory albumId={album.id} description={album.description ?? ''} />
               {/if}
             </section>
+
+            {#if showAlbumPinnedStrip}
+              <AlbumPinnedSection
+                albumId={album.id}
+                assetInteraction={assetMultiSelectManager}
+                viewportWidth={timelineManager?.viewportWidth}
+                spacing={timelineManager?.justifiedLayoutOptions?.spacing}
+                resolveAsset={(id) =>
+                  timelineManager?.getHiddenAsset?.(id) ??
+                  timelineManager?.getTimelineMonthByAssetId(id)?.findAssetById({ id })}
+                onAssetsResolved={(resolved) => (pinnedMenuAssets = resolved)}
+              />
+            {/if}
 
             {#snippet empty()}
               <!-- Local Omarchy layer: the Empty State on the gutter, as on the Space's other pages (DESIGN.md, Space
@@ -940,6 +973,7 @@
     spaceId={space.id}
     {album}
     {timelineManager}
+    fallbackAssetFor={(id) => pinnedMenuAssets[id]}
     results={showSearchResults ? searchResults : undefined}
     downloadName={`${album.albumName}.zip`}
     reveal

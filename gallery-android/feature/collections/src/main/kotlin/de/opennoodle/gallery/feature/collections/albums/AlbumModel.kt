@@ -25,9 +25,11 @@ import de.opennoodle.gallery.core.api.albumAccess
 import de.opennoodle.gallery.core.api.hasActivity
 import de.opennoodle.gallery.core.api.spacesToLinkTo
 import de.opennoodle.gallery.core.model.AccountKey
+import de.opennoodle.gallery.core.model.AppError
 import de.opennoodle.gallery.core.model.Capability
 import de.opennoodle.gallery.core.model.RemoteId
 import de.opennoodle.gallery.feature.collections.ScopePhotos
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,12 +56,27 @@ class AlbumState(
   val spaces: List<Space> = emptyList(),
   /** Kioku: photos pinned to the top of this album. */
   val pinnedAssets: Set<RemoteId> = emptySet(),
+  /** Kioku: Villa's sub-albums and nested folders (when viewing Villa or one of its sub-albums). */
+  val villa: VillaTree? = null,
 ) {
   fun access(operation: AlbumOperation): CollectionAccess = albumAccess(operation, details?.album?.role, context)
 
   val hasActivity: Boolean get() = details?.album?.let(::hasActivity) == true
 
   val isOwner: Boolean get() = details?.album?.role == de.opennoodle.gallery.core.model.AlbumRole.Owner
+
+  /** Kioku: whether this page is the owner's root `"Villa"` album. */
+  val isVillaRoot: Boolean
+    get() = details?.album?.let { a ->
+      if (villa?.rootAlbumId != null) a.id == villa.rootAlbumId else isVillaRootAlbum(a, context)
+    } == true
+
+  /** Kioku: whether this album is a sub-album living inside Villa. */
+  val inVillaSubAlbum: Boolean get() = details?.album?.let { !isVillaRoot && villa?.hasSubAlbum(it.id) == true } == true
+
+  val canManageVilla: Boolean get() = canManageVillaSubAlbums(context)
+
+  val canManageVillaFolders: Boolean get() = canManageVillaFolders(context)
 }
 
 /** The page of an album: what was synced of it, its photos, and what its members may change. */
@@ -90,9 +107,30 @@ class AlbumModel(
   private val spaces: Flow<List<Space>> = links.map { it.value != null }.distinctUntilChanged()
     .flatMapLatest { if (it) collections.spaces else flowOf(emptyList()) }.onStart { emit(emptyList()) }
 
-  val state: StateFlow<AlbumState> = combine(details, context, links, spaces, collections.pinnedInAlbum(album)) { (details, isRead), context, links, spaces, pinned ->
+  private val villaSpace: Flow<Space?> = context.map { it.isAdmin && it.viewer != null && Capability.SharedSpaces in it.capabilities }
+    .distinctUntilChanged()
+    .flatMapLatest { eligible ->
+      if (!eligible) flowOf(null)
+      else combine(collections.spaces, context) { all, ctx -> villaEngineSpace(all, ctx) }
+    }
+    .distinctUntilChanged { a, b -> a?.id == b?.id }
+
+  private val villaTree: Flow<VillaTree?> = villaSpace.flatMapLatest { space ->
+    if (space == null) flowOf(null)
+    else combine(collections.spaceAlbums(space.id), collections.albums, details, context) { sa, allAlbums, (det, _), ctx ->
+      val rootId = villaRootAlbumId(allAlbums, ctx) ?: det?.album?.takeIf { isVillaRootAlbum(it, ctx) }?.id
+      VillaTree(space.id, rootId, sa.albums.filter { it.id != rootId }, sa.folders)
+    }
+  }.onStart { emit(null) }
+
+  private val baseState = combine(details, context, links, spaces, collections.pinnedInAlbum(album)) { (details, isRead), context, links, spaces, pinned ->
     val linked = links.value.orEmpty().mapTo(HashSet()) { it.space }
     AlbumState(details, isRead, context, links, spacesToLinkTo(spaces, context).filter { it.id !in linked }, pinned)
+  }
+
+  val state: StateFlow<AlbumState> = combine(baseState, villaTree) { base, villa ->
+    val filteredSpaces = if (villa == null) base.spaces else base.spaces.filter { it.id != villa.spaceId }
+    AlbumState(base.details, base.isRead, base.context, base.links, filteredSpaces, base.pinnedAssets, villa)
   }.stateIn(scope, SharingStarted.WhileSubscribed(KEPT_MS), AlbumState())
 
   val users: ServerList<List<ServerUser>> get() = collections.lists.users
@@ -125,6 +163,45 @@ class AlbumModel(
 
   /** Kioku: pin or unpin photos at the top of this album. */
   fun pinAssets(assets: List<RemoteId>, pinned: Boolean): Deferred<MutationResult> = mutations.start(Mutation.PinAlbumAssets(album, assets, pinned))
+
+  private suspend fun ensureVillaSpace(): Pair<RemoteId?, CollectionResult?> {
+    state.value.villa?.spaceId?.let { return it to null }
+    val made = collections.start(CollectionChange.CreateSpace(VILLA_NAME, VILLA_SPACE_DESCRIPTION)).await()
+    return made.created to if (made.created == null) made else null
+  }
+
+  /** Kioku: creates a new Villa sub-album at [folder] (or Villa root when null). */
+  suspend fun createVillaSubAlbum(name: String, folder: RemoteId?): CollectionResult {
+    val (spaceId, error) = ensureVillaSpace()
+    if (spaceId == null) return error ?: CollectionResult(AppError.Unreachable)
+    return collections.start(CollectionChange.CreateSpaceAlbum(spaceId, name.trim(), folder)).await()
+  }
+
+  /** Kioku: creates a new nested folder inside Villa at [parent] (or Villa root when null). */
+  suspend fun createVillaFolder(name: String, parent: RemoteId?): CollectionResult {
+    val (spaceId, error) = ensureVillaSpace()
+    if (spaceId == null) return error ?: CollectionResult(AppError.Unreachable)
+    return collections.start(CollectionChange.CreateFolder(spaceId, name.trim(), parent)).await()
+  }
+
+  fun renameVillaFolder(folder: RemoteId, name: String): Deferred<CollectionResult> =
+    state.value.villa?.spaceId?.let { collections.start(CollectionChange.RenameFolder(it, folder, name.trim())) }
+      ?: CompletableDeferred(CollectionResult(AppError.Gone))
+
+  fun moveVillaFolder(folder: RemoteId, parent: RemoteId?): Deferred<CollectionResult> =
+    state.value.villa?.spaceId?.let { collections.start(CollectionChange.MoveFolder(it, folder, parent)) }
+      ?: CompletableDeferred(CollectionResult(AppError.Gone))
+
+  fun deleteVillaFolder(folder: RemoteId): Deferred<CollectionResult> =
+    state.value.villa?.spaceId?.let { collections.start(CollectionChange.DeleteFolder(it, folder)) }
+      ?: CompletableDeferred(CollectionResult(AppError.Gone))
+
+  fun moveVillaSubAlbum(subAlbum: RemoteId, folder: RemoteId?): Deferred<CollectionResult> =
+    state.value.villa?.spaceId?.let { collections.start(CollectionChange.MoveSpaceAlbum(it, subAlbum, folder)) }
+      ?: CompletableDeferred(CollectionResult(AppError.Gone))
+
+  fun deleteVillaSubAlbum(subAlbum: RemoteId): Deferred<CollectionResult> =
+    collections.start(CollectionChange.DeleteAlbum(subAlbum))
 
   private companion object {
     const val KEPT_MS = 5_000L

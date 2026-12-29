@@ -2546,6 +2546,7 @@
   "memory_type_video_moments_description": "Filmy nakręcone przez Ciebie w tym miesiącu minionego roku.",
   "memory_video_moments_subtitle": "{count, plural, one {# wideo} few {# wideo} many {# wideo} other {# wideo}}",
   "memory_video_moments_title": "Chwile na wideo z {monthYear}",
+  "menu_download_and_share": "Pobierz i udostępnij",
   "merge_error_conflict": "Podczas łączenia wykryto równoczesną zmianę tych samych osób. Spróbuj ponownie.",
   "merge_error_not_accessible": "Co najmniej jednej z tych osób nie można połączyć, ponieważ nie masz do niej dostępu.",
   "merge_people_across_owners": "Scal osoby między właścicielami",

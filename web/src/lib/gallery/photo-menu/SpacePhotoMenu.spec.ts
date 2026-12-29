@@ -50,6 +50,14 @@ const rightClick = async (id: string) => {
   return screen.findByRole('menu');
 };
 
+const openSubmenu = async (menu: HTMLElement, name: string) => {
+  const trigger = within(menu).getByRole('menuitem', { name });
+  await fireEvent.click(trigger);
+  const panelId = trigger.getAttribute('aria-controls');
+  expect(panelId).toBeTruthy();
+  return screen.getAllByRole('menu').find((el) => el.id === panelId)!;
+};
+
 const handlers = () => ({ onSetCover: vi.fn(), onRemove: vi.fn(), onAssetDelete: vi.fn(), onVisibilitySet: vi.fn() });
 
 beforeEach(() => {
@@ -73,7 +81,7 @@ describe('SpacePhotoMenu', () => {
     await waitFor(() => expect(rows(menu)).toEqual(['to_favorite', 'download']));
   });
 
-  it('offers a Space editor everything their bar does for their own photo, in the Photos menu’s order', async () => {
+  it('offers a Space editor everything their bar does for their own photo, grouped in submenus', async () => {
     render(SpacePage, { space: { id: 'space-1', canWrite: true }, ...handlers() });
 
     const menu = await rightClick('mine');
@@ -81,25 +89,28 @@ describe('SpacePhotoMenu', () => {
     await waitFor(() =>
       expect(rows(menu)).toEqual([
         'to_favorite',
-        'add_to_album_or_space',
-        'new_album_from_selection',
-        'share',
         'show_in_photos',
-        'download',
-        'set_as_space_cover',
-        'rotate_right',
-        'rotate_left',
-        'rotate_180',
-        'tag_add_edit',
-        'change_date',
-        'change_location',
-        'change_description',
+        'albums',
+        'move_to',
+        'menu_download_and_share',
+        'edit',
         'remove_from_space',
-        'to_archive',
-        'move_to_locked_folder',
         'delete',
       ]),
     );
+    expect(rows(await openSubmenu(menu, 'albums'))).toEqual(['add_to_album_or_space', 'new_album_from_selection']);
+    expect(rows(await openSubmenu(menu, 'move_to'))).toEqual(['to_archive', 'move_to_locked_folder']);
+    expect(rows(await openSubmenu(menu, 'menu_download_and_share'))).toEqual(['download', 'share']);
+    expect(rows(await openSubmenu(menu, 'edit'))).toEqual([
+      'set_as_space_cover',
+      'rotate_right',
+      'rotate_left',
+      'rotate_180',
+      'tag_add_edit',
+      'change_date',
+      'change_location',
+      'change_description',
+    ]);
   });
 
   it('offers an editor the edits of another member’s photo once the server says they may (#734), never its visibility', async () => {
@@ -108,8 +119,10 @@ describe('SpacePhotoMenu', () => {
 
     const menu = await rightClick('theirs');
 
-    await waitFor(() => expect(rows(menu)).toContain('change_date'));
+    await waitFor(() => expect(rows(menu)).toContain('edit'));
+    expect(rows(await openSubmenu(menu, 'edit'))).toContain('change_date');
     expect(sdkMock.getEditableAssets).toHaveBeenCalledWith({ assetEditableDto: { assetIds: ['theirs'] } });
+    expect(rows(menu)).not.toContain('move_to');
     expect(rows(menu)).not.toContain('to_archive');
     expect(rows(menu)).not.toContain('delete');
     expect(rows(menu)).not.toContain('show_in_photos');
@@ -128,7 +141,8 @@ describe('SpacePhotoMenu', () => {
 
     await waitFor(() => expect(rows(menu)).toContain('remove_from_album'));
     expect(rows(menu)).not.toContain('remove_from_space');
-    await fireEvent.click(within(menu).getByRole('menuitem', { name: 'set_as_album_cover' }));
+    const albumsPanel = await openSubmenu(menu, 'albums');
+    await fireEvent.click(within(albumsPanel).getByRole('menuitem', { name: 'set_as_album_cover' }));
     expect(onSetCover).toHaveBeenCalledOnce();
   });
 });

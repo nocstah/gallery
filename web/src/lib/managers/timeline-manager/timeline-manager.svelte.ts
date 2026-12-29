@@ -1020,6 +1020,11 @@ export class TimelineManager extends VirtualScrollManager {
     }
   }
 
+  /** Local Omarchy layer: reads a stashed hidden asset so a top strip can seed it immediately without refetching. */
+  getHiddenAsset(id: string): TimelineAsset | undefined {
+    return this.#hiddenAssets.get(id);
+  }
+
   /** Drops stashed hidden assets belonging to a month that unloaded back to its server estimate. */
   forgetHiddenAssetsForMonth(yearMonth: TimelineYearMonth) {
     if (this.#hiddenAssets.size === 0) {

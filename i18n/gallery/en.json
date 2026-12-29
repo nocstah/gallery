@@ -2559,6 +2559,7 @@
   "memory_type_video_moments_description": "Videos you filmed in this month of a past year.",
   "memory_video_moments_subtitle": "{count, plural, one {# video} other {# videos}}",
   "memory_video_moments_title": "Video moments from {monthYear}",
+  "menu_download_and_share": "Download & share",
   "merge_error_conflict": "This merge ran into a concurrent change to the same people. Please try again.",
   "merge_error_not_accessible": "One or more of these people can't be merged because they aren't accessible to you.",
   "merge_people_across_owners": "Merge people across owners",

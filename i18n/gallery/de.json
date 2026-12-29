@@ -2543,6 +2543,7 @@
   "memory_type_video_moments_description": "Videos, die du in diesem Monat eines früheren Jahres gefilmt hast.",
   "memory_video_moments_subtitle": "{count, plural, one {# Video} other {# Videos}}",
   "memory_video_moments_title": "Videomomente aus {monthYear}",
+  "menu_download_and_share": "Herunterladen & teilen",
   "merge_error_conflict": "Bei dieser Zusammenführung gab es gleichzeitig eine Änderung an denselben Personen. Bitte versuche es erneut.",
   "merge_error_not_accessible": "Eine oder mehrere dieser Personen können nicht zusammengeführt werden, da du keinen Zugriff darauf hast.",
   "merge_people_across_owners": "Personen über Besitzer hinweg zusammenführen",

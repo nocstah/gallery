@@ -6,6 +6,7 @@
   import TimelineBucketCard from '#lib/components/timeline/TimelineBucketCard.svelte';
   import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
   import Portal from '#lib/elements/Portal.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
   import { retryOnAnimationFrames } from '#lib/gallery/timeline/timeline-anchor.ts';
   import { openVillaMoveModal } from '#lib/gallery/villa-move.ts';
   import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
@@ -84,6 +85,8 @@
     onAssetOpen?: (asset: AssetResponseDto) => void;
     /** Set to `false` when the caller mounts its own `AssetViewer`. */
     withAssetViewer?: boolean;
+    /** Local Omarchy layer: album id when showing one album's search results, so pinned tiles wear the pin badge. */
+    pinnedAlbumId?: string;
   };
 
   let {
@@ -105,6 +108,7 @@
     scrollElement = undefined,
     onAssetOpen = undefined,
     withAssetViewer = true,
+    pinnedAlbumId = undefined,
   }: Props = $props();
 
   let galleryGrouping = $state<TimelineGrouping>('day');
@@ -702,6 +706,7 @@
               onMouseEvent={() => assetMouseEventHandler(currentAsset)}
               {showArchiveIcon}
               stackBadgeExpands={false}
+              pinned={!!pinnedAlbumId && albumPins.has(pinnedAlbumId, currentAsset.id)}
               asset={currentAsset}
               selected={assetInteraction.hasSelectedAsset(currentAsset.id)}
               selectionCandidate={assetInteraction.hasSelectionCandidate(currentAsset.id)}

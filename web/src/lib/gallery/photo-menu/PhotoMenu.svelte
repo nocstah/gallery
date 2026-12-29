@@ -1,11 +1,8 @@
 <script lang="ts">
   // Local Omarchy layer: Kioku's right-click menu on a page's photos (TileContextMenu) with that page's own actions, as
-  // its selection bar offers them (photo-menu.ts), each where the Photos menu has it: what a person does most
-  // (Restore in the trash, Favorite, Add to album, New album, Share, the special albums), the downloads, the edits
-  // (a cover, Rotate, Stack, Tag, the date, place and description), then the ways out (Fix incorrect match, Remove from
-  // album or Space, Move to <library>, Archive, the Locked Folder, Delete). The page passes how its view follows each
-  // action, the handlers its bar gets. TimelinePhotoMenu, GalleryPhotoMenu and SpacePhotoMenu say where the grid is,
-  // find its photos and bring the page's offer.
+  // its selection bar offers them (photo-menu.ts), grouped into the same crisp submenus as Photos and Albums:
+  // quick actions (Restore, Favorite, Show in Photos), submenus (Albums, Move to, Stack, Download & share, Edit/Rotate —
+  // auto-promoted when solo, hidden when empty), and exits/destructive actions (Fix match, Remove from album/Space, Delete).
   import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import TileContextMenu from '#lib/components/timeline/TileContextMenu.svelte';
@@ -18,6 +15,8 @@
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
   import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
   import type { OnArchive, OnFavorite } from '#lib/gallery/actions/on-archive.ts';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
+  import { countEnabledActions, countMoveLibraryTargets } from '#lib/gallery/menu/menu-counts.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import ChangeDate from '#lib/gallery/timeline/actions/ChangeDateAction.svelte';
   import ChangeDescription from '#lib/gallery/timeline/actions/ChangeDescriptionAction.svelte';
@@ -31,6 +30,7 @@
   import type { AlbumResponseDto, PersonResponseDto } from '@immich/sdk';
   import { mdiAccountMultipleCheckOutline, mdiImageOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
+  import { page } from '$app/state';
   import RestoreMenuItem from './RestoreMenuItem.svelte';
   import { offeredActions, type PhotoMenuAction, type PhotoMenuOffer } from './photo-menu';
 
@@ -102,10 +102,60 @@
     fromSpaceId: spaceId,
     removeFromAlbum: album ? { album, onRemove } : undefined,
   });
+
+  const Actions = $derived(getAssetBulkActions($t, undefined, bulkOptions));
+  const Stacks = $derived(getStackBulkActions($t));
+
+  const canSetAlbumCover = $derived(
+    has('setCover') && !!onSetCover && !!album && assetMultiSelectManager.assets.length === 1,
+  );
+  const canSetSpaceCover = $derived(
+    has('setCover') && !!onSetCover && !album && assetMultiSelectManager.assets.length === 1,
+  );
+
+  const albumsCount = $derived(
+    (has('addToAlbum') ? countEnabledActions(Actions.AddToAlbum) : 0) +
+      (has('newAlbum') ? countEnabledActions(Actions.NewAlbum) : 0) +
+      (canSetAlbumCover ? 1 : 0),
+  );
+
+  const moveCount = $derived(
+    (has('specialAlbums') && assetMultiSelectManager.isAllUserOwned ? offeredSpecialAlbums().length : 0) +
+      (has('move') ? countMoveLibraryTargets(page.url, assetMultiSelectManager.assets) : 0) +
+      (has('archive') || has('unarchive') ? 1 : 0) +
+      (has('setVisibility') && !!onVisibilitySet && !vaultEdition() ? 1 : 0),
+  );
+
+  const stackCount = $derived(has('stack') && stacks ? countEnabledActions(Stacks.Stack, Stacks.Unstack) : 0);
+
+  const hasDownload = $derived(has('download'));
+  const hasShare = $derived(has('share') && countEnabledActions(Actions.CreateSharedLink) > 0);
+
+  const nonRotateEditCount = $derived(
+    (canSetSpaceCover ? 1 : 0) +
+      (has('tag') ? countEnabledActions(Actions.Tag) : 0) +
+      (has('changeDate') ? 1 : 0) +
+      (has('changeLocation') && !vaultEdition() ? 1 : 0) +
+      (has('changeDescription') ? 1 : 0),
+  );
+  const editCount = $derived((has('rotate') ? 3 : 0) + nonRotateEditCount);
+  const editVariant = $derived<'edit' | 'rotate'>(has('rotate') && nonRotateEditCount === 0 ? 'rotate' : 'edit');
 </script>
 
-<TileContextMenu {grid} {findAsset} withStackItems={false} {reveal} assetInteraction={assetMultiSelectManager}>
-  {const Actions = $derived(getAssetBulkActions($t, undefined, bulkOptions))}
+<TileContextMenu
+  {grid}
+  {findAsset}
+  withStackItems={false}
+  {reveal}
+  assetInteraction={assetMultiSelectManager}
+  {albumsCount}
+  {moveCount}
+  {stackCount}
+  {hasDownload}
+  {hasShare}
+  {editCount}
+  {editVariant}
+>
   {#if has('restore')}
     <RestoreMenuItem {onRestore} />
   {/if}
@@ -115,44 +165,74 @@
   {#if has('unfavorite')}
     <FavoriteAction menuItem removeFavorite {onFavorite} />
   {/if}
-  {#if has('addToAlbum')}
-    <ActionMenuItem action={Actions.AddToAlbum} hint />
-  {/if}
-  {#if has('newAlbum')}
-    <ActionMenuItem action={Actions.NewAlbum} hint />
-  {/if}
-  {#if has('share')}
-    <ActionMenuItem action={Actions.CreateSharedLink} />
-  {/if}
-  {#if has('specialAlbums') && assetMultiSelectManager.isAllUserOwned}
-    {#each offeredSpecialAlbums() as special (special.key)}
-      <SpecialAlbumAction {special} menuItem {onArchive} />
-    {/each}
-  {/if}
+
+  {#snippet albums()}
+    {#if has('addToAlbum')}
+      <ActionMenuItem action={Actions.AddToAlbum} hint />
+    {/if}
+    {#if has('newAlbum')}
+      <ActionMenuItem action={Actions.NewAlbum} hint />
+    {/if}
+    {#if canSetAlbumCover && onSetCover}
+      <hr />
+      <MenuOption text={$t('set_as_album_cover')} icon={mdiImageOutline} onClick={onSetCover} />
+    {/if}
+  {/snippet}
+
+  {#snippet move()}
+    {#if has('specialAlbums') && assetMultiSelectManager.isAllUserOwned}
+      {#each offeredSpecialAlbums() as special (special.key)}
+        <SpecialAlbumAction {special} menuItem {onArchive} />
+      {/each}
+    {/if}
+    {#if has('move')}
+      <hr />
+      <MoveToActions menuItem {person} />
+    {/if}
+    {#if has('archive') || has('unarchive') || (has('setVisibility') && onVisibilitySet)}
+      <hr />
+      {#if has('archive')}
+        <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} {onArchive} />
+      {/if}
+      {#if has('unarchive')}
+        <ArchiveAction menuItem unarchive {onArchive} />
+      {/if}
+      {#if has('setVisibility') && onVisibilitySet}
+        <SetVisibilityAction menuItem {onVisibilitySet} />
+      {/if}
+    {/if}
+  {/snippet}
+
+  {#snippet stack()}
+    {#if has('stack') && stacks}
+      <ActionMenuItem action={Stacks.Stack} />
+      <ActionMenuItem action={Stacks.Unstack} />
+    {/if}
+  {/snippet}
+
   {#snippet downloads()}
     {#if has('download')}
       <DownloadAction menuItem filename={downloadName} />
     {/if}
   {/snippet}
-  {#snippet more()}
-    {const Edits = $derived(getAssetBulkActions($t, undefined, bulkOptions))}
-    {const Stacks = $derived(getStackBulkActions($t))}
-    {#if has('setCover') && onSetCover && assetMultiSelectManager.assets.length === 1}
-      {#if album}
-        <MenuOption text={$t('set_as_album_cover')} icon={mdiImageOutline} onClick={onSetCover} />
-      {:else}
-        <MenuOption text={$t('set_as_space_cover')} icon={mdiImageOutline} onClick={onSetCover} />
-      {/if}
+
+  {#snippet share()}
+    {#if has('share')}
+      <ActionMenuItem action={Actions.CreateSharedLink} />
+    {/if}
+  {/snippet}
+
+  {#snippet edit()}
+    {#if canSetSpaceCover && onSetCover}
+      <MenuOption text={$t('set_as_space_cover')} icon={mdiImageOutline} onClick={onSetCover} />
+      <hr />
     {/if}
     {#if has('rotate')}
       <RotateAction {editableSelectedAssetIds} />
-    {/if}
-    {#if has('stack') && stacks}
-      <ActionMenuItem action={Stacks.Stack} />
-      <ActionMenuItem action={Stacks.Unstack} />
+      <hr />
     {/if}
     {#if has('tag')}
-      <ActionMenuItem action={Edits.Tag} hint />
+      <ActionMenuItem action={Actions.Tag} hint />
     {/if}
     {#if has('changeDate')}
       <ChangeDate menuItem {editableSelectedAssetIds} />
@@ -163,27 +243,17 @@
     {#if has('changeDescription')}
       <ChangeDescription menuItem {editableSelectedAssetIds} />
     {/if}
-    <hr />
+  {/snippet}
+
+  {#snippet more()}
     {#if has('fixMatch') && onFixMatch}
       <MenuOption icon={mdiAccountMultipleCheckOutline} text={$t('fix_incorrect_match')} onClick={onFixMatch} />
     {/if}
     {#if has('removeFromAlbum') && album}
-      <ActionMenuItem action={Edits.RemoveFromAlbum} />
+      <ActionMenuItem action={Actions.RemoveFromAlbum} />
     {/if}
     {#if has('removeFromSpace') && spaceId}
       <RemoveFromSpaceAction menuItem {spaceId} {onRemove} />
-    {/if}
-    {#if has('move')}
-      <MoveToActions menuItem {person} />
-    {/if}
-    {#if has('archive')}
-      <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} {onArchive} />
-    {/if}
-    {#if has('unarchive')}
-      <ArchiveAction menuItem unarchive {onArchive} />
-    {/if}
-    {#if has('setVisibility') && onVisibilitySet}
-      <SetVisibilityAction menuItem {onVisibilitySet} />
     {/if}
     {#if has('delete') && onAssetDelete}
       <DeleteAssets menuItem {onAssetDelete} {onUndoDelete} />

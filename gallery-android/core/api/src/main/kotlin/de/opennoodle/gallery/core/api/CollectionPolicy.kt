@@ -16,6 +16,8 @@ class CollectionContext(
   val capabilities: Capabilities = Capabilities.Unknown,
   val policy: Policy = Policy.Denied,
   val isOnline: Boolean = true,
+  /** Kioku: whether the signed-in viewer is a server admin (owner of Villa and its sub-albums). */
+  val isAdmin: Boolean = false,
 )
 
 sealed interface CollectionAccess {

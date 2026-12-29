@@ -36,6 +36,7 @@
   import SpecialAlbumAction from '#lib/components/timeline/actions/SpecialAlbumAction.svelte';
   import ArchiveAction from '#lib/gallery/actions/ArchiveAction.svelte';
   import FavoriteAction from '#lib/gallery/actions/FavoriteAction.svelte';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
   import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
   import LibraryViewFilter from '#lib/gallery/library-view/LibraryViewFilter.svelte';
   import {
@@ -44,6 +45,7 @@
     libraryViewOptions,
     libraryViewShown,
   } from '#lib/gallery/library-view/library-view.svelte.ts';
+  import { countEnabledActions, countMoveLibraryTargets } from '#lib/gallery/menu/menu-counts.ts';
   import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import RemoveFromSpaceButton from '#lib/gallery/space-remove/RemoveFromSpaceButton.svelte';
   import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
@@ -1011,45 +1013,78 @@
 
 <!-- Local Omarchy layer: right-click menu on photos and on search results, acting on the selection like the bar below -->
 {#if showSearchResults || timelineManager}
+  {const MenuActions = $derived(getAssetBulkActions($t))}
+  {const MenuStackActions = $derived(getStackBulkActions($t))}
+  {const owned = $derived(assetMultiSelectManager.isAllUserOwned)}
+  {const menuMoveCount = $derived(
+    owned
+      ? offeredSpecialAlbums().length +
+          countMoveLibraryTargets(page.url, assetMultiSelectManager.assets) +
+          1 +
+          (vaultEdition() ? 0 : 1)
+      : 0,
+  )}
+  {const menuEditCount = $derived(
+    owned
+      ? 3 +
+          countEnabledActions(MenuActions.Tag, MenuActions.ChangeDate, MenuActions.ChangeDescription) +
+          (vaultEdition() ? 0 : countEnabledActions(MenuActions.ChangeLocation))
+      : 0,
+  )}
   <TileContextMenu
     grid={showSearchResults ? '[data-testid="gallery-viewer"]' : '#asset-grid'}
     findAsset={findMenuAsset}
     withStackItems={!showSearchResults}
     reveal={showSearchResults}
     assetInteraction={assetMultiSelectManager}
+    albumsCount={countEnabledActions(MenuActions.AddToAlbum, MenuActions.NewAlbum)}
+    moveCount={menuMoveCount}
+    stackCount={owned && !showSearchResults ? countEnabledActions(MenuStackActions.Stack, MenuStackActions.Unstack) : 0}
+    hasDownload
+    hasShare={countEnabledActions(MenuActions.CreateSharedLink) > 0}
+    editCount={menuEditCount}
   >
-    <!-- Local Omarchy layer: what a person does most leads (Favorite, Add to album, New album, Share, then the special
-         albums); the menu puts its own downloads and copies with Download, and the edits and ways out come last -->
-    {const MenuActions = $derived(getAssetBulkActions($t))}
     <FavoriteAction menuItem removeFavorite={assetMultiSelectManager.isAllFavorite} onFavorite={handleFavorite} />
-    <ActionMenuItem action={MenuActions.AddToAlbum} hint />
-    <ActionMenuItem action={MenuActions.NewAlbum} hint />
-    <ActionMenuItem action={MenuActions.CreateSharedLink} />
-    {#if assetMultiSelectManager.isAllUserOwned}
-      {#each offeredSpecialAlbums() as special (special.key)}
-        <SpecialAlbumAction {special} menuItem onArchive={handleArchive} />
-      {/each}
-    {/if}
+    {#snippet albums()}
+      <ActionMenuItem action={MenuActions.AddToAlbum} hint />
+      <ActionMenuItem action={MenuActions.NewAlbum} hint />
+    {/snippet}
+    {#snippet move()}
+      {#if owned}
+        {#each offeredSpecialAlbums() as special (special.key)}
+          <SpecialAlbumAction {special} menuItem onArchive={handleArchive} />
+        {/each}
+        <hr />
+        <MoveToActions menuItem />
+        <hr />
+        <ArchiveAction menuItem onArchive={handleArchive} />
+        <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+      {/if}
+    {/snippet}
+    {#snippet stack()}
+      {#if owned && !showSearchResults}
+        <ActionMenuItem action={MenuStackActions.Stack} />
+        <ActionMenuItem action={MenuStackActions.Unstack} />
+      {/if}
+    {/snippet}
     {#snippet downloads()}
       <DownloadAction menuItem />
     {/snippet}
-    {#snippet more()}
-      {#if assetMultiSelectManager.isAllUserOwned}
-        {const Edits = $derived(getAssetBulkActions($t))}
-        {const MenuStackActions = $derived(getStackBulkActions($t))}
+    {#snippet share()}
+      <ActionMenuItem action={MenuActions.CreateSharedLink} />
+    {/snippet}
+    {#snippet edit()}
+      {#if owned}
         <RotateAction />
-        {#if !showSearchResults}
-          <ActionMenuItem action={MenuStackActions.Stack} />
-          <ActionMenuItem action={MenuStackActions.Unstack} />
-        {/if}
-        <ActionMenuItem action={Edits.Tag} hint />
-        <ActionMenuItem action={Edits.ChangeDate} />
-        <ActionMenuItem action={Edits.ChangeLocation} />
-        <ActionMenuItem action={Edits.ChangeDescription} />
         <hr />
-        <MoveToActions menuItem />
-        <ArchiveAction menuItem onArchive={handleArchive} />
-        <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
+        <ActionMenuItem action={MenuActions.Tag} hint />
+        <ActionMenuItem action={MenuActions.ChangeDate} />
+        <ActionMenuItem action={MenuActions.ChangeLocation} />
+        <ActionMenuItem action={MenuActions.ChangeDescription} />
+      {/if}
+    {/snippet}
+    {#snippet more()}
+      {#if owned}
         <DeleteAssetsAction menuItem onAssetDelete={handleAssetDelete} onUndoDelete={handleUndoDelete} />
       {/if}
     {/snippet}

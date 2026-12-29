@@ -23,6 +23,8 @@
     spaceId?: string;
     /** Shared-space surface + the caller's write capability on it — see `Timeline` (#889). */
     space?: { id: string; canWrite: boolean };
+    /** Local Omarchy layer: album id when searching inside one album, so pinned results show their pin badge. */
+    pinnedAlbumId?: string;
     isShared: boolean;
     sortMode: 'relevance' | 'asc' | 'desc';
     total?: number;
@@ -46,6 +48,7 @@
     onLoadMore,
     spaceId,
     space,
+    pinnedAlbumId,
     isShared,
     sortMode,
     total,
@@ -193,6 +196,7 @@
         onAssetOpen={(asset) => handlePromiseError(openAsset(asset))}
         withAssetViewer={false}
         showArchiveIcon={true}
+        {pinnedAlbumId}
         {viewport}
         {onReload}
       />

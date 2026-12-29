@@ -132,8 +132,8 @@ const val DAY = 86_400_000L
 
 val everything = Capabilities(Capability.entries.toSet(), true)
 
-fun context(online: Boolean = true, readOnly: Boolean = false, capabilities: Capabilities = everything, viewer: String? = "me") =
-  CollectionContext(viewer?.let(::id), capabilities, Policy(readOnly = readOnly), online)
+fun context(online: Boolean = true, readOnly: Boolean = false, capabilities: Capabilities = everything, viewer: String? = "me", isAdmin: Boolean = false) =
+  CollectionContext(viewer?.let(::id), capabilities, Policy(readOnly = readOnly), online, isAdmin = isAdmin)
 
 inline fun <reified T> nothing(): T = Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ -> error("not in this test: ${method.name}") } as T
 

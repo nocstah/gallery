@@ -2,6 +2,7 @@
   import Thumbhash from '#lib/components/Thumbhash.svelte';
   import { ProjectionType } from '#lib/constants.ts';
   import SpaceBadge from '#lib/gallery/space-badge/SpaceBadge.svelte';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { inspectorFeed } from '#lib/managers/inspector-link.svelte.ts';
   import { stackExpandManager } from '#lib/managers/stack-expand-manager.svelte.ts';
@@ -99,6 +100,14 @@
   let loaded = $state(false);
   let thumbError = $state(false);
   let skipFade = $state(false);
+
+  // Local Omarchy layer: opening the viewer hides the page underneath via visibility:hidden before the pointer moves
+  // away, so mouseleave can miss; clearing mouseOver prevents stuck hover checks and hidden badges on close.
+  $effect(() => {
+    if (assetViewerManager.isViewing && mouseOver) {
+      mouseOver = false;
+    }
+  });
 
   let width = $derived(thumbnailSize || thumbnailWidth || 235);
   let height = $derived(thumbnailSize || thumbnailHeight || 235);
@@ -424,11 +433,18 @@
           enabled={!readonly}
           covered={mouseOver || selected || selectionCandidate || !!monthMark || pinned}
         />
-        <!-- Local Omarchy layer: pinned to top of the current album -->
-        {#if pinned && !mouseOver && !selected && !selectionCandidate && !monthMark}
-          <div class="ws-pin-badge pointer-events-none absolute inset-s-2 top-2 z-2" data-testid="pinned-icon">
-            <Icon icon={mdiPin} size="16" class="text-white" aria-hidden={true} />
-          </div>
+        <!-- Local Omarchy layer: pinned to top of the current album (on the corner chip so it reads over bright photos,
+             stepping aside past the selection check or sitting under the month mark instead of vanishing) -->
+        {#if pinned}
+          <span
+            class="ws-tile-badge ws-pin-badge pointer-events-none absolute inset-s-0 top-0 z-2"
+            data-aside={!readonly && (mouseOver || selected || selectionCandidate) ? '' : undefined}
+            data-below-mark={monthMark ? '' : undefined}
+            data-testid="pinned-icon"
+            aria-hidden="true"
+          >
+            <Icon icon={mdiPin} size="16" aria-hidden={true} />
+          </span>
         {/if}
         <!-- Favorite asset star -->
         {#if showsHeart}

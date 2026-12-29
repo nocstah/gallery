@@ -230,6 +230,7 @@
   onReload={handleReload}
   {spaceId}
   {space}
+  pinnedAlbumId={albumIds?.length === 1 ? albumIds[0] : undefined}
   {isShared}
   sortMode={filters.sortOrder}
   {total}

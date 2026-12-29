@@ -21,13 +21,18 @@ import de.opennoodle.gallery.core.model.collections.SpaceSortMode
 import de.opennoodle.gallery.core.rest.search.ListQuery
 import de.opennoodle.gallery.core.rest.search.SpaceFilter
 import de.opennoodle.gallery.core.rest.search.searchSpaces
+import de.opennoodle.gallery.feature.collections.albums.villaEngineSpace
+import de.opennoodle.gallery.feature.collections.albums.villaRootAlbumId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -63,6 +68,7 @@ class SpacesState(
 }
 
 /** The Spaces tab. Server lists are not reactive: a tap on the tab reads them again (`gallery_bottom_nav.widget.dart`). */
+@OptIn(ExperimentalCoroutinesApi::class)
 class SpacesModel(
   scope: CoroutineScope,
   private val collections: CollectionsPort,
@@ -71,7 +77,16 @@ class SpacesModel(
   status: Flow<SyncStatus>,
   private val sync: suspend () -> Unit,
 ) {
-  val state: StateFlow<SpacesState> = combine(
+  private val hasVillaRootAlbum: Flow<Boolean> = context.map { it.isAdmin && it.viewer != null && Capability.SharedSpaces in it.capabilities }
+    .distinctUntilChanged()
+    .flatMapLatest { eligible ->
+      if (!eligible) flowOf(false)
+      else combine(collections.albums, context) { albums, ctx -> villaRootAlbumId(albums, ctx) != null }
+    }
+    .distinctUntilChanged()
+    .onStart { emit(false) }
+
+  private val baseSpaces = combine(
     collections.spaces.map<List<Space>, List<Space>?> { it }.onStart { emit(null) },
     collections.lists.spaces.state,
     settings.state.map { Triple(it.spaceSort, it.spaceSortReverse, it.cards.spaces) }.distinctUntilChanged(),
@@ -79,6 +94,14 @@ class SpacesModel(
     status.map { it.completedAt == null && (it.isRunning || it.error == null) }.distinctUntilChanged(),
   ) { synced, server, (sort, reverse, density), context, first ->
     SpacesState(synced, sort, reverse, context, first, server.error, density)
+  }
+
+  val state: StateFlow<SpacesState> = combine(baseSpaces, hasVillaRootAlbum) { base, hasVillaRoot ->
+    val hiddenVillaId = if (hasVillaRoot) base.spaces?.let { villaEngineSpace(it, base.context)?.id } else null
+    if (hiddenVillaId == null) base
+    else SpacesState(
+      base.spaces?.filter { it.id != hiddenVillaId }, base.sort, base.reverse, base.context, base.isFirstSync, base.serverError, base.density,
+    )
   }.stateIn(scope, SharingStarted.WhileSubscribed(KEPT_MS), SpacesState())
 
   /** The one that is chosen turns round; another starts the right way round. */

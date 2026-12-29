@@ -1,7 +1,16 @@
 import { TimelineManager } from '../timeline-manager.svelte';
 import type { TimelineMonth } from '../timeline-month.svelte';
 import type { MonthStart, UpdateGeometryOptions } from '../types';
-import { HAND_ON_COST, MAX_SCALE, MIN_SCALE, cutRows, fitsOneLine, justifiedRow, type CutOptions } from './row-cuts';
+import {
+  HAND_ON_COST,
+  MAX_SCALE,
+  MAX_STRETCH,
+  MIN_SCALE,
+  cutRows,
+  fitsOneLine,
+  justifiedRow,
+  type CutOptions,
+} from './row-cuts';
 
 export function updateGeometry(timelineManager: TimelineManager, month: TimelineMonth, options: UpdateGeometryOptions) {
   const { invalidateHeight, noDefer = false } = options;
@@ -31,9 +40,8 @@ export function updateGeometry(timelineManager: TimelineManager, month: Timeline
 // icons and its stack badge were cut off) when the window narrowed or the zoom grew. No row is ever wider
 // than the viewport.
 // A run of days too small to fill a row even at MAX_SCALE (a month of three or four photos) widens its tiles, their
-// edges cropped as object-fit: cover does, by up to this much so the row still ends at the edge; a month of one or two
-// photos would need more and stays short (2026-10-15, the owner: "make it so that images align on the right side").
-const MAX_STRETCH = 1.35;
+// edges cropped as object-fit: cover does, by up to MAX_STRETCH so the row still ends at the edge; a month of one or
+// two photos would need more and stays short (2026-10-15, the owner: "make it so that images align on the right side").
 
 type DayLine = { day: TimelineMonth['timelineDays'][number]; ratios: number[] };
 

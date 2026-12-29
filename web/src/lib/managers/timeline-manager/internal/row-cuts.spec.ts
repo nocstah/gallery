@@ -4,6 +4,7 @@ import {
   cutRows,
   fitsOneLine,
   justifiedRow,
+  layoutJustifiedRows,
   type CutDay,
   type CutOptions,
   type RowPart,
@@ -160,5 +161,47 @@ describe(cutRows.name, () => {
       expect(rows).toEqual([[{ day: 0, from: 0, to: 5 }], [{ day: 1, from: 0, to: 1 }], [{ day: 1, from: 1, to: 2 }]]);
       expect(photosOf(rows)).toEqual(allPhotos(days));
     });
+  });
+});
+
+describe(layoutJustifiedRows.name, () => {
+  it('returns empty layout for zero photos', () => {
+    expect(layoutJustifiedRows([], { width: 963, rowHeight: 235, spacing: 10 })).toEqual({ height: 0, boxes: [] });
+  });
+
+  it('fills every full row flush from left 0 to the exact container width with consistent spacing', () => {
+    const ratios = [1.5, 0.75, 1.5, 1.33, 1.5, 0.75, 1.5, 1.2];
+    const width = 963;
+    const spacing = 10;
+    const { height, boxes } = layoutJustifiedRows(ratios, { width, rowHeight: 235, spacing });
+
+    expect(boxes).toHaveLength(ratios.length);
+    const byTop = Map.groupBy(boxes, (box) => box.top);
+    expect(byTop.size).toBeGreaterThanOrEqual(2);
+
+    let expectedTop = 0;
+    for (const [top, row] of byTop) {
+      expect(top).toBe(expectedTop);
+      expect(row[0].left).toBe(0);
+      const last = row.at(-1)!;
+      expect(last.left + last.width).toBe(width);
+      for (let i = 1; i < row.length; i++) {
+        expect(row[i].left - (row[i - 1].left + row[i - 1].width)).toBe(spacing);
+        expect(row[i].height).toBe(row[0].height);
+      }
+      expectedTop += row[0].height + spacing;
+    }
+    expect(height).toBe(expectedTop - spacing);
+  });
+
+  it('stretches a short row within MAX_STRETCH to sit flush, but keeps a single portrait photo undistorted', () => {
+    const twoWide = layoutJustifiedRows([1.5, 1.5], { width: 1200, rowHeight: 235, spacing: 4 });
+    expect(twoWide.boxes[0].left).toBe(0);
+    expect(twoWide.boxes[1].left + twoWide.boxes[1].width).toBe(1200);
+
+    const lonePortrait = layoutJustifiedRows([0.75], { width: 1200, rowHeight: 235, spacing: 4 });
+    expect(lonePortrait.boxes[0].left).toBe(0);
+    expect(lonePortrait.boxes[0].width).toBeLessThan(1200);
+    expect(lonePortrait.boxes[0].height).toBe(Math.round(235 * MAX_SCALE));
   });
 });

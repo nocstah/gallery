@@ -9,6 +9,9 @@
 /** The least a row's photos may shrink and the most they may grow, against the target height. */
 export const MIN_SCALE = 0.72;
 export const MAX_SCALE = 1.6;
+/** A short row of a few photos widens its tiles (edges cropped via object-fit: cover) by up to this much so the row
+still ends flush at the right edge; a 1-2 photo row that would need more stays short. */
+export const MAX_STRETCH = 1.35;
 /** With day labels, a day too wide for one line keeps its rows and each is justified to the edge at its own height,
 as it always was: no cap, and this floor only so the search ends. */
 const JUSTIFIED_FLOOR = 0.25;
@@ -183,4 +186,60 @@ export const cutRows = (days: CutDay[], options: CutOptions): RowPart[][] => {
   }
   rows.reverse();
   return rows;
+};
+
+export type TileBox = { top: number; left: number; width: number; height: number };
+
+/**
+Lays out a flat list of photos into justified edge-to-edge rows using the timeline's own row-cutting, scale, stretch
+and whole-pixel rounding rules (internal/layout-support), so strips such as an album's Pinned section align pixel for
+pixel with the grid below.
+*/
+export const layoutJustifiedRows = (
+  ratios: readonly number[],
+  { width, rowHeight, spacing }: { width: number; rowHeight: number; spacing: number },
+): { height: number; boxes: TileBox[] } => {
+  if (ratios.length === 0) {
+    return { height: 0, boxes: [] };
+  }
+  const safeRatios = ratios.map((ratio) => safeRatio(ratio));
+  if (!isFinitePositive(width) || !isFinitePositive(rowHeight)) {
+    const height = isFinitePositive(rowHeight) ? Math.round(rowHeight) : 235;
+    let x = 0;
+    const boxes: TileBox[] = [];
+    for (const ratio of safeRatios) {
+      const tileWidth = Math.max(1, Math.round(height * ratio));
+      boxes.push({ top: 0, left: x, width: tileWidth, height });
+      x += tileWidth + spacing;
+    }
+    return { height, boxes };
+  }
+
+  const rows = cutRows([{ ratios: safeRatios }], { width, rowHeight, spacing, gap: spacing, share: true });
+  const boxes = Array.from<TileBox>({ length: safeRatios.length });
+  let top = 0;
+  for (const row of rows) {
+    const [part] = row;
+    const rowRatios = safeRatios.slice(part.from, part.to);
+    const ratioSum = rowRatios.reduce((sum, ratio) => sum + ratio, 0);
+    const fixed = (rowRatios.length - 1) * spacing;
+    const fill = (width - fixed) / ratioSum;
+    const height = Math.max(1, Math.round(Math.min(fill, rowHeight * MAX_SCALE)));
+    const reach = fill / height;
+    const stretch = reach <= MAX_STRETCH ? reach : 1;
+    let at = 0;
+    for (const [offset, ratio] of rowRatios.entries()) {
+      const tileWidth = ratio * height * stretch;
+      const left = Math.round(at);
+      boxes[part.from + offset] = {
+        top,
+        left,
+        width: Math.max(1, Math.round(at + tileWidth) - left),
+        height,
+      };
+      at += tileWidth + spacing;
+    }
+    top += height + spacing;
+  }
+  return { height: rows.length > 0 ? top - spacing : 0, boxes };
 };

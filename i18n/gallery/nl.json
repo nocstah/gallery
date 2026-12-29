@@ -2542,6 +2542,7 @@
   "memory_type_video_moments_description": "Video's die je in deze maand van een eerder jaar hebt gefilmd.",
   "memory_video_moments_subtitle": "{count, plural, one {# video} other {# video's}}",
   "memory_video_moments_title": "Videomomenten uit {monthYear}",
+  "menu_download_and_share": "Downloaden en delen",
   "merge_error_conflict": "Deze samenvoeging liep tegen een gelijktijdige wijziging aan dezelfde mensen aan. Probeer het opnieuw.",
   "merge_error_not_accessible": "Een of meer van deze mensen kunnen niet worden samengevoegd omdat ze niet toegankelijk voor je zijn.",
   "merge_people_across_owners": "Personen tussen eigenaren samenvoegen",

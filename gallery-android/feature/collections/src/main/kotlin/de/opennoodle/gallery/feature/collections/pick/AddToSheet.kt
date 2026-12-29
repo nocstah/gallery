@@ -58,6 +58,8 @@ import de.opennoodle.gallery.feature.collections.CollectionPictures
 import de.opennoodle.gallery.feature.collections.PickRow
 import de.opennoodle.gallery.feature.collections.Thumbnail
 import de.opennoodle.gallery.feature.collections.albums.NameDialog
+import de.opennoodle.gallery.feature.collections.albums.villaEngineSpace
+import de.opennoodle.gallery.feature.collections.albums.villaRootAlbumId
 import de.opennoodle.gallery.ui.design.components.GroupHeading
 import de.opennoodle.gallery.ui.design.components.Icons
 import de.opennoodle.gallery.ui.design.components.Notice
@@ -91,9 +93,11 @@ class AddToChoices(
     ): AddToChoices {
       val offered = Capability.SharedSpaces in context.capabilities && context.isOnline && !context.policy.readOnly
       val targets = spaceTargets(selection, context.viewer, pick)
+      val hiddenVillaSpaceId = if (villaRootAlbumId(albums, context) != null) villaEngineSpace(spaces, context)?.id else null
+      val visibleSpaces = if (hiddenVillaSpaceId == null) spaces else spaces.filter { it.id != hiddenVillaSpaceId }
       return AddToChoices(
         // The fuzzy matcher, as typing's, in the picker's order.
-        if (offered) ListMatch.kept(spacesToAddTo(spaces, context, except = except), query) { listOf(it.name) } else null,
+        if (offered) ListMatch.kept(spacesToAddTo(visibleSpaces, context, except = except), query) { listOf(it.name) } else null,
         (targets as? SpaceTargets.Blocked)?.problem,
         (targets as? SpaceTargets.Open)?.leftOut ?: 0,
         // The pinned first, as the albums list and upstream's picker put them; no badge here.

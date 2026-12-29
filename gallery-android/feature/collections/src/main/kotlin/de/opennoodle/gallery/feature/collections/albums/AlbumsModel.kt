@@ -12,6 +12,9 @@ import de.opennoodle.gallery.core.api.CollectionChange
 import de.opennoodle.gallery.core.api.CollectionContext
 import de.opennoodle.gallery.core.api.CollectionResult
 import de.opennoodle.gallery.core.api.CollectionsPort
+import de.opennoodle.gallery.core.api.Space
+import de.opennoodle.gallery.core.api.SpaceAlbums
+import de.opennoodle.gallery.core.api.SpaceFolders
 import de.opennoodle.gallery.core.api.SyncStatus
 import de.opennoodle.gallery.core.api.albumAccess
 import de.opennoodle.gallery.core.api.filterAlbums
@@ -23,11 +26,14 @@ import de.opennoodle.gallery.core.model.RemoteId
 import de.opennoodle.gallery.core.model.collections.CardDensity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -42,13 +48,26 @@ class AlbumsState(
   val isFirstSync: Boolean = false,
   /** How big the cards are, as last pinched or chosen. */
   val density: CardDensity = CardDensity.Medium,
+  /** Kioku: Villa root album ID and its sub-albums (grouped under Villa while browsing, still searchable). */
+  val villaRootId: RemoteId? = null,
+  val villaSubAlbumIds: Set<RemoteId> = emptySet(),
+  val villaSubAlbumCount: Int = 0,
+  val villaSubAlbumPhotos: Int = 0,
+  val villaFallbackCover: RemoteId? = null,
+  val villaSubAlbumPaths: Map<RemoteId, String> = emptyMap(),
 ) {
   /**
    * Whose [filter] says, in the list's sort, then what the list's search keeps of them: matching never re-sorts,
-   * and the filter row applies before it.
+   * and the filter row applies before it. While browsing (not searching), Villa sub-albums live inside Villa;
+   * a search still surfaces them directly.
    */
-  fun shown(query: ListQuery, filter: AlbumFilter): List<Album> =
-    searchAlbums(sortAlbums(filterAlbums(albums.orEmpty(), "", filter, context.viewer), list.sort, list.reverse), query)
+  fun shown(query: ListQuery, filter: AlbumFilter): List<Album> {
+    val searching = query.words.isNotBlank() || query.tokens.isNotEmpty()
+    val base = albums.orEmpty().let { list ->
+      if (searching || villaSubAlbumIds.isEmpty()) list else list.filter { it.id !in villaSubAlbumIds }
+    }
+    return searchAlbums(sortAlbums(filterAlbums(base, "", filter, context.viewer), list.sort, list.reverse), query)
+  }
 
   fun access(operation: AlbumOperation, album: Album): CollectionAccess = albumAccess(operation, album.role, context)
 
@@ -67,6 +86,7 @@ class AlbumsState(
 fun AlbumListSettings.choose(mode: AlbumSortMode): AlbumListSettings = if (mode == sort) copy(reverse = !reverse) else copy(sort = mode, reverse = false)
 
 /** The Albums tab: what was synced, and the user's way of looking at it. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class AlbumsModel(
   scope: CoroutineScope,
   private val collections: CollectionsPort,
@@ -75,13 +95,47 @@ class AlbumsModel(
   status: Flow<SyncStatus>,
   private val sync: suspend () -> Unit,
 ) {
+  private val villaSpace: Flow<Space?> = context.map { it.isAdmin && it.viewer != null && Capability.SharedSpaces in it.capabilities }
+    .distinctUntilChanged()
+    .flatMapLatest { eligible ->
+      if (!eligible) flowOf(null)
+      else combine(collections.spaces, context) { all, ctx -> villaEngineSpace(all, ctx) }
+    }
+    .distinctUntilChanged { a, b -> a?.id == b?.id }
+
+  private val villaAlbums: Flow<SpaceAlbums?> = villaSpace.flatMapLatest { space ->
+    if (space == null) flowOf(null) else collections.spaceAlbums(space.id)
+  }.onStart { emit(null) }
+
   val state: StateFlow<AlbumsState> = combine(
     collections.albums.map<List<Album>, List<Album>?> { it }.onStart { emit(null) },
     settings.state.map { it.albums to it.cards.albums }.distinctUntilChanged(),
     context,
     status.map { it.completedAt == null && (it.isRunning || it.error == null) }.distinctUntilChanged(),
-  ) { albums, (list, density), context, first -> AlbumsState(albums, list, context, first, density) }
-    .stateIn(scope, SharingStarted.WhileSubscribed(KEPT_MS), AlbumsState())
+    villaAlbums,
+  ) { albums, (list, density), context, first, villa ->
+    val rootId = albums?.let { villaRootAlbumId(it, context) }
+    if (rootId == null || villa == null) {
+      AlbumsState(albums, list, context, first, density)
+    } else {
+      val subs = villa.albums.filter { it.id != rootId }
+      val folders = SpaceFolders(villa.folders, subs)
+      val paths = subs.associate { sub ->
+        val trail = listOf(VILLA_NAME) + folders.path(sub.folder).map { it.name }
+        sub.id to trail.joinToString(" › ")
+      }
+      val fallbackCover = subs.sortedWith(VillaTree.BY_ALBUM_NAME).firstNotNullOfOrNull { it.cover?.ref?.remote }
+      AlbumsState(
+        albums, list, context, first, density,
+        villaRootId = rootId,
+        villaSubAlbumIds = subs.mapTo(HashSet()) { it.id },
+        villaSubAlbumCount = subs.size,
+        villaSubAlbumPhotos = subs.sumOf { it.photos },
+        villaFallbackCover = fallbackCover,
+        villaSubAlbumPaths = paths,
+      )
+    }
+  }.stateIn(scope, SharingStarted.WhileSubscribed(KEPT_MS), AlbumsState())
 
   /** The album as the list has it now, for its page to open on. */
   /** The list kept since the last look may be another viewer's. */

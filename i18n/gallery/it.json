@@ -2541,6 +2541,7 @@
   "memory_type_video_moments_description": "Video che hai girato in questo mese di un anno passato.",
   "memory_video_moments_subtitle": "{count, plural, one {# video} other {# video}}",
   "memory_video_moments_title": "Momenti video di {monthYear}",
+  "menu_download_and_share": "Scarica e condividi",
   "merge_error_conflict": "Questa unione ha incontrato una modifica simultanea sulle stesse persone. Riprova.",
   "merge_error_not_accessible": "Una o più di queste persone non possono essere unite perché non sono accessibili.",
   "merge_people_across_owners": "Unisci persone tra proprietari diversi",

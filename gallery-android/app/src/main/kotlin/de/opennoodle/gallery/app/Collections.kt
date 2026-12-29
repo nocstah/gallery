@@ -102,7 +102,7 @@ fun CollectionsDestination(route: Route, id: Int, core: AppCore, model: MainView
       SearchedSelection(
         core, hooks.open, album.photos, Surface.Album(state.isOwner),
         { strings, say, changed -> albumPageActions(album, hooks.slideshow, scope, strings, say, changed) },
-      ) { AlbumPage(album, core.collections, core.photoGrid, pictures, hooks, leave) }
+      ) { AlbumPage(album, core.collections, core.photoGrid, pictures, hooks, initialFolder = route.folder, onBack = leave) }
     }
     is Route.Space -> {
       val shown = space(route.id)

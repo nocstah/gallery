@@ -43,22 +43,52 @@ it.each([true, false])('does not offer external processing for locked assets (im
   expect(screen.queryByRole('menuitem', { name: /Download for/ })).not.toBeInTheDocument();
 });
 
-it('keeps subject copying available for an ordinary photo', async () => {
+it('keeps subject copying available directly for an ordinary still photo', async () => {
   addMessages('en', { menu: 'Menu', copy_subject: 'Copy subject' });
   await locale.set('en');
-  const asset = timelineAssetFactory.build({ id: 'ordinary-photo', ownerId: 'me', isImage: true, isVideo: false });
+  const asset = timelineAssetFactory.build({
+    id: 'ordinary-photo',
+    ownerId: 'me',
+    isImage: true,
+    isVideo: false,
+    livePhotoVideoId: null,
+  });
   render(TileContextMenu, { assets: [asset] });
   await fireEvent.contextMenu(screen.getByRole('button', { name: asset.id }));
   expect(await screen.findByRole('menuitem', { name: 'Copy subject' })).toBeInTheDocument();
 });
 
+it('groups Live Photo chat downloads and subject copying into the Download submenu', async () => {
+  addMessages('en', {
+    menu: 'Menu',
+    download: 'Download',
+    copy_subject: 'Copy subject',
+    download_for_app: 'Download for {app}',
+  });
+  await locale.set('en');
+  const asset = timelineAssetFactory.build({
+    id: 'live-photo',
+    ownerId: 'me',
+    isImage: true,
+    isVideo: false,
+    livePhotoVideoId: 'live-clip',
+  });
+  render(TileContextMenu, { assets: [asset] });
+  await fireEvent.contextMenu(screen.getByRole('button', { name: asset.id }));
+  await fireEvent.click(await screen.findByTestId('submenu-download-share'));
+  expect(screen.getByRole('menuitem', { name: 'Download for WhatsApp' })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: 'Download for Telegram' })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: 'Copy subject' })).toBeInTheDocument();
+});
+
 it('downloads the right-clicked video after MenuOption closes and clears the selection', async () => {
-  addMessages('en', { menu: 'Menu', download_for_app: 'Download for {app}' });
+  addMessages('en', { menu: 'Menu', download: 'Download', download_for_app: 'Download for {app}' });
   await locale.set('en');
   const asset = timelineAssetFactory.build({ id: 'selected-video', ownerId: 'me', isImage: false, isVideo: true });
   render(TileContextMenu, { assets: [asset] });
   await fireEvent.contextMenu(screen.getByRole('button', { name: asset.id }));
-  await fireEvent.click(await screen.findByRole('menuitem', { name: 'Download for WhatsApp' }));
+  await fireEvent.click(await screen.findByTestId('submenu-download-share'));
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Download for WhatsApp' }));
   expect(start).toHaveBeenCalledExactlyOnceWith(asset.id, 'whatsapp', expect.any(String));
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });

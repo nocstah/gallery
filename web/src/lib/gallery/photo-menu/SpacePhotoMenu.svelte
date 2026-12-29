@@ -5,6 +5,7 @@
   // may edit (#734), Share through the Space (#1018). The bar shows whenever the menu does, since both act on the
   // selection the right-click makes.
   import type { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
   import type { AssetResponseDto } from '@immich/sdk';
   import type { ComponentProps } from 'svelte';
   import PhotoMenu from './PhotoMenu.svelte';
@@ -19,18 +20,21 @@
     timelineManager: TimelineManager | undefined;
     /** the search results the Space's page shows instead of its timeline, while it shows them */
     results?: AssetResponseDto[];
+    /** Local Omarchy layer: resolves tiles rendered above the grid (e.g. album pinned strip) not yet in months */
+    fallbackAssetFor?: (id: string) => TimelineAsset | undefined;
   };
 
-  let { timelineManager, results, ...menu }: Props = $props();
+  let { timelineManager, results, fallbackAssetFor, ...menu }: Props = $props();
 
   const NOTHING: PhotoMenuOffer = { actions: [] };
   const bar = $derived(selectionBarOffer());
   const offer = $derived(bar ? spaceOffer(bar.caps) : NOTHING);
+  const findPhoto = (id: string) => findTimelinePhoto(timelineManager, results)(id) ?? fallbackAssetFor?.(id);
 </script>
 
 <PhotoMenu
   grid={results ? GALLERY_GRID : TIMELINE_GRID}
-  findAsset={findTimelinePhoto(timelineManager, results)}
+  findAsset={findPhoto}
   {offer}
   editableSelectedAssetIds={bar?.editableSelectedAssetIds}
   shareSpaceId={bar?.shareSpaceId}

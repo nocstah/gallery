@@ -2553,6 +2553,7 @@
   "memory_type_video_moments_description": "您在往年本月拍攝的影片。",
   "memory_video_moments_subtitle": "{count, plural, one {# 部影片} other {# 部影片}}",
   "memory_video_moments_title": "{monthYear}的影片時刻",
+  "menu_download_and_share": "下載與分享",
   "merge_error_conflict": "合併時這些人物同時被其他操作變更，請再試一次。",
   "merge_error_not_accessible": "其中一位或多位人物無法合併，因為您無權存取他們。",
   "merge_people_across_owners": "跨擁有者合併人物",
