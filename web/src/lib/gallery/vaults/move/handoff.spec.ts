@@ -46,7 +46,7 @@ describe('canMoveToVault', () => {
     ['an offline photo', here, desktop, owner, [{ ...mine, isOffline: true }], {}],
     ['no photo at all', here, desktop, owner, [], {}],
     ['a remote host', new URL('https://photos.example.com/photos'), desktop, owner, [mine], {}],
-    ['a vault’s own port', new URL('http://vault-0123456789.localhost:2299/photos'), desktop, owner, [mine], {}],
+    ['a vault’s own port', new URL('http://vault-0123456789.localhost:2295/photos'), desktop, owner, [mine], {}],
     ['a phone', here, 'Mozilla/5.0 (Linux; Android 16) Mobile', owner, [mine], {}],
   ])('is not offered for %s', (_, url, agent, who, items, options) => {
     expect(canMoveToVault(url, agent, who, items, options)).toBe(false);
@@ -103,12 +103,12 @@ describe('handOffMove', () => {
     return { send, sleep, now: () => clock };
   };
 
-  it('posts the offer to the chooser on 127.0.0.1:2298 without credentials, and keeps nothing on a 202', async () => {
+  it('posts the offer to the chooser on 127.0.0.1:2294 without credentials, and keeps nothing on a 202', async () => {
     const t = timing([202]);
     expect(await handOffMove(offer, session, t)).toBe('accepted');
     expect(t.send).toHaveBeenCalledTimes(1);
     const [url, init] = t.send.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('http://127.0.0.1:2298/kioku-vault/handoff');
+    expect(url).toBe('http://127.0.0.1:2294/kioku-vault/handoff');
     expect(url).toBe(VAULT_HANDOFF_URL);
     expect(init).toMatchObject({ method: 'POST', mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
     expect(init.headers).toEqual({ 'Content-Type': 'application/json' });

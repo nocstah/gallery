@@ -1,7 +1,7 @@
 // Local Omarchy layer: Move to vault's hand-off, as the vault tools' design has it (its stage 2). Kioku
 // makes the move a session of its own, a child of the owner's that ends within 6 h, and unlocks only that one with
 // the PIN when Locked Folder photos come. The Continue link opens the vault chooser (kioku-vault://move) inside the
-// click, and in the same click Kioku posts the offer to the chooser's receiver on 127.0.0.1:2298, retrying every 0.5 s
+// click, and in the same click Kioku posts the offer to the chooser's receiver on 127.0.0.1:2294, retrying every 0.5 s
 // for up to 60 s while the chooser opens. The post omits credentials, so no cookie of Kioku's can go with it, and
 // carries no vault: the owner picks the vault in the chooser. A 202 means the chooser took the offer, and Kioku forgets
 // the token; anything else deletes the session with DELETE /sessions/{id}, never with logout, whose answer would clear
@@ -13,7 +13,7 @@ import type { ReadonlyURL } from '$app/state';
 /** The chooser's move link: fixed, with no ids, token or vault in it. */
 export const VAULT_MOVE_URI = 'kioku-vault://move';
 /** Where the chooser's receiver listens, for 60 s after the move link opens it. */
-export const VAULT_HANDOFF_URL = 'http://127.0.0.1:2298/kioku-vault/handoff';
+export const VAULT_HANDOFF_URL = 'http://127.0.0.1:2294/kioku-vault/handoff';
 /** A move's session lasts at most 6 h; the chooser and its worker sign it out sooner. */
 export const MOVE_SESSION_SECONDS = 21_600;
 /** The move's session is listed under this name in Kioku's Authorized devices. */
