@@ -1,65 +1,75 @@
 <script lang="ts">
-  import { afterNavigate, beforeNavigate } from '$app/navigation';
-  import { page } from '$app/state';
-  import Thumbnail from '$lib/components/assets/thumbnail/Thumbnail.svelte';
-  import Month from '$lib/components/timeline/Month.svelte';
-  import Scrubber from '$lib/components/timeline/Scrubber.svelte';
-  import TimelineAssetViewer from '$lib/components/timeline/TimelineAssetViewer.svelte';
-  import TimelineBeginning from '$lib/components/timeline/TimelineBeginning.svelte';
-  import TimelineGroupingControl from '$lib/components/timeline/TimelineGroupingControl.svelte';
-  import TimelineRepresentativeBuckets from '$lib/components/timeline/TimelineRepresentativeBuckets.svelte';
-  import TimelineKeyboardActions from '$lib/components/timeline/actions/TimelineKeyboardActions.svelte';
-  import { focusAsset } from '$lib/components/timeline/actions/focus-actions';
-  import { AssetAction } from '$lib/constants';
-  import HotModuleReload from '$lib/elements/HotModuleReload.svelte';
-  import Portal from '$lib/elements/Portal.svelte';
-  import Skeleton from '$lib/elements/Skeleton.svelte';
-  import type { AssetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { scrollTimelineToTemporalAnchor } from '$lib/managers/timeline-manager/timeline-anchor';
-  import type { TimelineDay } from '$lib/managers/timeline-manager/timeline-day.svelte';
-  import { isIntersecting } from '$lib/managers/timeline-manager/internal/intersection-support.svelte';
-  import type { TimelineMonth } from '$lib/managers/timeline-manager/timeline-month.svelte';
-  import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
+  import { isMarqueeActive, marqueeSelect } from '#lib/actions/marquee-select.ts';
+  import AssetViewerEvents from '#lib/components/AssetViewerEvents.svelte';
+  import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
+  import Month from '#lib/components/timeline/Month.svelte';
+  import Scrubber from '#lib/components/timeline/Scrubber.svelte';
+  import TimelineAssetViewer from '#lib/components/timeline/TimelineAssetViewer.svelte';
+  import TimelineBeginning from '#lib/components/timeline/TimelineBeginning.svelte';
+  import TimelineGroupingControl from '#lib/components/timeline/TimelineGroupingControl.svelte';
+  import TimelineRepresentativeBuckets from '#lib/components/timeline/TimelineRepresentativeBuckets.svelte';
+  import TimelineKeyboardActions from '#lib/components/timeline/actions/TimelineKeyboardActions.svelte';
+  import { focusAsset } from '#lib/components/timeline/actions/focus-actions.ts';
+  import HotModuleReload from '#lib/elements/HotModuleReload.svelte';
+  import Portal from '#lib/elements/Portal.svelte';
+  import Skeleton from '#lib/elements/Skeleton.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
+  import { onScrubberKey } from '#lib/gallery/timeline/scrubber-keys.ts';
+  import { retryOnAnimationFrames, scrollTimelineToTemporalAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { stackExpandManager } from '#lib/managers/stack-expand-manager.svelte.ts';
+  import { attachThumbnailZoom, thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
+  import { timelineHeading, type TimelineHeadingSource } from '#lib/managers/timeline-heading.svelte.ts';
+  import { isIntersecting } from '#lib/managers/timeline-manager/internal/intersection-support.svelte.ts';
+  import type { TimelineDay } from '#lib/managers/timeline-manager/timeline-day.svelte.ts';
+  import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type { TimelineMonth } from '#lib/managers/timeline-manager/timeline-month.svelte.ts';
   import type {
     TimelineAsset,
     TimelineGrouping,
     TimelineManagerOptions,
     TimelineTemporalAnchor,
     ViewportTopMonth,
-  } from '$lib/managers/timeline-manager/types';
-  import { assetsSnapshot } from '$lib/managers/timeline-manager/utils.svelte';
-  import { keyboardManager } from '$lib/stores/keyboard-manager.svelte';
-  import { onScrubberKey } from '$lib/gallery/timeline/scrubber-keys';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
-  import { sidebarStore } from '$lib/stores/sidebar.svelte';
-  import { attachThumbnailZoom, thumbnailZoomManager } from '$lib/managers/thumbnail-zoom-manager.svelte';
-  import { stackExpandManager } from '$lib/managers/stack-expand-manager.svelte';
-  import { timelineHeading, type TimelineHeadingSource } from '$lib/managers/timeline-heading.svelte';
-  import { markRevealed, takeReveal, takeRevealClick, type Reveal } from '$lib/utils/reveal';
-  import { marqueeSelect } from '$lib/actions/marquee-select';
-  import { lang } from '$lib/stores/preferences.store';
-  import { isAssetViewerRoute, navigate } from '$lib/utils/navigation';
-  import type { ActivatableTimelineBucket } from '$lib/utils/timeline-zoom-navigation';
-  import { getTimes, type ScrubberListener } from '$lib/utils/timeline-util';
-  import { eventManager } from '$lib/managers/event-manager.svelte';
-  import { AssetVisibility, type AlbumResponseDto, type PersonResponseDto, type UserResponseDto } from '@immich/sdk';
+  } from '#lib/managers/timeline-manager/types.ts';
+  import { assetsSnapshot } from '#lib/managers/timeline-manager/utils.svelte.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { queryClient } from '#lib/queries/client.ts';
+  import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { lang } from '#lib/stores/preferences.store.ts';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
+  import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
+  import { markTimelineColumn } from '#lib/theme/chrome.svelte.ts';
+  import { isAssetViewerRoute, navigate } from '#lib/utils/navigation.ts';
+  import { markRevealed, takeReveal, takeRevealClick, type Reveal } from '#lib/utils/reveal.ts';
+  import { getTimes, toTimelineAsset, type ScrubberListener } from '#lib/utils/timeline-util.ts';
+  import type { ActivatableTimelineBucket } from '#lib/utils/timeline-zoom-navigation.ts';
+  import {
+    AssetVisibility,
+    type AlbumResponseDto,
+    type AssetResponseDto,
+    type PersonResponseDto,
+    type UserResponseDto,
+  } from '@immich/sdk';
   import { DateTime } from 'luxon';
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import type { UpdatePayload } from 'vite';
+  import { afterNavigate, beforeNavigate } from '$app/navigation';
+  import { page } from '$app/state';
 
   interface Props {
     isSelectionMode?: boolean;
     singleSelect?: boolean;
     /** `true` if this asset grid is responds to navigation events; if `true`, then look at the
-     `AssetViewingStore.gridScrollTarget` and load and scroll to the asset specified, and
-     additionally, update the page location/url with the asset as the timeline is scrolled */
+    `AssetViewingStore.gridScrollTarget` and load and scroll to the asset specified, and
+    additionally, update the page location/url with the asset as the timeline is scrolled */
     enableRouting: boolean;
     timelineManager?: TimelineManager;
     options?: TimelineManagerOptions;
     assetInteraction: AssetMultiSelectManager;
-    removeAction?: AssetAction.UNARCHIVE | AssetAction.ARCHIVE | AssetAction.SET_VISIBILITY_TIMELINE | null;
     withStacked?: boolean;
     showArchiveIcon?: boolean;
     isShared?: boolean;
@@ -68,10 +78,10 @@
     person?: PersonResponseDto;
     spaceId?: string;
     /**
-     * The shared space this timeline belongs to, mirroring what the surface hands
-     * `SelectionToolbar`. Forwarded to the asset viewer so single-photo actions can be gated the
-     * same way the multi-select bar gates them (#889).
-     */
+    The shared space this timeline belongs to, mirroring what the surface hands
+    `SelectionToolbar`. Forwarded to the asset viewer so single-photo actions can be gated the
+    same way the multi-select bar gates them (#889).
+    */
     space?: { id: string; canWrite: boolean };
     onSelect?: (asset: TimelineAsset) => void;
     onEscape?: () => void;
@@ -86,13 +96,19 @@
     /** Local Omarchy layer: reports the month at the top of the viewport (drives TimelineWorkspaces). */
     onViewportMonthChange?: (month: ViewportTopMonth) => void;
     /**
-     * Local Omarchy layer: the one bar keeps this timeline's month in view as a heading beside the page's title
-     * (managers/timeline-heading); false for a timeline that is not the page's own (the map's photo panel).
-     */
+    Local Omarchy layer: the one bar keeps this timeline's month in view as a heading beside the page's title
+    (managers/timeline-heading); false for a timeline that is not the page's own (the map's photo panel).
+    */
     barHeading?: boolean;
     /** Local Omarchy layer: the timeline ends where it begins (TimelineBeginning: Photos', an album's, a person's, a
-     * Space's own, unfiltered) */
+    Space's own, unfiltered) */
     beginning?: boolean;
+    /** Local Omarchy layer: asset ids rendered above the grid (e.g. album pinned strip) and omitted below */
+    leadingAssetIds?: string[];
+    /** Local Omarchy layer: album id for pin badges when the route withholds full album viewer actions (space albums) */
+    pinnedAlbumId?: string;
+    /** Local Omarchy layer: resolves tiles rendered in the top slot (e.g. pinned photos) not yet loaded in months */
+    fallbackAssetFor?: (id: string) => TimelineAsset | undefined;
     children?: Snippet;
     empty?: Snippet;
     customThumbnailLayout?: Snippet<[TimelineAsset]>;
@@ -113,10 +129,9 @@
     isSelectionMode = false,
     singleSelect = false,
     enableRouting,
-    timelineManager = $bindable(),
+    timelineManager: boundTimelineManager = $bindable(),
     options,
     assetInteraction,
-    removeAction = null,
     withStacked = false,
     showArchiveIcon = false,
     isShared = false,
@@ -126,7 +141,7 @@
     spaceId,
     space,
     onSelect = () => {},
-    onEscape = () => {},
+    onEscape = () => assetInteraction.clear(),
     onScroll,
     onTimelineBucketActivate,
     bucketAction,
@@ -137,18 +152,32 @@
     onViewportMonthChange,
     barHeading = true,
     beginning = false,
+    leadingAssetIds,
+    pinnedAlbumId,
+    fallbackAssetFor,
     children,
     empty,
     customThumbnailLayout,
     onThumbnailClick,
   }: Props = $props();
 
-  timelineManager = new TimelineManager();
+  const timelineManager = new TimelineManager();
+  boundTimelineManager = timelineManager;
   onDestroy(() => timelineManager.destroy());
+  $effect.pre(() => {
+    timelineManager.setHiddenAssets?.(leadingAssetIds ?? []);
+  });
   $effect(() => options && void timelineManager.updateOptions(options));
 
+  const onAssetReturn = async (asset: AssetResponseDto) => {
+    timelineManager.upsertAssets([toTimelineAsset(asset)]);
+    assetViewerManager.setAsset(
+      await queryClient.query(getAssetInfoQuery({ ...authManager.params, id: asset.id, spaceId })),
+    );
+    await navigate({ targetRoute: 'current', assetId: asset.id });
+  };
+
   let scrollableElement: HTMLElement | undefined = $state();
-  let timelineElement: HTMLElement | undefined = $state();
   let invisible = $state(true);
   // The percentage of scroll through the month that is currently intersecting the top boundary of the viewport.
   // Note: There may be multiple months visible within the viewport at any given time.
@@ -160,7 +189,11 @@
   let timelineScrollPercent: number = $state(0);
   let scrubberWidth = $state(0);
 
-  const isEmpty = $derived(timelineManager.isInitialized && timelineManager.assetCount === 0);
+  const hasNoChronologicalAssets = $derived(timelineManager.isInitialized && timelineManager.assetCount === 0);
+  const isEmpty = $derived(
+    hasNoChronologicalAssets && (timelineManager.hiddenLoadedCount ?? 0) === 0 && (leadingAssetIds?.length ?? 0) === 0,
+  );
+  const activePinnedAlbumId = $derived(pinnedAlbumId ?? album?.id);
   const maxMd = $derived(mediaQueryManager.maxMd);
   const usingMobileDevice = $derived(mediaQueryManager.pointerCoarse);
   const activeGrouping = $derived(options?.grouping ?? timelineManager.grouping ?? grouping);
@@ -179,7 +212,7 @@
     },
   };
   $effect(() => {
-    if (!barHeading || activeGrouping !== 'day' || !timelineManager.isInitialized || isEmpty) {
+    if (!barHeading || activeGrouping !== 'day' || !timelineManager.isInitialized || hasNoChronologicalAssets) {
       return;
     }
     return timelineHeading.show(headingSource);
@@ -292,46 +325,26 @@
       return;
     }
 
-    let frame: number | undefined;
-    let cancelled = false;
-    let attempts = 0;
     const anchor = temporalAnchor;
 
-    const attemptScroll = () => {
-      void tick().then(() => {
-        if (
-          cancelled ||
-          temporalAnchor !== anchor ||
-          !timelineManager.isInitialized ||
-          timelineManager.grouping !== activeGrouping ||
-          timelineManager.hasEmptyViewport
-        ) {
-          return;
-        }
-
-        if (scrollTimelineToTemporalAnchor(timelineManager, anchor)) {
-          onTemporalAnchorResolved?.();
-          return;
-        }
-
-        if (attempts++ < 120) {
-          frame = requestAnimationFrame(attemptScroll);
-        }
-      });
-    };
-
-    frame = requestAnimationFrame(attemptScroll);
-
-    return () => {
-      cancelled = true;
-      if (frame !== undefined) {
-        cancelAnimationFrame(frame);
+    return retryOnAnimationFrames(async (_frame, isCancelled) => {
+      await tick();
+      if (
+        isCancelled() ||
+        temporalAnchor !== anchor ||
+        !timelineManager.isInitialized ||
+        timelineManager.grouping !== activeGrouping ||
+        timelineManager.hasEmptyViewport
+      ) {
+        return true;
       }
-    };
-  });
 
-  $effect(() => {
-    void onTimelineBucketActivate;
+      if (!scrollTimelineToTemporalAnchor(timelineManager, anchor)) {
+        return false;
+      }
+      onTemporalAnchorResolved?.();
+      return true;
+    }, 120);
   });
 
   const getAssetPosition = (assetId: string, timelineMonth: TimelineMonth) =>
@@ -402,6 +415,10 @@
   };
 
   const scrollToAsset = (asset: TimelineAsset) => {
+    if (leadingAssetIds?.includes(asset.id)) {
+      timelineManager.scrollTo(0);
+      return true;
+    }
     const timelineMonth = timelineManager.getTimelineMonthByAssetId(asset.id);
     if (!timelineMonth) {
       return false;
@@ -423,26 +440,25 @@
     const scrollTarget = assetViewerManager.gridScrollTarget?.at;
     // Local Omarchy layer: Show in Photos (utils/reveal) came here to select a photo
     const reveal = takeReveal(scrollTarget);
-    const scrolled = scrollTarget ? await scrollAndLoadAsset(scrollTarget) : false;
+    const isLeadingTarget = !!scrollTarget && !!leadingAssetIds?.includes(scrollTarget);
+    const scrolled = scrollTarget ? (isLeadingTarget ? true : await scrollAndLoadAsset(scrollTarget)) : false;
+    if (isLeadingTarget) {
+      timelineManager.scrollTo(0);
+    } else if (!scrolled && !temporalAnchor) {
+      // Gallery (#625): a pending temporal anchor owns the scroll position; running this fallback while it is pending
+      // lands the user at lastVisibleScrollTop (0 on a fresh mount) before the anchor resolves.
+      timelineManager.scrollTo(scrollTarget ? lastVisibleScrollTop : 0);
+    }
+
+    invisible = false;
+
     if (scrolled && scrollTarget) {
       await tick();
       focusAsset(scrollTarget);
       if (reveal) {
         await selectRevealed(reveal);
       }
-    } else if (scrollTarget) {
-      if (!temporalAnchor) {
-        // A pending temporal anchor owns the scroll position; running the routing fallback here
-        // lands the user at lastVisibleScrollTop (0 on a fresh mount) before the anchor resolves.
-        timelineManager.scrollTo(lastVisibleScrollTop);
-      }
-    } else if (!temporalAnchor) {
-      // Same guard as above (#625): a pending temporal anchor owns the scroll position, so the
-      // routing scroll-to-top fallback must not run here either while it is still pending.
-      timelineManager.scrollTo(0);
     }
-
-    invisible = false;
   };
 
   // Local Omarchy layer: the photo Show in Photos came for is selected, ready to act on; one folded under its stack's
@@ -475,10 +491,18 @@
   // Browsers drop the scroll offset of a hidden element.
   let lastVisibleScrollTop = 0;
 
+  const setTopSectionHeight = (height: number) => {
+    if (!assetViewerManager.isViewing) {
+      timelineManager.topSectionHeight = height;
+    }
+  };
+
   // beforeNavigate is only called AFTER a svelte route has already been loaded
   // and a new route is being navigated to. It will never be called on direct
   // navigations by the browser.
-  beforeNavigate(({ from, to }) => {
+  beforeNavigate(({ from, to, shallow, type }) => {
+    if (shallow && type === 'goto') return;
+
     timelineManager.suspendTransitions = true;
     const isNavigatingToAssetViewer = isAssetViewerRoute(to);
     const isNavigatingFromAssetViewer = isAssetViewerRoute(from);
@@ -494,7 +518,9 @@
 
   // afterNavigate is only called after navigation to a new URL, {complete} will resolve
   // after successful navigation.
-  afterNavigate(({ complete }) => {
+  afterNavigate(({ complete, shallow, type }) => {
+    if (shallow && type === 'goto') return;
+
     afterNavigateFired = true;
     void complete.finally(() => {
       const isAssetViewerPage = isAssetViewerRoute(page);
@@ -511,8 +537,8 @@
   });
 
   const updateIsScrolling = () => (timelineManager.scrolling = true);
-  // note: don't throttle, debounch, or otherwise do this function async - it causes flicker
 
+  // note: don't throttle, debounch, or otherwise do this function async - it causes flicker
   onMount(() => {
     scrollableElement?.focus({ preventScroll: true });
     if (!enableRouting) {
@@ -661,7 +687,8 @@
       }
     }
 
-    assetInteraction.selectAll = timelineManager.assetCount === assetInteraction.assets.length;
+    assetInteraction.selectAll =
+      timelineManager.assetCount + (timelineManager.hiddenLoadedCount ?? 0) === assetInteraction.assets.length;
   };
 
   const onSelectAssets = async (asset: TimelineAsset) => {
@@ -740,7 +767,7 @@
   };
 
   const selectAssetCandidates = async (endAsset: TimelineAsset) => {
-    if (!keyboardManager.shift) {
+    if (!keyboardManager.shift || isMarqueeActive()) {
       return;
     }
 
@@ -766,7 +793,7 @@
   });
 
   $effect(() => {
-    if (keyboardManager.shift && lastAssetMouseEvent) {
+    if (keyboardManager.shift && lastAssetMouseEvent && !isMarqueeActive()) {
       void selectAssetCandidates(lastAssetMouseEvent);
     }
   });
@@ -800,7 +827,8 @@
       assetInteraction.removeGroupFromMultiselectGroup(groupTitle);
     }
 
-    assetInteraction.selectAll = timelineManager.assetCount === assetInteraction.assets.length;
+    assetInteraction.selectAll =
+      timelineManager.assetCount + (timelineManager.hiddenLoadedCount ?? 0) === assetInteraction.assets.length;
   };
 
   const _onClick = (
@@ -814,7 +842,7 @@
       void navigate({ targetRoute: 'current', assetId: asset.id });
       return;
     }
-    if (isSelectionMode || assetInteraction.selectionActive) {
+    if (isSelectionMode || assetInteraction.selectionActive || (!singleSelect && keyboardManager.shift)) {
       assetSelectHandler(timelineManager, asset, assets, groupTitle);
       return;
     }
@@ -838,6 +866,8 @@
   }}
 />
 
+<AssetViewerEvents {onAssetReturn} />
+
 <!-- Local Omarchy layer: the grouping and the page's way to change it, for O (the Years overview and back) -->
 <TimelineKeyboardActions
   scrollToAsset={(asset) => scrollToAsset(asset) ?? false}
@@ -845,6 +875,9 @@
   {assetInteraction}
   {onEscape}
   {album}
+  {isSelectionMode}
+  {leadingAssetIds}
+  {fallbackAssetFor}
   grouping={activeGrouping}
   onGrouping={onGroupingChange}
 />
@@ -869,11 +902,14 @@
      page's own gutter at its right edge instead of the width the day view's scrubber left behind -->
 <!-- Local Omarchy layer: use:marqueeSelect draws a drag-selection box over the grid (lib/actions/marquee-select.ts);
      photos carried to To do, Villa or QR in the sidebar leave it as after their keys (TimelineKeyboardActions) -->
+<!-- Local Omarchy layer: use:markTimelineColumn marks the column and row the grid stands in, for the glass chrome
+     (lib/theme/chrome.svelte.ts) -->
 <section
   use:marqueeSelect={{
     assetInteraction,
     enabled: !singleSelect && !assetViewerManager.isViewing,
-    assetFor: (id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }),
+    draggable: !isSelectionMode,
+    assetFor: (id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) ?? fallbackAssetFor?.(id),
     locked: (id) => timelineManager.albumAssets.has(id),
     onSidebarDrop: ({ archived }) => {
       if (archived.length > 0) {
@@ -883,6 +919,7 @@
     },
   }}
   id="asset-grid"
+  use:markTimelineColumn
   class={['h-full scrollbar-hidden overflow-y-auto outline-none', { 'm-0': isEmpty }, { 'ms-0': !isEmpty }]}
   style:margin-inline-end={(usingMobileDevice || timelineManager.months.length === 0 ? 0 : scrubberWidth) + 'px'}
   tabindex="-1"
@@ -896,19 +933,14 @@
     onScroll?.(scrollableElement?.scrollTop ?? 0)
   )}
 >
-  <section
-    bind:this={timelineElement}
-    id="virtual-timeline"
-    class:invisible
-    style:height={timelineManager.domHeight + 'px'}
-  >
+  <section id="virtual-timeline" class:invisible style:height={timelineManager.domHeight + 'px'}>
     <!-- `z-index` is load-bearing: this section and every month layer below are transform-positioned,
          so each is its own stacking context at `z-index: auto` and painting order falls back to DOM
          order — the months would cover anything this section overflows downwards. Header overlays that
          hang below it (the person page's name-suggestion dropdown, #878) were painted under the
          day-title row and lost its clicks; their own z-index can't help, being trapped in here. -->
     <section
-      bind:clientHeight={timelineManager.topSectionHeight}
+      bind:clientHeight={null, setTopSectionHeight}
       class:invisible
       data-testid="timeline-top-section"
       style:position="absolute"
@@ -935,93 +967,89 @@
         disabled={isSelectionMode || assetInteraction.selectionActive}
         {onTimelineBucketActivate}
         {bucketAction}
-        onRequestCovers={(timeBuckets) => void timelineManager.loadCoversForBuckets(timeBuckets)}
+        onRequestCovers={(timeBuckets) => void timelineManager.bucketLayout.loadCovers(timeBuckets)}
         grid={timelineManager.periodGrid}
         topOffset={timelineManager.topSectionHeight}
       />
-    {:else if !isEmpty}
-      <!-- Guard with `!isEmpty` (so the block unmounts when a filter empties the timeline) and
-           `{#key reloadToken}` (so it remounts on every reload). Without these, the keyed
-           {#each} can leave stale month DOM mounted on rapid filter changes (manager state is
-           correct, but an old month node lingers — it overlaps the new results / "no results"
-           placeholder). Remounting on reload clears that stale DOM. -->
-      {#key timelineManager.reloadToken}
-        {#each timelineManager.months as timelineMonth (timelineMonth.viewId)}
-          {@const isInOrNearViewport = timelineMonth.isInOrNearViewport}
-          {@const absoluteHeight = timelineMonth.top + timelineManager.renderOffset}
-
-          {#if !timelineMonth.isLoaded}
-            <div
-              data-testid="timeline-month-skeleton"
-              style:height={timelineMonth.height + 'px'}
-              style:position="absolute"
-              style:transform={`translate3d(0,${absoluteHeight}px,0)`}
-              style:width="100%"
-            >
-              <Skeleton {invisible} height={timelineMonth.height} title={timelineMonth.title} />
-            </div>
-          {:else if isInOrNearViewport}
-            <div
-              class="timeline-month"
-              style:height={timelineMonth.height + 'px'}
-              style:position="absolute"
-              style:transform={`translate3d(0,${absoluteHeight}px,0)`}
-              style:width="100%"
-            >
-              <Month
-                {assetInteraction}
-                {customThumbnailLayout}
-                {singleSelect}
-                {timelineMonth}
-                manager={timelineManager}
-                onTimelineDaySelect={handleGroupSelect}
-              >
-                {#snippet thumbnail({ asset, position, timelineDay, groupIndex, monthMark })}
-                  {@const isAssetSelectionCandidate = assetInteraction.hasSelectionCandidate(asset.id)}
-                  {@const isAssetSelected =
-                    assetInteraction.hasSelectedAsset(asset.id) || timelineManager.albumAssets.has(asset.id)}
-                  {@const isAssetDisabled = timelineManager.albumAssets.has(asset.id)}
-                  <!-- Local Omarchy layer: a grid of favourites only (Favorites, the favourites filter) leaves the
-                       heart off its tiles: on every one it would say nothing -->
-                  <Thumbnail
-                    showStackedIcon={withStacked}
-                    showFavoriteIcon={options?.isFavorite !== true}
-                    {showArchiveIcon}
-                    {asset}
-                    {albumUsers}
-                    {groupIndex}
-                    {monthMark}
-                    onClick={(asset) => {
-                      if (typeof onThumbnailClick === 'function') {
-                        onThumbnailClick(asset, timelineManager, timelineDay, _onClick);
-                      } else {
-                        _onClick(timelineManager, timelineDay.getAssets(), timelineDay.groupTitle, asset);
-                      }
-                    }}
-                    onSelect={() => {
-                      if (isSelectionMode || assetInteraction.selectionActive) {
-                        assetSelectHandler(timelineManager, asset, timelineDay.getAssets(), timelineDay.groupTitle);
-                        return;
-                      }
-                      void onSelectAssets(asset);
-                    }}
-                    onMouseEvent={() => handleSelectAssetCandidates(asset)}
-                    onPreview={isSelectionMode || assetInteraction.selectionActive
-                      ? (asset) => void navigate({ targetRoute: 'current', assetId: asset.id })
-                      : undefined}
-                    selected={isAssetSelected}
-                    selectionCandidate={isAssetSelectionCandidate}
-                    disabled={isAssetDisabled}
-                    thumbnailWidth={position.width}
-                    thumbnailHeight={position.height}
-                  />
-                {/snippet}
-              </Month>
-            </div>
-          {/if}
-        {/each}
-      {/key}
     {/if}
+    <!-- Keyed on the month object, not its year-month: a reload rebuilds every month, so the month DOM remounts
+         instead of patching, which on rapid filter changes left stale months overlapping the new results. -->
+    {#each hasNoChronologicalAssets || activeGrouping !== 'day' ? [] : timelineManager.months as timelineMonth (timelineMonth)}
+      {const isInOrNearViewport = $derived(timelineMonth.isInOrNearViewport)}
+      {const absoluteHeight = $derived(timelineMonth.top + timelineManager.renderOffset)}
+
+      {#if !timelineMonth.isLoaded}
+        <div
+          data-testid="timeline-month-skeleton"
+          style:height={timelineMonth.height + 'px'}
+          style:position="absolute"
+          style:transform={`translate3d(0,${absoluteHeight}px,0)`}
+          style:width="100%"
+        >
+          <Skeleton {invisible} height={timelineMonth.height} title={timelineMonth.title} />
+        </div>
+      {:else if isInOrNearViewport}
+        <div
+          class="timeline-month"
+          style:height={timelineMonth.height + 'px'}
+          style:position="absolute"
+          style:transform={`translate3d(0,${absoluteHeight}px,0)`}
+          style:width="100%"
+        >
+          <Month
+            {assetInteraction}
+            {customThumbnailLayout}
+            {singleSelect}
+            {timelineMonth}
+            manager={timelineManager}
+            onTimelineDaySelect={handleGroupSelect}
+          >
+            {#snippet thumbnail({ asset, position, timelineDay, groupIndex, monthMark })}
+              {const isAssetSelectionCandidate = $derived(assetInteraction.hasSelectionCandidate(asset.id))}
+              {const isAssetSelected = $derived(
+                assetInteraction.hasSelectedAsset(asset.id) || timelineManager.albumAssets.has(asset.id),
+              )}
+              {const isAssetDisabled = $derived(timelineManager.albumAssets.has(asset.id))}
+              <!-- Local Omarchy layer: a grid of favourites only (Favorites, the favourites filter) leaves the
+                   heart off its tiles: on every one it would say nothing -->
+              <Thumbnail
+                showStackedIcon={withStacked}
+                showFavoriteIcon={options?.isFavorite !== true}
+                pinned={!!activePinnedAlbumId && albumPins.has(activePinnedAlbumId, asset.id)}
+                {showArchiveIcon}
+                {asset}
+                {albumUsers}
+                {groupIndex}
+                {monthMark}
+                onClick={(asset) => {
+                  if (typeof onThumbnailClick === 'function') {
+                    onThumbnailClick(asset, timelineManager, timelineDay, _onClick);
+                  } else {
+                    _onClick(timelineManager, timelineDay.getAssets(), timelineDay.groupTitle, asset);
+                  }
+                }}
+                onSelect={() => {
+                  if (isSelectionMode || assetInteraction.selectionActive) {
+                    assetSelectHandler(timelineManager, asset, timelineDay.getAssets(), timelineDay.groupTitle);
+                    return;
+                  }
+                  void onSelectAssets(asset);
+                }}
+                onMouseEvent={() => handleSelectAssetCandidates(asset)}
+                onPreview={isSelectionMode || assetInteraction.selectionActive
+                  ? (asset) => void navigate({ targetRoute: 'current', assetId: asset.id })
+                  : undefined}
+                selected={isAssetSelected}
+                selectionCandidate={isAssetSelectionCandidate}
+                disabled={isAssetDisabled}
+                thumbnailWidth={position.width}
+                thumbnailHeight={position.height}
+              />
+            {/snippet}
+          </Month>
+        </div>
+      {/if}
+    {/each}
     <!-- spacer for leadout -->
     <div
       data-testid="timeline-leadout"
@@ -1031,7 +1059,7 @@
       style:right="0"
       style:transform={`translate3d(0,${timelineManager.topSectionHeight + timelineManager.bodySectionHeight + timelineManager.renderOffset}px,0)`}
     >
-      {#if beginning && activeGrouping === 'day' && !isEmpty}
+      {#if beginning && activeGrouping === 'day' && !hasNoChronologicalAssets}
         <TimelineBeginning manager={timelineManager} />
       {/if}
     </div>
@@ -1057,13 +1085,13 @@
     <TimelineAssetViewer
       bind:invisible
       {timelineManager}
-      {removeAction}
       {withStacked}
       {isShared}
       {album}
       {person}
       {spaceId}
       {space}
+      {leadingAssetIds}
     />
   {/if}
 </Portal>

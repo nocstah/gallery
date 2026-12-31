@@ -10,28 +10,29 @@
   // failing or stuck (Curator's health says which; a week's failures of jobs that have run fine since are said
   // calmly), a backup that failed or is old. An off-site copy not set up yet is a fact, not trouble. What is
   // fine in the library reads as two short lists, its photos and the work, not one run-on line.
-  import { goto } from '$app/navigation';
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import { curatorOffers } from '$lib/gallery/libraries/library-context.svelte';
-  import { globalSearchManager } from '$lib/managers/global-search-manager.svelte';
-  import { memoryFacts } from '$lib/managers/memory-facts.svelte';
-  import { memoryManager } from '$lib/managers/memory-manager.svelte';
-  import { Route } from '$lib/route';
-  import { locale } from '$lib/stores/preferences.store';
-  import { getAssetMediaUrl, memoryLaneTitle } from '$lib/utils';
-  import { backupCopy, backupWhen, databaseBackup, type BackupFacts } from '$lib/utils/command-words';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+  import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
+  import { memoryFacts } from '#lib/managers/memory-facts.svelte.ts';
+  import { memoryManager } from '#lib/managers/memory-manager.svelte.ts';
+  import { Route } from '#lib/route.ts';
+  import { locale } from '#lib/stores/preferences.store.ts';
+  import { getAssetMediaUrl, memoryLaneTitle } from '#lib/utils.ts';
+  import { backupCopy, backupWhen, databaseBackup, type BackupFacts } from '#lib/utils/command-words.ts';
+  import { kindQuery, kindsOf } from '#lib/utils/curator-inbox.ts';
   import {
     curator,
+    curatorIsMine,
+    safeInternalHref,
     type CuratorOverview,
     type HealthItem,
     type InboxGroup,
     type JobKind,
     type JobRow,
     type LibraryHealth,
-  } from '$lib/utils/curator';
-  import { kindQuery, kindsOf } from '$lib/utils/curator-inbox';
-  import { memoryCardLine } from '$lib/utils/memory-cards';
-  import { memoryCover } from '$lib/utils/memory-title';
+  } from '#lib/utils/curator.ts';
+  import { memoryCardLine } from '#lib/utils/memory-cards.ts';
+  import { memoryCover } from '#lib/utils/memory-title.ts';
   import { AssetMediaSize } from '@immich/sdk';
   import { Icon, modalManager, toastManager } from '@immich/ui';
   import {
@@ -46,6 +47,7 @@
   import { DateTime } from 'luxon';
   import { onDestroy, onMount } from 'svelte';
   import { t, type Translations } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
   import type { PageData } from './$types';
 
   interface Props {
@@ -54,6 +56,9 @@
 
   let { data }: Props = $props();
 
+  const FAST_MS = 5000;
+  const SLOW_MS = 60_000;
+
   let overview = $state<CuratorOverview>();
   let groups = $state<InboxGroup[]>([]);
   let jobs = $state<JobRow[]>([]);
@@ -61,37 +66,193 @@
   let kinds = $state<JobKind[]>([]);
   let health = $state<LibraryHealth>();
   let offline = $state(false);
-  let timers: ReturnType<typeof setInterval>[] = [];
+  let destroyed = false;
+  let fastTimer: ReturnType<typeof setTimeout> | undefined;
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  let fastController: AbortController | undefined;
+  let slowController: AbortController | undefined;
+  let kindsController: AbortController | undefined;
+  let offlineStreak = 0;
+  let kindsLoaded = false;
 
-  const refreshFast = async () => {
+  const isHidden = () => typeof document !== 'undefined' && document.hidden;
+
+  const clearTimers = () => {
+    clearTimeout(fastTimer);
+    clearTimeout(slowTimer);
+    fastTimer = undefined;
+    slowTimer = undefined;
+  };
+
+  const abortAll = () => {
+    fastController?.abort();
+    slowController?.abort();
+    kindsController?.abort();
+    fastController = undefined;
+    slowController = undefined;
+    kindsController = undefined;
+  };
+
+  const scheduleFast = () => {
+    clearTimeout(fastTimer);
+    fastTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine()) {
+      return;
+    }
+    const delay = offlineStreak === 0 ? FAST_MS : Math.min(SLOW_MS, FAST_MS * 2 ** offlineStreak);
+    fastTimer = setTimeout(() => {
+      fastTimer = undefined;
+      void refreshFast();
+    }, delay);
+  };
+
+  const scheduleSlow = () => {
+    clearTimeout(slowTimer);
+    slowTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine() || offlineStreak > 0) {
+      return;
+    }
+    slowTimer = setTimeout(() => {
+      slowTimer = undefined;
+      void refreshSlow();
+    }, SLOW_MS);
+  };
+
+  const refreshKinds = async () => {
+    if (destroyed || isHidden() || !curatorIsMine() || kindsLoaded) {
+      return;
+    }
+    kindsController?.abort();
+    const controller = new AbortController();
+    kindsController = controller;
     try {
-      [overview, jobs] = await Promise.all([curator.overview(), curator.jobs(40)]);
-      offline = false;
+      const found = await curator.kinds(controller.signal);
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      kinds = found;
+      kindsLoaded = true;
     } catch {
-      offline = true;
+      // retried automatically when Curator recovers
+    } finally {
+      if (kindsController === controller) {
+        kindsController = undefined;
+      }
     }
   };
-  const refreshSlow = async () => {
+
+  const refreshFast = async () => {
+    clearTimeout(fastTimer);
+    fastTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine()) {
+      return;
+    }
+    fastController?.abort();
+    const controller = new AbortController();
+    fastController = controller;
+    const wasOffline = offline;
     try {
-      [groups, health] = await Promise.all([curator.inbox(), curator.libraryHealth()]);
+      const [nextOverview, nextJobs] = await Promise.all([
+        curator.overview(controller.signal),
+        curator.jobs(40, controller.signal),
+      ]);
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      overview = nextOverview;
+      jobs = nextJobs;
+      offline = false;
+      offlineStreak = 0;
+      if (!kindsLoaded) {
+        void refreshKinds();
+      }
+      if (wasOffline) {
+        void refreshSlow();
+      } else if (!slowTimer && !slowController) {
+        scheduleSlow();
+      }
     } catch {
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
       offline = true;
+      offlineStreak = Math.min(offlineStreak + 1, 4);
+      clearTimeout(slowTimer);
+      slowTimer = undefined;
+    } finally {
+      if (fastController === controller) {
+        fastController = undefined;
+      }
+      scheduleFast();
+    }
+  };
+
+  const refreshSlow = async () => {
+    clearTimeout(slowTimer);
+    slowTimer = undefined;
+    if (destroyed || isHidden() || !curatorIsMine()) {
+      return;
+    }
+    slowController?.abort();
+    const controller = new AbortController();
+    slowController = controller;
+    try {
+      const [nextGroups, nextHealth] = await Promise.all([
+        curator.inbox(controller.signal),
+        curator.libraryHealth(controller.signal),
+      ]);
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      groups = nextGroups;
+      health = nextHealth;
+    } catch {
+      if (destroyed || controller.signal.aborted) {
+        return;
+      }
+      offline = true;
+      offlineStreak = Math.max(1, offlineStreak);
+    } finally {
+      if (slowController === controller) {
+        slowController = undefined;
+      }
+      scheduleSlow();
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (destroyed) {
+      return;
+    }
+    if (isHidden()) {
+      clearTimers();
+      abortAll();
+    } else {
+      offlineStreak = 0;
+      void refreshFast();
+      void refreshSlow();
+      if (!kindsLoaded) {
+        void refreshKinds();
+      }
     }
   };
 
   onMount(() => {
-    void refreshFast();
-    void refreshSlow();
-    void curator
-      .kinds()
-      .then((found) => (kinds = found))
-      .catch(() => undefined);
-    timers = [setInterval(() => void refreshFast(), 5000), setInterval(() => void refreshSlow(), 60_000)];
-  });
-  onDestroy(() => {
-    for (const timer of timers) {
-      clearInterval(timer);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (!isHidden()) {
+      void refreshFast();
+      void refreshSlow();
+      void refreshKinds();
     }
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    clearTimers();
+    abortAll();
   });
 
   const thumb = (id: string) => getAssetMediaUrl({ id, size: AssetMediaSize.Thumbnail });
@@ -139,7 +300,7 @@
   // and whether that is fine ("Last night's backup to the My Book: fine, 02:10"), where the page showed the
   // database dump's file name and "OK, Oct 23, 02:30 AM". The copies' names are the owner's disk and service.
   const COPY_NAMES = { mybook: 'My Book', b2: 'B2' };
-  const backupWords = (key: Translations, facts: BackupFacts, target?: string) =>
+  const backupWords = (key: Translations, facts: BackupFacts, target = '') =>
     $t(key, {
       values: {
         state: facts.state,
@@ -147,7 +308,7 @@
         last: facts.at ? 'yes' : 'no',
         date: facts.at?.toLocaleString({ day: 'numeric', month: 'short' }) ?? '',
         time: facts.at?.toFormat('HH:mm') ?? '',
-        target: target ?? '',
+        target,
       },
     });
   const backups = $derived.by(() => {
@@ -286,22 +447,24 @@
           {#each active.slice(0, 6) as job (job.id)}
             <li>
               <span class="job-kind">{jobTitle(job.kind)}</span>
-              <span class="job-note"
-                >{job.status === 'queued' ? $t('command_job_queued') : (job.progress?.note ?? '')}</span
-              >
+              <span class="job-note">
+                {job.status === 'queued' ? $t('command_job_queued') : (job.progress?.note ?? '')}
+              </span>
               <div class="ws-meter"><span style:width="{progress(job) * 100}%"></span></div>
             </li>
           {/each}
         </ul>
         {#if jobsAlert}
           <!-- Curator's words ("1 failed in the last 7 days; still failing: kiosk.sync."), leading to the failures -->
-          <a class="command-alert" href={jobsAlert.link ?? '/inbox?tab=jobs#failed'}>
+          <a class="command-alert" href={safeInternalHref(jobsAlert.link) ?? '/inbox?tab=jobs#failed'}>
             <Icon icon={mdiAlertCircleOutline} size="16" />
             <span>{jobsAlert.detail}</span>
           </a>
         {:else if jobsPast}
           <!-- failures behind it ("9 failed in the last 7 days; all have run fine since."): said, calmly -->
-          <a class="command-past" href={jobsPast.link ?? '/inbox?tab=jobs#failed'}>{jobsPast.detail}</a>
+          <a class="command-past" href={safeInternalHref(jobsPast.link) ?? '/inbox?tab=jobs#failed'}>
+            {jobsPast.detail}
+          </a>
         {/if}
         <button type="button" class="ws-btn-quiet command-run" onclick={runTonightNow}>
           <Icon icon={mdiPlayCircleOutline} size="16" />
@@ -316,8 +479,9 @@
         {#if attention.some((entry) => shown(entry))}
           <ul class="command-health">
             {#each attention.filter((entry) => shown(entry)) as entry (entry.key)}
+              {const link = $derived(safeInternalHref(entry.link))}
               <li>
-                <svelte:element this={entry.link ? 'a' : 'div'} href={entry.link ?? undefined} class="health-row">
+                <svelte:element this={link ? 'a' : 'div'} href={link} class="health-row">
                   <span class="health-value">{entry.value === null ? '–' : number(entry.value)}</span>
                   <span class="health-text">
                     <span class="health-title">{entry.title}</span>
@@ -335,10 +499,11 @@
                 <h3 class="calm-title" id="calm-{group.name}">{group.label}</h3>
                 <ul>
                   {#each group.items as entry (entry.key)}
+                    {const link = $derived(safeInternalHref(entry.link))}
                     <li>
                       <svelte:element
-                        this={entry.link ? 'a' : 'span'}
-                        href={entry.link ?? undefined}
+                        this={link ? 'a' : 'span'}
+                        href={link}
                         title={entry.detail}
                         class="calm-item"
                         data-zero={entry.value === 0 || undefined}

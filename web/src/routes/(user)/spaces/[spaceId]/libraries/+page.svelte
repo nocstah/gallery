@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { invalidateAll } from '$app/navigation';
-  import SpaceLinkLibraryModal from '$lib/modals/SpaceLinkLibraryModal.svelte';
-  import { handleError } from '$lib/utils/handle-error';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import SpaceLinkLibraryModal from '#lib/modals/SpaceLinkLibraryModal.svelte';
+  import { handleError } from '#lib/utils/handle-error.ts';
   import { unlinkLibrary, type SharedSpaceLinkedLibraryDto, type SharedSpaceResponseDto } from '@immich/sdk';
   import { Button, Icon, modalManager } from '@immich/ui';
   import { mdiBookshelf, mdiLinkVariantOff, mdiLinkVariantPlus } from '@mdi/js';
   import { t } from 'svelte-i18n';
+  import { invalidateAll } from '$app/navigation';
   import type { PageData } from './$types';
 
   interface Props {
@@ -13,8 +14,12 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space,
+  );
 
-  const space = $derived<SharedSpaceResponseDto>(data.space);
+  const space = $derived<SharedSpaceResponseDto>(routeData.current.space);
   const libraries = $derived<SharedSpaceLinkedLibraryDto[]>(space.linkedLibraries ?? []);
   const linkedLibraryIds = $derived(libraries.map((library) => library.libraryId));
 

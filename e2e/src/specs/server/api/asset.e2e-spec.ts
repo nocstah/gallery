@@ -357,7 +357,7 @@ describe('/asset', () => {
         .set('Authorization', `Bearer ${user1.accessToken}`)
         .send({ livePhotoVideoId: asset.id });
 
-      expect(body).toEqual(errorDto.badRequest('Live photo video does not belong to the user'));
+      expect(body).toEqual(errorDto.badRequest('Not found or no asset.update access'));
       expect(status).toEqual(400);
     });
 
@@ -380,44 +380,6 @@ describe('/asset', () => {
 
       expect(status).toEqual(200);
       expect(body).toMatchObject({ id: user1Assets[0].id, livePhotoVideoId: null });
-    });
-
-    it.skip('should update date time original when sidecar file contains DateTimeOriginal', async () => {
-      const sidecarData = `<?xpacket begin='?' id='W5M0MpCehiHzreSzNTczkc9d'?>
-<x:xmpmeta xmlns:x='adobe:ns:meta/' x:xmptk='Image::ExifTool 12.40'>
-<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
- <rdf:Description rdf:about=''
-  xmlns:exif='http://ns.adobe.com/exif/1.0/'>
-  <exif:ExifVersion>0220</exif:ExifVersion>  <exif:DateTimeOriginal>2024-07-11T10:32:52Z</exif:DateTimeOriginal>
-  <exif:GPSVersionID>2.3.0.0</exif:GPSVersionID>
- </rdf:Description>
-</rdf:RDF>
-</x:xmpmeta>
-<?xpacket end='w'?>`;
-
-      const { id } = await utils.createAsset(user1.accessToken, {
-        sidecarData: {
-          bytes: Buffer.from(sidecarData),
-          filename: 'example.xmp',
-        },
-      });
-      await utils.waitForQueueFinish(admin.accessToken, 'metadataExtraction');
-
-      const assetInfo = await utils.getAssetInfo(user1.accessToken, id);
-      expect(assetInfo.exifInfo?.dateTimeOriginal).toBe('2024-07-11T10:32:52+00:00');
-
-      const { status, body } = await request(app)
-        .put(`/assets/${id}`)
-        .set('Authorization', `Bearer ${user1.accessToken}`)
-        .send({ dateTimeOriginal: '2023-11-19T18:11:00.000-07:00' });
-
-      expect(body).toMatchObject({
-        id,
-        exifInfo: expect.objectContaining({
-          dateTimeOriginal: '2023-11-20T01:11:00+00:00',
-        }),
-      });
-      expect(status).toEqual(200);
     });
 
     it('should update gps data', async () => {
@@ -839,8 +801,8 @@ describe('/asset', () => {
           exifInfo: {
             make: 'Panasonic',
             model: 'DMC-GH4',
-            exifImageHeight: 3456,
-            exifImageWidth: 4608,
+            exifImageHeight: 3472,
+            exifImageWidth: 4624,
             exposureTime: '1/100',
             fNumber: 3.2,
             focalLength: 35,
@@ -861,7 +823,7 @@ describe('/asset', () => {
             make: 'SONY',
             model: 'ILCE-6300',
             exifImageHeight: 4024,
-            exifImageWidth: 6048,
+            exifImageWidth: 6024,
             exposureTime: '1/320',
             fNumber: 8,
             focalLength: 97,
@@ -883,7 +845,7 @@ describe('/asset', () => {
             make: 'SONY',
             model: 'ILCE-7M2',
             exifImageHeight: 4024,
-            exifImageWidth: 6048,
+            exifImageWidth: 6024,
             exposureTime: '1.3',
             fNumber: 22,
             focalLength: 25,
@@ -904,8 +866,8 @@ describe('/asset', () => {
           exifInfo: {
             make: 'Canon',
             model: 'Canon PowerShot G12',
-            exifImageHeight: 2736,
-            exifImageWidth: 3648,
+            exifImageHeight: 2760,
+            exifImageWidth: 3684,
             exposureTime: '1/1000',
             fNumber: 4,
             focalLength: 18.098,
@@ -928,8 +890,8 @@ describe('/asset', () => {
           exifInfo: {
             make: 'FUJIFILM',
             model: 'X100V',
-            exifImageHeight: 4160,
-            exifImageWidth: 6240,
+            exifImageHeight: 4170,
+            exifImageWidth: 6246,
             exposureTime: '1/4000',
             fNumber: 16,
             focalLength: 23,
@@ -951,8 +913,8 @@ describe('/asset', () => {
           fileCreatedAt: '2024-06-08T13:48:39.000Z',
           exifInfo: {
             dateTimeOriginal: '2024-06-08T13:48:39+00:00',
-            exifImageHeight: 4064,
-            exifImageWidth: 6112,
+            exifImageHeight: 4024,
+            exifImageWidth: 6020,
             exposureTime: '1/400',
             fNumber: 5,
             fileSizeInByte: 31_175_472,
@@ -969,39 +931,43 @@ describe('/asset', () => {
       },
     ];
 
-    it.each(tests)(`should upload and generate a thumbnail for different file types`, async ({ input, expected }) => {
-      const filepath = join(testAssetDir, input);
-      const response = await utils.createAsset(admin.accessToken, {
-        assetData: { bytes: await readFile(filepath), filename: basename(filepath) },
-      });
+    it.each(tests)(
+      `should upload and generate a thumbnail for different file types`,
+      async ({ input, expected }) => {
+        const filepath = join(testAssetDir, input);
+        const response = await utils.createAsset(admin.accessToken, {
+          assetData: { bytes: await readFile(filepath), filename: basename(filepath) },
+        });
 
-      expect(response.status).toBe(AssetMediaStatus.Created);
-      const id = response.id;
-      // longer timeout as the thumbnail generation from full-size raw files can take a while
-      await utils.waitForWebsocketEvent({ event: 'assetUpload', id });
+        expect(response.status).toBe(AssetMediaStatus.Created);
+        const id = response.id;
+        // longer timeout as the thumbnail generation from full-size raw files can take a while
+        await utils.waitForWebsocketEvent({ event: 'assetUpload', id, timeout: 30_000 });
 
-      const asset = await utils.getAssetInfo(admin.accessToken, id);
-      expect(asset.exifInfo).toBeDefined();
-      expect(asset.exifInfo).toMatchObject(expected.exifInfo);
-      expect(asset).toMatchObject(expected);
+        const asset = await utils.getAssetInfo(admin.accessToken, id);
+        expect(asset.exifInfo).toBeDefined();
+        expect(asset.exifInfo).toMatchObject(expected.exifInfo);
+        expect(asset).toMatchObject(expected);
 
-      if (input === 'formats/heic/IMG_2682.heic') {
-        await utils.waitForQueueFinish(admin.accessToken, 'thumbnailGeneration');
+        if (input === 'formats/heic/IMG_2682.heic') {
+          await utils.waitForQueueFinish(admin.accessToken, 'thumbnailGeneration');
 
-        const { status, body, type } = await request(app)
-          .get(`/assets/${id}/thumbnail?size=thumbnail`)
-          .set('Authorization', `Bearer ${admin.accessToken}`);
+          const { status, body, type } = await request(app)
+            .get(`/assets/${id}/thumbnail?size=thumbnail`)
+            .set('Authorization', `Bearer ${admin.accessToken}`);
 
-        expect(status).toBe(200);
-        expect(body).toBeInstanceOf(Buffer);
-        expect(body.length).toBeGreaterThan(0);
-        expect(type).toMatch(/^image\//);
+          expect(status).toBe(200);
+          expect(body).toBeInstanceOf(Buffer);
+          expect(body.length).toBeGreaterThan(0);
+          expect(type).toMatch(/^image\//);
 
-        const metadata = await sharp(body).metadata();
-        expect(metadata.width).toBe(333);
-        expect(metadata.height).toBe(250);
-      }
-    });
+          const metadata = await sharp(body).metadata();
+          expect(metadata.width).toBe(480);
+          expect(metadata.height).toBe(360);
+        }
+      },
+      40_000,
+    );
 
     it('should handle a duplicate', async () => {
       // Byte-identical to formats/jpg/el_torcal_rocks.jpg, uploaded by the file-types test above —

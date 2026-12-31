@@ -1,14 +1,12 @@
 <script lang="ts">
-  import { shortcut } from '$lib/actions/shortcut';
-  import { eventManager } from '$lib/managers/event-manager.svelte';
-  import { applyContextualFilter } from '$lib/utils/filter-target';
-  import { handleError } from '$lib/utils/handle-error';
-  import { descriptionDone } from '$lib/utils/undoable';
-  import { updateAsset, type AssetResponseDto } from '@immich/sdk';
-  import { IconButton, Textarea } from '@immich/ui';
+  import { updateAssetMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
+  import { applyContextualFilter } from '#lib/utils/filter-target.ts';
+  import { descriptionDone } from '#lib/utils/undoable.ts';
+  import type { AssetResponseDto } from '@immich/sdk';
+  import { IconButton, Textarea, shortcut } from '@immich/ui';
   import { mdiFilterOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
-  import { fromAction } from 'svelte/attachments';
 
   interface Props {
     asset: AssetResponseDto;
@@ -22,17 +20,17 @@
   let description = $derived(asset.exifInfo?.description ?? '');
 
   /**
-   * R6 — for the owner the description IS a focusable <Textarea> (clicking it places the caret), so
-   * the filter cannot live on the value. It gets its own icon.
-   *
-   * R9 — and only when there is something to filter by: an empty or whitespace-only description
-   * trims to nothing (filter-url.ts's setTrimmed), so the click would close the asset viewer and
-   * apply no filter at all. No truncation here on purpose either — the codec already clamps to 200
-   * CODE POINTS on both encode and decode.
-   *
-   * The click reads the CURRENT value: a pointer-down on the icon fires the textarea's focusout
-   * first, so an edit the user just typed is saved by the very same interaction that filters by it.
-   */
+  R6 — for the owner the description IS a focusable <Textarea> (clicking it places the caret), so
+  the filter cannot live on the value. It gets its own icon.
+  
+  R9 — and only when there is something to filter by: an empty or whitespace-only description
+  trims to nothing (filter-url.ts's setTrimmed), so the click would close the asset viewer and
+  apply no filter at all. No truncation here on purpose either — the codec already clamps to 200
+  CODE POINTS on both encode and decode.
+  
+  The click reads the CURRENT value: a pointer-down on the icon fires the textarea's focusout
+  first, so an edit the user just typed is saved by the very same interaction that filters by it.
+  */
   let filterableDescription = $derived(description.trim());
 
   const handleFocusOut = async () => {
@@ -40,15 +38,18 @@
     if (description === currentDescription) {
       return;
     }
-    try {
-      await updateAsset({ id: asset.id, updateAssetDto: { description } });
-      // Local Omarchy layer: the toast gains an Undo, kept in the bar's undo history too (utils/undoable); the open
-      // photo learns its new words, so the next change (or its undo) starts from them rather than the first ones
-      descriptionDone(asset, currentDescription);
-      eventManager.emit('AssetUpdate', { ...asset, exifInfo: { ...asset.exifInfo, description } });
-    } catch (error) {
-      handleError(error, $t('cannot_update_the_description'));
-    }
+    await executeMutation(
+      () =>
+        updateAssetMutation({
+          error: { toast: 'cannot_update_the_description' },
+        }),
+      [{ id: asset.id, updateAssetDto: { description: description || null } }],
+      {
+        // Local Omarchy layer: the toast gains an Undo, kept in the bar's undo history too (utils/undoable); the open
+        // photo learns its new words through updateAssetMutation's AssetUpdate event
+        onSuccess: () => descriptionDone(asset, currentDescription),
+      },
+    );
   };
 </script>
 
@@ -78,10 +79,10 @@
         onfocusout={handleFocusOut}
         placeholder={$t('add_a_description')}
         data-testid="autogrow-textarea"
-        {@attach fromAction(shortcut, () => ({
+        {@attach shortcut({
           shortcut: { key: 'Enter', ctrl: true },
           onShortcut: (e) => e.currentTarget.blur(),
-        }))}
+        })}
       />
     </div>
     {@render filterButton()}

@@ -1,27 +1,28 @@
 <script lang="ts">
-  import { lazyComponent } from '$lib/utils/lazy-component.svelte';
-  import { goto } from '$app/navigation';
-  import type { Action } from '$lib/components/asset-viewer/actions/action';
-  import DownloadAction from '$lib/components/timeline/actions/DownloadAction.svelte';
-  import RemoveFromSharedLink from '$lib/components/timeline/actions/RemoveFromSharedLinkAction.svelte';
-  import AssetSelectControlBar from '$lib/components/timeline/AssetSelectControlBar.svelte';
-  import { AssetAction } from '$lib/constants';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import type { Viewport } from '$lib/managers/timeline-manager/types';
-  import { Route } from '$lib/route';
-  import { dragAndDropFilesStore } from '$lib/stores/drag-and-drop-files.store';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import { handlePromiseError } from '$lib/utils';
-  import { downloadArchive } from '$lib/utils/asset-utils';
-  import { fileUploadHandler, openFileUploadDialog } from '$lib/utils/file-uploader';
-  import { handleError } from '$lib/utils/handle-error';
-  import { toTimelineAsset } from '$lib/utils/timeline-util';
-  import { getAssetInfo, type SharedLinkResponseDto } from '@immich/sdk';
+  import OnEvents from '#lib/components/OnEvents.svelte';
+  import Logo from '#lib/components/shared-components/Logo.svelte';
+  import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
+  import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
+  import RemoveFromSharedLinkAction from '#lib/components/timeline/actions/RemoveFromSharedLinkAction.svelte';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { createQuery } from '#lib/queries/client.ts';
+  import { Route } from '#lib/route.ts';
+  import { dragAndDropFilesStore } from '#lib/stores/drag-and-drop-files.store.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { handlePromiseError } from '#lib/utils.ts';
+  import { downloadArchive } from '#lib/utils/asset-utils.ts';
+  import { fileUploadHandler, openFileUploadDialog } from '#lib/utils/file-uploader.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import { lazyComponent } from '#lib/utils/lazy-component.svelte.ts';
+  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+  import { type SharedLinkResponseDto } from '@immich/sdk';
   import { IconButton, toastManager } from '@immich/ui';
-  import Logo from '$lib/components/shared-components/Logo.svelte';
   import { mdiDownload, mdiFileImagePlusOutline, mdiSelectAll } from '@mdi/js';
   import { t } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
   import ControlAppBar from '../shared-components/ControlAppBar.svelte';
   import GalleryViewer from '../shared-components/gallery-viewer/GalleryViewer.svelte';
 
@@ -35,6 +36,13 @@
   const viewport: Viewport = $state({ width: 0, height: 0 });
 
   let assets = $derived(sharedLink.assets);
+  const queries = {
+    asset: createQuery(() => ({
+      ...getAssetInfoQuery({ ...authManager.params, id: assets[0]?.id ?? '' }),
+      enabled: assets.length === 1,
+      meta: { error: { toast: 'error_retrieving_asset_information' } },
+    })),
+  };
 
   dragAndDropFilesStore.subscribe((value) => {
     if (!(value.isDragging && value.files.length > 0)) {
@@ -65,21 +73,15 @@
     assetMultiSelectManager.selectAssets(assets.map((asset) => toTimelineAsset(asset)));
   };
 
-  const handleAction = async (action: Action) => {
-    switch (action.type) {
-      case AssetAction.ARCHIVE:
-      case AssetAction.DELETE:
-      case AssetAction.TRASH: {
-        await goto(Route.photos());
-        break;
-      }
-      // no default
+  const onAssetsDelete = async (assetIds: string[]) => {
+    if (assetIds.includes(assets[0].id)) {
+      await goto(Route.photos());
     }
   };
 
   // Mounting the viewer through `{#await}` leaves it permanently unreactive on reopen.
   // See lazyComponent().
-  const LazyAssetViewer = lazyComponent(() => import('$lib/components/asset-viewer/AssetViewer.svelte'));
+  const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
 </script>
 
 {#if sharedLink?.allowUpload || assets.length > 1}
@@ -116,7 +118,7 @@
           <DownloadAction filename="immich-shared" />
         {/if}
         {#if isOwned}
-          <RemoveFromSharedLink bind:sharedLink />
+          <RemoveFromSharedLinkAction bind:sharedLink />
         {/if}
       </AssetSelectControlBar>
     {:else}
@@ -154,10 +156,10 @@
     {/if}
   </header>
 {:else if assets.length === 1}
-  {#await getAssetInfo({ ...authManager.params, id: assets[0].id }) then asset}
-    {#if LazyAssetViewer.current}
-      {@const AssetViewer = LazyAssetViewer.current}
-      <AssetViewer cursor={{ current: asset }} onAction={handleAction} />
-    {/if}
-  {/await}
+  <OnEvents {onAssetsDelete} />
+  {#if queries.asset.data && LazyAssetViewer.current}
+    {const asset = $derived(queries.asset.data)}
+    {const AssetViewer = $derived(LazyAssetViewer.current)}
+    <AssetViewer cursor={{ current: asset }} />
+  {/if}
 {/if}

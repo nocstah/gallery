@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { vaultEdition } from '$lib/gallery/edition';
-  import MenuOption from '$lib/components/shared-components/context-menu/MenuOption.svelte';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import type { OnSetVisibility } from '$lib/utils/actions';
-  import { handleError } from '$lib/utils/handle-error';
-  import { setLockedWithCompanions } from '$lib/utils/locked-companions';
+  import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { asMutation, executeMutation } from '#lib/queries/client.ts';
+  import type { OnSetVisibility } from '#lib/utils/actions.ts';
+  import { setLockedWithCompanions } from '#lib/utils/locked-companions.ts';
+  import { AssetVisibility } from '@immich/sdk';
   import { Button, modalManager } from '@immich/ui';
   import { mdiLockOpenVariantOutline, mdiLockOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -32,17 +34,20 @@
       return;
     }
 
-    try {
-      loading = true;
-      const assetIds = assetMultiSelectManager.assets.map(({ id }) => id);
-
-      // Local Omarchy layer: the stack mates and Live Photo videos move with them
-      onVisibilitySet(await setLockedWithCompanions(assetIds, unlock));
-    } catch (error) {
-      handleError(error, $t('errors.unable_to_save_settings'));
-    } finally {
-      loading = false;
-    }
+    loading = true;
+    const assetIds = assetMultiSelectManager.assets.map(({ id }) => id);
+    const visibility = unlock ? AssetVisibility.Timeline : AssetVisibility.Locked;
+    // Local Omarchy layer: the stack mates and Live Photo videos move with them
+    await executeMutation(
+      () =>
+        asMutation(setLockedWithCompanions, {
+          onSuccess: (moved) => eventManager.emit('AssetsUpdate', { ids: moved, visibility }),
+          meta: { error: { toast: 'errors.unable_to_save_settings' } },
+        }),
+      [assetIds, unlock],
+      { onSuccess: (moved) => onVisibilitySet(moved) },
+    );
+    loading = false;
   };
 </script>
 

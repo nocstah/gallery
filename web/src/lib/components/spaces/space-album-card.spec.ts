@@ -1,18 +1,19 @@
+import { getActiveDragPayload, readDragPayload, setActiveDragPayload } from '#lib/utils/space-album-folder-dnd.ts';
+import { renderWithTooltips } from '#test/kioku/helpers.ts';
+import type { SharedSpaceLinkedAlbumDto } from '@immich/sdk';
 import { fireEvent, screen } from '@testing-library/svelte';
 import { init, register, waitLocale } from 'svelte-i18n';
-import { getActiveDragPayload, readDragPayload, setActiveDragPayload } from '$lib/utils/space-album-folder-dnd';
-import { renderWithTooltips } from '$tests/helpers';
 import SpaceAlbumCard from './space-album-card.svelte';
 
 vi.mock('@immich/ui', async (importOriginal) => {
   const original = await importOriginal<typeof import('@immich/ui')>();
-  const { default: MockContextMenuButton } = await import('@test-data/mocks/action-context-menu.stub.svelte');
+  const { default: MockContextMenuButton } = await import('#lib/gallery/__mocks__/action-context-menu.stub.svelte');
   return { ...original, ContextMenuButton: MockContextMenuButton };
 });
 
 describe('SpaceAlbumCard', () => {
   beforeAll(async () => {
-    register('en-US', () => import('$i18n/en.json'));
+    register('en-US', () => import('#i18n/en.json'));
     await init({ fallbackLocale: 'en-US', initialLocale: 'en-US' });
     await waitLocale('en-US');
   });
@@ -23,22 +24,24 @@ describe('SpaceAlbumCard', () => {
     setActiveDragPayload(null);
   });
 
-  const album = {
+  const album: SharedSpaceLinkedAlbumDto = {
     id: 'a-1',
     albumName: 'Trip',
     assetCount: 12,
     albumThumbnailAssetId: null,
+    folderId: null,
+    ownerId: 'owner-1',
     showInTimeline: true,
     hiddenFromMyTimeline: false,
     addedById: null,
     linkedAt: '2026-01-01T00:00:00Z',
-    albumUsers: [],
     description: '',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     shared: false,
     hasSharedLink: false,
     isActivityEnabled: false,
+    isPinned: false,
   };
 
   it('links to the in-space album route', () => {

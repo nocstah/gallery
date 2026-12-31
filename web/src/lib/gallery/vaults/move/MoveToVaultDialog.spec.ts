@@ -13,8 +13,8 @@ const { measureMove, createMoveSession, unlockMoveSession, handOffMove, dropMove
   handOffMove: vi.fn(),
   dropMoveSession: vi.fn(),
 }));
-vi.mock('$lib/gallery/moves/move-set', () => ({ measureMove }));
-vi.mock('$lib/gallery/vaults/move/handoff', async (importOriginal) => ({
+vi.mock('#lib/gallery/moves/move-set.ts', () => ({ measureMove }));
+vi.mock('#lib/gallery/vaults/move/handoff.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./handoff')>()),
   createMoveSession,
   unlockMoveSession,

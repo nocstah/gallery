@@ -1,10 +1,10 @@
 <script lang="ts">
+  import type { RecentEntry } from '#lib/stores/cmdk-recent.ts';
   import { Icon } from '@immich/ui';
   import { t, type Translations } from 'svelte-i18n';
-  import type { RecentEntry } from '$lib/stores/cmdk-recent';
   import AlbumRow from './album-row.svelte';
-  import PhotoRow from './photo-row.svelte';
   import PersonRow from './person-row.svelte';
+  import PhotoRow from './photo-row.svelte';
   import PlaceRow from './place-row.svelte';
   import QueryRow from './query-row.svelte';
   import SpaceRow from './space-row.svelte';
@@ -27,7 +27,16 @@
 {:else if entry.kind === 'place'}
   <PlaceRow item={{ name: entry.label, latitude: entry.latitude, longitude: entry.longitude } as never} />
 {:else if entry.kind === 'tag'}
-  <TagRow item={{ id: entry.tagId, name: entry.label, color: null } as never} />
+  <TagRow
+    item={{
+      id: entry.tagId,
+      name: entry.label,
+      value: entry.value,
+      isOthers: entry.isOthers,
+      ownerName: entry.ownerName,
+      color: null,
+    } as never}
+  />
 {:else if entry.kind === 'album'}
   <!-- RECENT stores a snapshot — full AlbumNameDto (shared/assetCount) isn't available, synthesize a minimal one. -->
   <AlbumRow

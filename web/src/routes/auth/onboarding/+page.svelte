@@ -1,22 +1,12 @@
 <script lang="ts">
-  import { vaultEdition } from '$lib/gallery/edition';
-  import { goto } from '$app/navigation';
-  import { page } from '$app/state';
-  import OnboardingBackup from './OnboardingBackup.svelte';
-  import OnboardingCard from './OnboardingCard.svelte';
-  import OnboardingHello from './OnboardingHello.svelte';
-  import OnboardingLocale from './OnboardingLanguage.svelte';
-  import OnboardingMobileApp from './OnboardingMobileApp.svelte';
-  import OnboardingServerPrivacy from './OnboardingServerPrivacy.svelte';
-  import OnboardingStorageTemplate from './OnboardingStorageTemplate.svelte';
-  import OnboardingTheme from './OnboardingTheme.svelte';
-  import OnboardingUserPrivacy from './OnboardingUserPrivacy.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { serverConfigManager } from '$lib/managers/server-config-manager.svelte';
-  import { systemConfigManager } from '$lib/managers/system-config-manager.svelte';
-  import { Route } from '$lib/route';
-  import { OnboardingRole } from '$lib/types';
-  import { setUserOnboarding, updateAdminOnboarding } from '@immich/sdk';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { createPreloadedQuery, executeMutation } from '#lib/queries/client.ts';
+  import { getServerConfigQuery } from '#lib/queries/server-info.query.ts';
+  import { updateAdminOnboardingMutation } from '#lib/queries/system-metadata.query.ts';
+  import { setUserOnboardingMutation } from '#lib/queries/user.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { OnboardingRole } from '#lib/types.ts';
   import {
     mdiCellphoneArrowDownVariant,
     mdiCloudCheckOutline,
@@ -25,8 +15,21 @@
     mdiThemeLightDark,
     mdiTranslate,
   } from '@mdi/js';
-  import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
+  import OnboardingBackup from './OnboardingBackup.svelte';
+  import OnboardingCard from './OnboardingCard.svelte';
+  import OnboardingHello from './OnboardingHello.svelte';
+  import OnboardingLanguage from './OnboardingLanguage.svelte';
+  import OnboardingMobileApp from './OnboardingMobileApp.svelte';
+  import OnboardingServerPrivacy from './OnboardingServerPrivacy.svelte';
+  import OnboardingStorageTemplate from './OnboardingStorageTemplate.svelte';
+  import OnboardingTheme from './OnboardingTheme.svelte';
+  import OnboardingUserPrivacy from './OnboardingUserPrivacy.svelte';
+
+  const query = createPreloadedQuery(getServerConfigQuery);
+  const serverConfig = $derived(query.data);
 
   interface OnboardingStep {
     name: string;
@@ -37,7 +40,7 @@
       | typeof OnboardingServerPrivacy
       | typeof OnboardingUserPrivacy
       | typeof OnboardingMobileApp
-      | typeof OnboardingLocale;
+      | typeof OnboardingLanguage;
     role: OnboardingRole;
     title?: string;
     icon?: string;
@@ -54,7 +57,7 @@
     },
     {
       name: 'language',
-      component: OnboardingLocale,
+      component: OnboardingLanguage,
       role: OnboardingRole.USER,
       title: $t('language'),
       icon: mdiTranslate,
@@ -107,43 +110,40 @@
     return temporaryIndex === -1 ? 0 : temporaryIndex;
   });
   let userRole = $derived(
-    authManager.user.isAdmin && !serverConfigManager.value.isOnboarded ? OnboardingRole.SERVER : OnboardingRole.USER,
+    authManager.user.isAdmin && !serverConfig.isOnboarded ? OnboardingRole.SERVER : OnboardingRole.USER,
   );
 
-  let onboardingStepCount = $derived(onboardingSteps.filter((step) => shouldRunStep(step.role, userRole)).length);
+  let onboardingStepCount = $derived(onboardingSteps.filter((step) => shouldRunStep(step.role)).length);
   let onboardingProgress = $derived(
-    onboardingSteps.filter((step, i) => shouldRunStep(step.role, userRole) && i <= index).length - 1,
+    onboardingSteps.filter((step, i) => shouldRunStep(step.role) && i <= index).length - 1,
   );
 
-  const shouldRunStep = (stepRole: OnboardingRole, userRole: OnboardingRole) => {
+  const shouldRunStep = (stepRole: OnboardingRole) => {
     return (
       stepRole === OnboardingRole.USER ||
-      (stepRole === OnboardingRole.SERVER &&
-        userRole === OnboardingRole.SERVER &&
-        !serverConfigManager.value.isOnboarded)
+      (stepRole === OnboardingRole.SERVER && userRole === OnboardingRole.SERVER && !serverConfig.isOnboarded)
     );
   };
 
-  const previousStepIndex = $derived(
-    onboardingSteps.findLastIndex((step, i) => shouldRunStep(step.role, userRole) && i < index),
-  );
+  const previousStepIndex = $derived(onboardingSteps.findLastIndex((step, i) => shouldRunStep(step.role) && i < index));
 
-  const nextStepIndex = $derived(
-    onboardingSteps.findIndex((step, i) => shouldRunStep(step.role, userRole) && i > index),
-  );
+  const nextStepIndex = $derived(onboardingSteps.findIndex((step, i) => shouldRunStep(step.role) && i > index));
+
+  const finishUserOnboarding = () =>
+    executeMutation(setUserOnboardingMutation, [{ onboardingDto: { isOnboarded: true } }], {
+      onSuccess: () => void goto(Route.photos()),
+    });
 
   const handleNextClicked = async () => {
     if (nextStepIndex === -1) {
       if (authManager.user.isAdmin) {
-        await updateAdminOnboarding({ adminOnboardingUpdateDto: { isOnboarded: true } });
-        await serverConfigManager.loadServerConfig();
+        await executeMutation(updateAdminOnboardingMutation, [{ adminOnboardingUpdateDto: { isOnboarded: true } }], {
+          onSuccess: () => void finishUserOnboarding(),
+        });
+        return;
       }
 
-      await setUserOnboarding({
-        onboardingDto: { isOnboarded: true },
-      });
-
-      await goto(Route.photos());
+      await finishUserOnboarding();
     } else {
       await goto(Route.onboarding({ step: onboardingSteps[nextStepIndex].name }));
     }
@@ -158,12 +158,6 @@
   };
 
   const OnboardingStep = $derived(onboardingSteps[index].component);
-
-  onMount(async () => {
-    if (userRole === OnboardingRole.SERVER) {
-      await systemConfigManager.init();
-    }
-  });
 </script>
 
 <section id="onboarding-page" class="flex min-h-dvh min-w-dvw p-4">

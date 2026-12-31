@@ -35,6 +35,7 @@ const setup = () => {
 
 type Ctx = ReturnType<typeof setup>['ctx'];
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const timelineAsset = async (ctx: Ctx, ownerId: string, when: Date, options: Record<string, unknown> = {}) => {
   const { asset } = await ctx.newAsset({
     ownerId,
@@ -59,7 +60,7 @@ const yearBucketCount = async (asset: AssetRepository, spaceId: string): Promise
     },
     factory.auth(),
   );
-  return buckets.reduce((sum, b) => sum + Number(b.count), 0);
+  return buckets.reduce((sum, b) => sum + b.count, 0);
 };
 
 beforeAll(async () => {

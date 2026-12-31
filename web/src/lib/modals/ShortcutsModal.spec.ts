@@ -11,7 +11,7 @@ const { auth } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: auth }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: auth }));
 
 beforeEach(() => {
   auth.authenticated = false;
@@ -79,6 +79,8 @@ describe('ShortcutsModal', () => {
     const inspector = screen.getByText('inspector_window_shortcut').closest('div')!;
     expect(inspector.querySelector('kbd')?.textContent).toBe('⇧shortcut_key_shift');
     expect(inspector.querySelector('[aria-hidden="true"]')?.textContent).toBe('⇧');
+    const boxSelect = within(screen.getByTestId('shortcuts-grid')).getByText('shortcut_box_select').closest('div')!;
+    expect(boxSelect.querySelector('.ws-keys-pointer')?.textContent?.trim()).toBe('shortcut_drag');
   });
 
   it("shows a page's own keys instead of the whole sheet", () => {

@@ -106,6 +106,31 @@ else
   FORK_VERSION="${FORK_VERSION#v}"
 fi
 
+# Escape a literal string for use as a `|`-delimited sed replacement.
+sed_escape() {
+  printf '%s' "$1" | sed 's/[\\&|]/\\&/g'
+}
+
+# Atomically write a command's stdout to <target>, removing the temp file on failure.
+_BRANDING_TMP=""
+atomic_write() { # <target> <command...>
+  local target="$1"
+  shift
+  local tmp
+  tmp=$(mktemp)
+  _BRANDING_TMP="$tmp"
+  if "$@" > "$tmp"; then
+    chmod 644 "$tmp"
+    mv "$tmp" "$target"
+    _BRANDING_TMP=""
+  else
+    local rc=$?
+    rm -f "$tmp"
+    _BRANDING_TMP=""
+    return "$rc"
+  fi
+}
+
 #
 # --- i18n ---
 #
@@ -117,15 +142,11 @@ fi
 # unrelated translation. split/join is a LITERAL replace — unlike gsub it cannot
 # reinterpret a name as a regex.
 swap_author_name() { # <locale-file>
-  local tmp
-  tmp=$(mktemp)
-  jq --arg key "$AUTHOR_SIGNOFF_KEY" --arg name "$AUTHOR_NAME" \
+  atomic_write "$1" jq --arg key "$AUTHOR_SIGNOFF_KEY" --arg name "$AUTHOR_NAME" \
      --argjson upstream "$UPSTREAM_AUTHOR_NAMES_JSON" '
     def swap: reduce range(0; $upstream | length) as $i (.; split($upstream[$i]) | join($name));
     if (.[$key] | type) == "string" then .[$key] |= swap else . end
-  ' "$1" > "$tmp"
-  chmod 644 "$tmp"
-  mv "$tmp" "$1"
+  ' "$1"
 }
 
 patch_i18n() {
@@ -133,7 +154,6 @@ patch_i18n() {
   local i18n_dir="$REPO_ROOT/i18n"
   local en_overrides="$BRANDING_DIR/i18n/overrides-en.json"
   local en_target="$i18n_dir/en.json"
-  local tmp
 
   # 0. Fold the Gallery overlay (i18n/gallery/, see merge.mjs there) into the upstream locale files,
   #    so the steps below and verify-branding.sh brand the bundle that actually ships. The overlay is
@@ -148,10 +168,7 @@ patch_i18n() {
   # 1. Merge English overrides into en.json — the canonical branded fallback
   #    every other locale resolves to for any key it doesn't define.
   if [[ -f "$en_overrides" && -f "$en_target" ]]; then
-    tmp=$(mktemp)
-    jq -s '.[0] * .[1]' "$en_target" "$en_overrides" > "$tmp"
-    chmod 644 "$tmp"
-    mv "$tmp" "$en_target"
+    atomic_write "$en_target" jq -s '.[0] * .[1]' "$en_target" "$en_overrides"
     echo "  Merged $(jq '[paths(scalars)] | length' "$en_overrides") override keys into en.json"
   fi
 
@@ -199,10 +216,7 @@ patch_i18n() {
     # 2. Apply a per-locale branded override file when one exists (de, fr, ...).
     lang_overrides="$BRANDING_DIR/i18n/overrides-${lang}.json"
     if [[ -f "$lang_overrides" ]]; then
-      tmp=$(mktemp)
-      jq -s '.[0] * .[1]' "$locale_file" "$lang_overrides" > "$tmp"
-      chmod 644 "$tmp"
-      mv "$tmp" "$locale_file"
+      atomic_write "$locale_file" jq -s '.[0] * .[1]' "$locale_file" "$lang_overrides"
       echo "  Merged $(jq 'length' "$lang_overrides") override keys into ${lang}.json"
     fi
 
@@ -229,8 +243,7 @@ patch_i18n() {
     #
     #    Sentinels use private-use code points, which cannot appear in a
     #    translation, so shielding can never collide with real text.
-    tmp=$(mktemp)
-    jq --arg upstream "$UPSTREAM_NAME" --arg lower "$UPSTREAM_NAME_LOWER" \
+    atomic_write "$locale_file" jq --arg upstream "$UPSTREAM_NAME" --arg lower "$UPSTREAM_NAME_LOWER" \
        --arg name "$NAME" --argjson ids "$UPSTREAM_IDENTIFIERS_JSON" '
       def shield:   reduce range(0; $ids | length) as $i (.; split($ids[$i]) | join("\ue000\($i)\ue001"));
       def unshield: reduce range(0; $ids | length) as $i (.; split("\ue000\($i)\ue001") | join($ids[$i]));
@@ -240,9 +253,7 @@ patch_i18n() {
                 | split($lower) | join($name)
                 | unshield
            else . end)
-    ' "$locale_file" > "$tmp"
-    chmod 644 "$tmp"
-    mv "$tmp" "$locale_file"
+    ' "$locale_file"
   done
   echo "  Rebranded upstream-name leaks in non-English locales (translations preserved)"
 }
@@ -252,61 +263,62 @@ patch_i18n() {
 #
 patch_web() {
   echo "--- Patching web branding ---"
+  local name_sed repo_name_sed repo_url_sed deep_link_sed
+  name_sed=$(sed_escape "$NAME")
+  repo_name_sed=$(sed_escape "$REPO_NAME")
+  repo_url_sed=$(sed_escape "$REPO_URL")
+  deep_link_sed=$(sed_escape "$DEEP_LINK_SCHEME")
 
   # Page title in layout
-  sed -i "s/- Immich<\/title>/- ${NAME}<\/title>/g" \
+  sed -i "s|- Immich</title>|- ${name_sed}</title>|g" \
     "$REPO_ROOT/web/src/routes/+layout.svelte"
 
   # Local Omarchy layer: the pages that set their own title (the error pages, a shared link's page and its ended page)
-  sed -i "s/- Immich<\/title>/- ${NAME}<\/title>/g" \
+  sed -i "s|- Immich</title>|- ${name_sed}</title>|g" \
     "$REPO_ROOT/web/src/routes/ErrorLayout.svelte" \
     "$REPO_ROOT/web/src/lib/components/pages/SharedLinkErrorPage.svelte"
-  sed -i "s/ + ' - Immich';/ + ' - ${NAME}';/g" \
+  sed -i "s| + ' - Immich';| + ' - ${name_sed}';|g" \
     "$REPO_ROOT/web/src/lib/components/pages/SharedLinkPage.svelte"
 
   # Noscript fallback in app.html
-  sed -i "s/To use Immich,/To use ${NAME},/g" \
+  sed -i "s|To use Immich,|To use ${name_sed},|g" \
     "$REPO_ROOT/web/src/app.html"
 
   # manifest.json
   local manifest="$REPO_ROOT/web/static/manifest.json"
   if [[ -f "$manifest" ]]; then
-    local tmp
-    tmp=$(mktemp)
-    jq --arg name "$NAME" --arg short "$NAME_SHORT" --arg desc "$DESCRIPTION" \
+    atomic_write "$manifest" jq --arg name "$NAME" --arg short "$NAME_SHORT" --arg desc "$DESCRIPTION" \
       '.name = $name | .short_name = $short | .description = $desc' \
-      "$manifest" > "$tmp"
-    chmod 644 "$tmp"
-    mv "$tmp" "$manifest"
+      "$manifest"
     echo "  Patched manifest.json"
   fi
 
   # About modal — hardcoded product name
   local about_modal="$REPO_ROOT/web/src/lib/modals/ServerAboutModal.svelte"
   if [[ -f "$about_modal" ]]; then
-    sed -i "s/title=\"Immich\"/title=\"${NAME}\"/g" "$about_modal"
+    sed -i "s|title=\"Immich\"|title=\"${name_sed}\"|g" "$about_modal"
     echo "  Patched ServerAboutModal.svelte"
   fi
 
   # Server status — hardcoded repo check and release URL
   local server_status="$REPO_ROOT/web/src/lib/components/shared-components/side-bar/ServerStatus.svelte"
   if [[ -f "$server_status" ]]; then
-    sed -i "s|info\.repository === 'immich-app/immich'|info.repository === '${REPO_NAME}'|g" "$server_status"
-    sed -i "s|https://github\.com/immich-app/immich/releases/tag/|${REPO_URL}/releases/tag/|g" "$server_status"
+    sed -i "s|info\.repository === 'immich-app/immich'|info.repository === '${repo_name_sed}'|g" "$server_status"
+    sed -i "s|https://github\.com/immich-app/immich/releases/tag/|${repo_url_sed}/releases/tag/|g" "$server_status"
     echo "  Patched server-status.svelte"
   fi
 
   # Version announcement modal — hardcoded "latest releases" link in major/minor update popup
   local version_modal="$REPO_ROOT/web/src/lib/modals/VersionAnnouncementModal.svelte"
   if [[ -f "$version_modal" ]]; then
-    sed -i "s|https://github\.com/immich-app/immich/releases/latest|${REPO_URL}/releases/latest|g" "$version_modal"
+    sed -i "s|https://github\.com/immich-app/immich/releases/latest|${repo_url_sed}/releases/latest|g" "$version_modal"
     echo "  Patched VersionAnnouncementModal.svelte"
   fi
 
   # Error layout — hardcoded "releases" link on the error page
   local error_layout="$REPO_ROOT/web/src/routes/ErrorLayout.svelte"
   if [[ -f "$error_layout" ]]; then
-    sed -i "s|https://github\.com/immich-app/immich/releases|${REPO_URL}/releases|g" "$error_layout"
+    sed -i "s|https://github\.com/immich-app/immich/releases|${repo_url_sed}/releases|g" "$error_layout"
     echo "  Patched ErrorLayout.svelte"
   fi
 
@@ -316,31 +328,29 @@ patch_web() {
   # advisories Contact) can't leak an upstream URL past verify-branding.
   local security_txt="$REPO_ROOT/web/static/.well-known/security.txt"
   if [[ -f "$security_txt" ]]; then
-    sed -i "s|https://github\.com/immich-app/immich|${REPO_URL}|g" "$security_txt"
-    sed -i "s|running an Immich instance|running a ${NAME} instance|g" "$security_txt"
-    sed -i "s|Immich-related security problems should be reported to the Immich security team|${NAME}-related security problems should be reported to the ${NAME} security team|g" "$security_txt"
+    sed -i "s|https://github\.com/immich-app/immich|${repo_url_sed}|g" "$security_txt"
+    sed -i "s|running an Immich instance|running a ${name_sed} instance|g" "$security_txt"
+    sed -i "s|Immich-related security problems should be reported to the Immich security team|${name_sed}-related security problems should be reported to the ${name_sed} security team|g" "$security_txt"
     echo "  Patched security.txt"
   fi
 
   # Open-in-app deep-link scheme — rewrite immich:// to ${DEEP_LINK_SCHEME}://
   local open_in_app="$REPO_ROOT/web/src/lib/utils/open-in-app.ts"
   if [[ -f "$open_in_app" ]]; then
-    sed -i "s|immich://|${DEEP_LINK_SCHEME}://|g" "$open_in_app"
+    sed -i "s|immich://|${deep_link_sed}://|g" "$open_in_app"
     echo "  Patched open-in-app.ts"
   fi
 
   # OpenAPI spec
   local openapi="$REPO_ROOT/open-api/immich-openapi-specs.json"
   if [[ -f "$openapi" ]]; then
-    local tmp
-    tmp=$(mktemp)
-    jq --arg name "$NAME" --arg desc "${NAME} API" \
+    atomic_write "$openapi" jq --arg name "$NAME" --arg desc "${NAME} API" \
       '.info.title = $name | .info.description = $desc' \
-      "$openapi" > "$tmp"
-    chmod 644 "$tmp"
-    mv "$tmp" "$openapi"
-    # Replace remaining user-facing "Immich" in API descriptions
-    sed -i "s/Immich/${NAME}/g" "$openapi"
+      "$openapi"
+    # Replace remaining user-facing "Immich" in API descriptions. Whole words only:
+    # schema names and operationIds such as ImmichStateDto must keep the source text,
+    # or the Dart generator rejects the spec (a space is not allowed in a schema name).
+    sed -i "s|\bImmich\b|${name_sed}|g" "$openapi"
     echo "  Patched OpenAPI spec"
   fi
 }
@@ -357,6 +367,10 @@ patch_app_download_modal() {
   local modal="$REPO_ROOT/web/src/lib/modals/AppDownloadModal.svelte"
   [[ -f "$modal" ]] || return 0
 
+  local play_store_sed app_store_sed
+  play_store_sed=$(sed_escape "$PLAY_STORE_URL")
+  app_store_sed=$(sed_escape "$APP_STORE_URL")
+
   # Repoint the Play Store + App Store badges to the Noodle Gallery apps.
   #
   # Upstream #30527 moved these hrefs off literal URLs onto `Constants.Get.*`
@@ -365,10 +379,10 @@ patch_app_download_modal() {
   # first, and keep the literal-URL rewrites so the patch still works if
   # upstream ever moves back — matching neither form is a silent no-op that
   # ships Immich store links, which is what test-app-download-branding.sh guards.
-  sed -i "s|{Constants\.Get\.Android}|\"${PLAY_STORE_URL}\"|g" "$modal"
-  sed -i "s|{Constants\.Get\.iOS}|\"${APP_STORE_URL}\"|g" "$modal"
-  sed -i "s|https://play\.google\.com/store/apps/details?id=app\.alextran\.immich|${PLAY_STORE_URL}|g" "$modal"
-  sed -i "s|https://apps\.apple\.com/us/app/immich/id1613945652|${APP_STORE_URL}|g" "$modal"
+  sed -i "s|{Constants\.Get\.Android}|\"${play_store_sed}\"|g" "$modal"
+  sed -i "s|{Constants\.Get\.iOS}|\"${app_store_sed}\"|g" "$modal"
+  sed -i "s|https://play\.google\.com/store/apps/details?id=app\.alextran\.immich|${play_store_sed}|g" "$modal"
+  sed -i "s|https://apps\.apple\.com/us/app/immich/id1613945652|${app_store_sed}|g" "$modal"
 
   # Replace the F-Droid badge (no Noodle F-Droid app) with a GitHub releases
   # link. Mirrors patch_help_modal's awk block-rewrite: swap the element carrying
@@ -380,9 +394,7 @@ patch_app_download_modal() {
   # block ran on past the Button to the NEXT </a> -- the Play Store anchor's --
   # and swallowed that badge, shipping a branded modal with no Play Store link.
   # The assertion at the end of this function is the backstop if it drifts again.
-  local tmp
-  tmp=$(mktemp)
-  awk -v url="$REPO_RELEASES_URL" '
+  atomic_write "$modal" awk -v url="$REPO_RELEASES_URL" '
     /id="fdroid-link"/ { skip = 1 }
     skip && (/<\/a>/ || /<\/Button>/) {
       skip = 0
@@ -399,9 +411,7 @@ patch_app_download_modal() {
     }
     skip { next }
     { print }
-  ' "$modal" > "$tmp"
-  chmod 644 "$tmp"
-  mv "$tmp" "$modal"
+  ' "$modal"
 
   # Drop the imports the rewrites above just made dead, so the branded build stays
   # lint-clean under its zero-warning policy. Each is guarded on the symbol no
@@ -444,6 +454,69 @@ patch_app_download_modal() {
 }
 
 #
+# --- Loading spinner ---
+#
+# Source keeps upstream's `import { LoadingSpinner } from '@immich/ui'` so these files stay
+# byte-identical to upstream on that line; the branded build swaps it for the Gallery spinner
+# (`/gallery-loader.svg`). Fork-only files import the branded spinner directly and are not listed.
+# A listed file that no longer has the import fails the build: upstream moved or rewrote it.
+BRANDED_SPINNER_FILES=(
+  'lib/components/asset-viewer/ActivityViewer.svelte'
+  'lib/components/asset-viewer/DetailPanel.svelte'
+  'lib/components/asset-viewer/ImagePanoramaViewer.svelte'
+  'lib/components/asset-viewer/VideoNativeViewer.svelte'
+  'lib/components/asset-viewer/VideoPanoramaViewer.svelte'
+  'lib/components/asset-viewer/VideoRemoteViewer.svelte'
+  'lib/components/assets/thumbnail/VideoThumbnail.svelte'
+  'lib/components/faces-page/AssignFaceSidePanel.svelte'
+  'lib/components/faces-page/PersonSidePanel.svelte'
+  'lib/elements/SearchBar.svelte'
+  'lib/modals/AddUsersModal.svelte'
+  'lib/modals/MapModal.svelte'
+  'lib/modals/PartnerSelectionModal.svelte'
+  'lib/gallery/asset-viewer/PeoplePickerModal.svelte'
+  'routes/(user)/map/[[photos=photos]]/[[assetId=id]]/+page.svelte'
+  'routes/(user)/memories/+page.svelte'
+  'routes/(user)/search/[[photos=photos]]/[[assetId=id]]/+page.svelte'
+  'routes/(user)/user-settings/OAuthSettings.svelte'
+  'routes/(user)/utilities/geolocation/+page.svelte'
+  'routes/admin/queues/[name]/QueueGraph.svelte'
+)
+
+patch_loading_spinner() {
+  echo "--- Patching loading spinner ---"
+  local ui_import="^[[:space:]]*import \{[^}]*[{ ,]LoadingSpinner[ ,}][^}]*\} from '@immich/ui';$"
+  local branded="import LoadingSpinner from '#lib/components/shared-components/LoadingSpinner.svelte';"
+  local rel file
+  for rel in "${BRANDED_SPINNER_FILES[@]}"; do
+    file="$REPO_ROOT/web/src/$rel"
+    # Already swapped by an earlier run: nothing to do.
+    if [[ -f "$file" ]] && ! grep -qE "$ui_import" "$file" && grep -qF "$branded" "$file"; then
+      continue
+    fi
+    if [[ ! -f "$file" ]] || ! grep -qE "$ui_import" "$file"; then
+      echo "  ERROR: web/src/$rel no longer imports LoadingSpinner from @immich/ui." >&2
+      echo "  Upstream moved or rewrote it: update BRANDED_SPINNER_FILES in apply-branding.sh." >&2
+      return 1
+    fi
+    # `{ LoadingSpinner }` alone becomes the branded import; otherwise drop the name and add the import below.
+    # `|` delimits: the branded import contains `#`.
+    sed -i -E "\|$ui_import|{
+      s|^([[:space:]]*)import \{ LoadingSpinner \} from '@immich/ui';\$|\1$branded|
+      t
+      s|([{ ])LoadingSpinner, |\1|
+      s|, LoadingSpinner \}| }|
+      a\\  $branded
+    }" "$file"
+    if grep -qE "$ui_import" "$file"; then
+      echo "  ERROR: could not rewrite the LoadingSpinner import in web/src/$rel" >&2
+      return 1
+    fi
+  done
+  echo "  Swapped LoadingSpinner in ${#BRANDED_SPINNER_FILES[@]} files"
+}
+
+#
 # --- Emails ---
 #
 # The notification/email templates (server/src/emails) hardcode upstream Immich
@@ -460,47 +533,53 @@ patch_emails() {
   local welcome_email="$emails/welcome.email.tsx"
   local notification="$REPO_ROOT/server/src/services/notification.service.ts"
   local notification_admin="$REPO_ROOT/server/src/services/notification-admin.service.ts"
+  local name_sed email_asset_sed play_store_sed app_store_sed repo_url_sed
+  name_sed=$(sed_escape "$NAME")
+  email_asset_sed=$(sed_escape "$EMAIL_ASSET_BASE_URL")
+  play_store_sed=$(sed_escape "$PLAY_STORE_URL")
+  app_store_sed=$(sed_escape "$APP_STORE_URL")
+  repo_url_sed=$(sed_escape "$REPO_URL")
 
   # Shared layout — brand logo image + alt text
   if [[ -f "$layout" ]]; then
-    sed -i "s|https://immich\.app/img/immich-logo-inline-light\.png|${EMAIL_ASSET_BASE_URL}/immich-logo-inline-light.png|g" "$layout"
-    sed -i "s|alt=\"Immich\"|alt=\"${NAME}\"|g" "$layout"
+    sed -i "s|https://immich\.app/img/immich-logo-inline-light\.png|${email_asset_sed}/immich-logo-inline-light.png|g" "$layout"
+    sed -i "s|alt=\"Immich\"|alt=\"${name_sed}\"|g" "$layout"
     echo "  Patched immich.layout.tsx"
   fi
 
   # Footer — store badges (link + image) and the project credit line
   if [[ -f "$footer" ]]; then
-    sed -i "s|https://play\.google\.com/store/apps/details?id=app\.alextran\.immich|${PLAY_STORE_URL}|g" "$footer"
-    sed -i "s|https://immich\.app/img/google-play-badge\.png|${EMAIL_ASSET_BASE_URL}/google-play-badge.png|g" "$footer"
-    sed -i "s|https://apps\.apple\.com/sg/app/immich/id1613945652|${APP_STORE_URL}|g" "$footer"
-    sed -i "s|https://immich\.app/img/ios-app-store-badge\.png|${EMAIL_ASSET_BASE_URL}/ios-app-store-badge.png|g" "$footer"
-    sed -i "s|<Link href=\"https://immich\.app\">Immich</Link>|<Link href=\"${REPO_URL}\">${NAME}</Link>|g" "$footer"
+    sed -i "s|https://play\.google\.com/store/apps/details?id=app\.alextran\.immich|${play_store_sed}|g" "$footer"
+    sed -i "s|https://immich\.app/img/google-play-badge\.png|${email_asset_sed}/google-play-badge.png|g" "$footer"
+    sed -i "s|https://apps\.apple\.com/sg/app/immich/id1613945652|${app_store_sed}|g" "$footer"
+    sed -i "s|https://immich\.app/img/ios-app-store-badge\.png|${email_asset_sed}/ios-app-store-badge.png|g" "$footer"
+    sed -i "s|<Link href=\"https://immich\.app\">Immich</Link>|<Link href=\"${repo_url_sed}\">${name_sed}</Link>|g" "$footer"
     echo "  Patched footer.template.tsx"
   fi
 
   # Test email — preview + body copy
   if [[ -f "$test_email" ]]; then
-    sed -i "s|This is a test email from Immich\.|This is a test email from ${NAME}.|g" "$test_email"
-    sed -i "s|This is a test email from your Immich Instance!|This is a test email from your ${NAME} Instance!|g" "$test_email"
+    sed -i "s|This is a test email from Immich\.|This is a test email from ${name_sed}.|g" "$test_email"
+    sed -i "s|This is a test email from your Immich Instance!|This is a test email from your ${name_sed} Instance!|g" "$test_email"
     echo "  Patched test.email.tsx"
   fi
 
   # Welcome email — preview copy
   if [[ -f "$welcome_email" ]]; then
-    sed -i "s|You have been invited to a new Immich instance\.|You have been invited to a new ${NAME} instance.|g" "$welcome_email"
+    sed -i "s|You have been invited to a new Immich instance\.|You have been invited to a new ${name_sed} instance.|g" "$welcome_email"
     echo "  Patched welcome.email.tsx"
   fi
 
   # Notification service — default email subject lines
   if [[ -f "$notification" ]]; then
-    sed -i "s|subject: 'Test email from Immich'|subject: 'Test email from ${NAME}'|g" "$notification"
-    sed -i "s|subject: 'Welcome to Immich'|subject: 'Welcome to ${NAME}'|g" "$notification"
+    sed -i "s|subject: 'Test email from Immich'|subject: 'Test email from ${name_sed}'|g" "$notification"
+    sed -i "s|subject: 'Welcome to Immich'|subject: 'Welcome to ${name_sed}'|g" "$notification"
     echo "  Patched notification.service.ts subjects"
   fi
 
   # Admin notification service — "Send test email" subject
   if [[ -f "$notification_admin" ]]; then
-    sed -i "s|subject: 'Test email from Immich'|subject: 'Test email from ${NAME}'|g" "$notification_admin"
+    sed -i "s|subject: 'Test email from Immich'|subject: 'Test email from ${name_sed}'|g" "$notification_admin"
     echo "  Patched notification-admin.service.ts subject"
   fi
 }
@@ -511,24 +590,28 @@ patch_emails() {
 patch_help_modal() {
   echo "--- Patching help modal URLs ---"
   local help_modal="$REPO_ROOT/web/src/lib/modals/HelpAndFeedbackModal.svelte"
+  local route_file="$REPO_ROOT/web/src/lib/route.ts"
+  local repo_docs_sed repo_issues_sed repo_releases_sed repo_url_sed
+  repo_docs_sed=$(sed_escape "$REPO_DOCS_URL")
+  repo_issues_sed=$(sed_escape "$REPO_ISSUES_URL")
+  repo_releases_sed=$(sed_escape "$REPO_RELEASES_URL")
+  repo_url_sed=$(sed_escape "$REPO_URL")
 
-  # Replace docs URL (backtick template literal → plain string)
-  # Matching literal ${info.version} in Svelte template, not a shell variable
-  # shellcheck disable=SC2016
-  sed -i 's|`https://docs\.\${info\.version}\.archive\.immich\.app/overview/introduction`|'"'${REPO_DOCS_URL}'"'|g' "$help_modal"
+  # Docs URL: since immich-32976 the modal renders ExternalRoute.docs() from route.ts, not a literal.
+  sed -i "s|'https://docs\.immich\.app/overview/quick-start'|'${repo_docs_sed}'|g" "$route_file"
 
   # Replace bugs/issues URL (only appears once, outside upstream section)
-  sed -i "s|https://github\.com/immich-app/immich/issues/new/choose|${REPO_ISSUES_URL}|g" "$help_modal"
+  sed -i "s|https://github\.com/immich-app/immich/issues/new/choose|${repo_issues_sed}|g" "$help_modal"
+
+  # "Latest version" link (immich-32976). Must run before the source-URL rewrite below, whose
+  # pattern is a prefix of this URL.
+  sed -i "s|https://github\.com/immich-app/immich/releases|${repo_releases_sed}|g" "$help_modal"
 
   # Replace primary source URL (with trailing slash — upstream section has no trailing slash)
-  sed -i "s|https://github\.com/immich-app/immich/|${REPO_URL}|" "$help_modal"
+  sed -i "s|https://github\.com/immich-app/immich/|${repo_url_sed}|" "$help_modal"
 
   # Remove Discord link from primary section (outside BRANDING:UPSTREAM markers)
-  local tmp
-  tmp=$(mktemp)
-  awk 'BEGIN{u=0} /BRANDING:UPSTREAM_START/{u=1} /BRANDING:UPSTREAM_END/{u=0; print; next} u==0 && /discord\.immich\.app/{next} {print}' "$help_modal" > "$tmp"
-  chmod 644 "$tmp"
-  mv "$tmp" "$help_modal"
+  atomic_write "$help_modal" awk 'BEGIN{u=0} /BRANDING:UPSTREAM_START/{u=1} /BRANDING:UPSTREAM_END/{u=0; print; next} u==0 && /discord\.immich\.app/{next} {print}' "$help_modal"
 
   echo "  Patched HelpAndFeedbackModal.svelte"
 }
@@ -561,10 +644,16 @@ patch_assets() {
     "$REPO_ROOT/web/static/apple-icon-180.png" \
     "$REPO_ROOT/docs/static/img/favicon.png"
 
-  # Sized favicons (generated from favicon.png if convert is available)
-  if command -v convert &>/dev/null && [[ -f "$assets/favicon.png" ]]; then
+  # Sized favicons (generated from favicon.png if magick or convert is available)
+  local im_cmd=""
+  if command -v magick &>/dev/null; then
+    im_cmd=magick
+  elif command -v convert &>/dev/null; then
+    im_cmd=convert
+  fi
+  if [[ -n "$im_cmd" && -f "$assets/favicon.png" ]]; then
     for size in 16 32 48 96 144; do
-      convert "$assets/favicon.png" -resize "${size}x${size}" \
+      "$im_cmd" "$assets/favicon.png" -resize "${size}x${size}" \
         "$REPO_ROOT/web/static/favicon-${size}.png"
     done
     echo "  Generated sized favicons"
@@ -655,12 +744,12 @@ patch_assets() {
     local dest="$1"
     local size="$2"
     if [[ -f "$android12_splash_src" ]]; then
-      if command -v convert &>/dev/null; then
-        convert "$android12_splash_src" -resize "${size}x${size}" "$dest"
-      elif command -v magick &>/dev/null; then
+      if command -v magick &>/dev/null; then
         magick "$android12_splash_src" -resize "${size}x${size}" "$dest"
+      elif command -v convert &>/dev/null; then
+        convert "$android12_splash_src" -resize "${size}x${size}" "$dest"
       else
-        echo "  ERROR: ImageMagick convert or magick is required to resize Android 12 splash assets"
+        echo "  ERROR: ImageMagick magick or convert is required to resize Android 12 splash assets"
         return 1
       fi
       echo "  $android12_splash_src -> $dest (${size}x${size})"
@@ -765,10 +854,12 @@ patch_oauth_callback() {
   local manifest="$REPO_ROOT/mobile/android/app/src/main/AndroidManifest.xml"
   local server_constants="$REPO_ROOT/server/src/constants.ts"
   local auth_settings="$REPO_ROOT/web/src/routes/admin/system-settings/AuthSettings.svelte"
+  local oauth_callback_sed
+  oauth_callback_sed=$(sed_escape "$OAUTH_CALLBACK")
 
   # The redirect URI the app asks the IdP to send the user back to.
   if [[ -f "$oauth_dart" ]]; then
-    sed -i "s|kOAuthCallbackUri = 'app\.immich:///oauth-callback'|kOAuthCallbackUri = '${OAUTH_CALLBACK}'|g" "$oauth_dart"
+    sed -i "s|kOAuthCallbackUri = 'app\.immich:///oauth-callback'|kOAuthCallbackUri = '${oauth_callback_sed}'|g" "$oauth_dart"
   fi
 
   # Register the branded scheme ALONGSIDE app.immich (idempotent, mirrors the deep-link block).
@@ -778,12 +869,12 @@ patch_oauth_callback() {
 
   # Where /api/oauth/mobile-redirect bounces the browser to. Must equal what the app sends.
   if [[ -f "$server_constants" ]]; then
-    sed -i "s|MOBILE_REDIRECT = 'app\.immich:///oauth-callback'|MOBILE_REDIRECT = '${OAUTH_CALLBACK}'|g" "$server_constants"
+    sed -i "s|MOBILE_REDIRECT = 'app\.immich:///oauth-callback'|MOBILE_REDIRECT = '${oauth_callback_sed}'|g" "$server_constants"
   fi
 
   # The callback URI admins copy into their IdP.
   if [[ -f "$auth_settings" ]]; then
-    sed -i "s|callback: 'app\.immich:///oauth-callback'|callback: '${OAUTH_CALLBACK}'|g" "$auth_settings"
+    sed -i "s|callback: 'app\.immich:///oauth-callback'|callback: '${oauth_callback_sed}'|g" "$auth_settings"
   fi
 
   echo "  Patched OAuth callback scheme (${OAUTH_CALLBACK})"
@@ -797,24 +888,27 @@ patch_android() {
 
   local build_gradle="$REPO_ROOT/mobile/android/app/build.gradle"
   local manifest="$REPO_ROOT/mobile/android/app/src/main/AndroidManifest.xml"
+  local bundle_id_sed name_sed
+  bundle_id_sed=$(sed_escape "$BUNDLE_ID")
+  name_sed=$(sed_escape "$NAME")
 
   # build.gradle — applicationId and namespace
-  sed -i "s/applicationId \"app\.alextran\.immich\"/applicationId \"${BUNDLE_ID}\"/g" "$build_gradle"
-  sed -i "s/namespace \"app\.alextran\.immich\"/namespace \"${BUNDLE_ID}\"/g" "$build_gradle"
+  sed -i "s|applicationId \"app\.alextran\.immich\"|applicationId \"${bundle_id_sed}\"|g" "$build_gradle"
+  sed -i "s|namespace \"app\.alextran\.immich\"|namespace \"${bundle_id_sed}\"|g" "$build_gradle"
 
   # build.gradle — app_name resValue (drives the Android app label; there is no
   # strings.xml entry for it). Two forms: the default build and the PR-numbered debug
   # variant, which interpolates ${prNumber} as a literal Groovy GString — escape the $
   # so bash doesn't try to expand it.
-  sed -i "s/resValue \"string\", \"app_name\", \"Immich\"/resValue \"string\", \"app_name\", \"${NAME}\"/g" "$build_gradle"
-  sed -i "s/resValue \"string\", \"app_name\", \"Immich PR \${prNumber}\"/resValue \"string\", \"app_name\", \"${NAME} PR \${prNumber}\"/g" "$build_gradle"
+  sed -i "s|resValue \"string\", \"app_name\", \"Immich\"|resValue \"string\", \"app_name\", \"${name_sed}\"|g" "$build_gradle"
+  sed -i "s|resValue \"string\", \"app_name\", \"Immich PR \${prNumber}\"|resValue \"string\", \"app_name\", \"${name_sed} PR \${prNumber}\"|g" "$build_gradle"
 
   # AndroidManifest.xml — app label
-  sed -i "s/android:label=\"Immich\"/android:label=\"${NAME}\"/g" "$manifest"
+  sed -i "s|android:label=\"Immich\"|android:label=\"${name_sed}\"|g" "$manifest"
 
   # AndroidManifest.xml — view-intent filter labels + comments (upstream #26109 gallery/viewer)
-  sed -i "s/android:label=\"View in Immich\"/android:label=\"View in ${NAME}\"/g" "$manifest"
-  sed -i "s/<!-- Allow Immich to act as/<!-- Allow ${NAME} to act as/g" "$manifest"
+  sed -i "s|android:label=\"View in Immich\"|android:label=\"View in ${name_sed}\"|g" "$manifest"
+  sed -i "s|<!-- Allow Immich to act as|<!-- Allow ${name_sed} to act as|g" "$manifest"
 
   # AndroidManifest.xml — register branded deep link scheme alongside immich:// (additive, idempotent)
   if ! grep -q "android:scheme=\"${DEEP_LINK_SCHEME}\"" "$manifest"; then
@@ -825,7 +919,7 @@ patch_android() {
   sed -i "s|android:host=\"my\.immich\.app\"|android:host=\"my.noodle.gallery\"|g" "$manifest"
 
   # AndroidManifest.xml — share intent labels
-  sed -i "s/Upload to Immich/Upload to ${NAME}/g" "$manifest"
+  sed -i "s|Upload to Immich|Upload to ${name_sed}|g" "$manifest"
 
   echo "  Patched build.gradle and AndroidManifest.xml"
 }
@@ -838,6 +932,14 @@ patch_ios() {
 
   local pbxproj="$REPO_ROOT/mobile/ios/Runner.xcodeproj/project.pbxproj"
   local info_plist="$REPO_ROOT/mobile/ios/Runner/Info.plist"
+  local bundle_id_sed shared_group_sed apple_team_sed name_sed name_slug_sed deep_link_sed bg_task_sed
+  bundle_id_sed=$(sed_escape "$BUNDLE_ID")
+  shared_group_sed=$(sed_escape "$SHARED_GROUP")
+  apple_team_sed=$(sed_escape "${APPLE_TEAM_ID:-}")
+  name_sed=$(sed_escape "$NAME")
+  name_slug_sed=$(sed_escape "$NAME_SLUG")
+  deep_link_sed=$(sed_escape "$DEEP_LINK_SCHEME")
+  bg_task_sed=$(sed_escape "$BG_TASK_PREFIX")
 
   # Signing.xcconfig — bundle identifiers, development team, and shared app group.
   #
@@ -854,38 +956,55 @@ patch_ios() {
   #   GROUP → shared app group (release; .debug / .profile appended for dev schemes)
   local signing_xcconfig="$REPO_ROOT/mobile/ios/Signing.xcconfig"
   if [[ -f "$signing_xcconfig" ]]; then
-    sed -i "s|^IMMICH_BUNDLE_ID_PROD = .*|IMMICH_BUNDLE_ID_PROD = ${BUNDLE_ID}|" "$signing_xcconfig"
-    sed -i "s|^IMMICH_BUNDLE_ID_DEV = .*|IMMICH_BUNDLE_ID_DEV = ${BUNDLE_ID}|" "$signing_xcconfig"
-    sed -i "s|^IMMICH_GROUP_ID = .*|IMMICH_GROUP_ID = ${SHARED_GROUP}|" "$signing_xcconfig"
+    sed -i "s|^IMMICH_BUNDLE_ID_PROD = .*|IMMICH_BUNDLE_ID_PROD = ${bundle_id_sed}|" "$signing_xcconfig"
+    sed -i "s|^IMMICH_BUNDLE_ID_DEV = .*|IMMICH_BUNDLE_ID_DEV = ${bundle_id_sed}|" "$signing_xcconfig"
+    sed -i "s|^IMMICH_GROUP_ID = .*|IMMICH_GROUP_ID = ${shared_group_sed}|" "$signing_xcconfig"
     if [[ -n "${APPLE_TEAM_ID:-}" && "$APPLE_TEAM_ID" != "null" ]]; then
-      sed -i "s|^IMMICH_TEAM_ID = .*|IMMICH_TEAM_ID = ${APPLE_TEAM_ID}|" "$signing_xcconfig"
+      sed -i "s|^IMMICH_TEAM_ID = .*|IMMICH_TEAM_ID = ${apple_team_sed}|" "$signing_xcconfig"
     fi
     echo "  Patched Signing.xcconfig (bundle id / team / app group)"
   fi
 
   # project.pbxproj — product names (#29077 left these hardcoded)
-  sed -i "s/PRODUCT_NAME = \"Immich-Debug\"/PRODUCT_NAME = \"${NAME}-Debug\"/g" "$pbxproj"
-  sed -i "s/PRODUCT_NAME = \"Immich-Profile\"/PRODUCT_NAME = \"${NAME}-Profile\"/g" "$pbxproj"
-  sed -i "s/PRODUCT_NAME = Immich/PRODUCT_NAME = \"${NAME}\"/g" "$pbxproj"
+  sed -i "s|PRODUCT_NAME = \"Immich-Debug\"|PRODUCT_NAME = \"${name_sed}-Debug\"|g" "$pbxproj"
+  sed -i "s|PRODUCT_NAME = \"Immich-Profile\"|PRODUCT_NAME = \"${name_sed}-Profile\"|g" "$pbxproj"
+  sed -i "s|PRODUCT_NAME = Immich|PRODUCT_NAME = \"${name_sed}\"|g" "$pbxproj"
 
   # Info.plist — bundle name
-  sed -i "s|<string>immich_mobile</string>|<string>${NAME_SLUG}</string>|g" "$info_plist"
+  sed -i "s|<string>immich_mobile</string>|<string>${name_slug_sed}</string>|g" "$info_plist"
 
-  # Info.plist — register branded URL scheme alongside immich:// (additive, idempotent)
-  # The CFBundleURLSchemes <string>immich</string> entry sits at 4-tab indent inside
-  # CFBundleURLTypes; CFBundleName (also <string>${NAME_SLUG}</string>) is at 1-tab indent,
-  # so we anchor the idempotency check to the 4-tab prefix to avoid a false-positive when
-  # NAME_SLUG happens to equal DEEP_LINK_SCHEME. Use $'\t' ANSI-C quoting for literal
-  # tabs — BSD grep (macOS) lacks -P.
-  local indent=$'\t\t\t\t'
-  if ! grep -q "^${indent}<string>${DEEP_LINK_SCHEME}</string>" "$info_plist"; then
-    sed -i $'/\t\t\t\t<string>immich<\\/string>/a\\\n\t\t\t\t<string>'"${DEEP_LINK_SCHEME}"$'<\\/string>' "$info_plist"
+  # Info.plist stays byte-identical to upstream in source. Every edit below matches on content,
+  # never on indentation, so upstream re-serializing the file (tabs or spaces) cannot break it.
+
+  # Info.plist — register branded URL scheme alongside immich:// (additive, idempotent).
+  # Inserted on the line after the CFBundleURLSchemes <string>immich</string>, with its indent,
+  # unless that next line already is the branded scheme. Checking the neighbour rather than
+  # "the scheme appears anywhere" matters: CFBundleName becomes <string>${NAME_SLUG}</string>,
+  # which equals the scheme when NAME_SLUG == DEEP_LINK_SCHEME.
+  sed -i -E "/^[[:space:]]*<string>immich<\/string>\$/{N;/\n[[:space:]]*<string>${DEEP_LINK_SCHEME}<\/string>\$/!s|^([[:space:]]*)<string>immich</string>\n|&\1<string>${deep_link_sed}</string>\n|}" "$info_plist"
+
+  # Info.plist — permission prompts (config.json mobile.ios_usage_descriptions). Replaces the
+  # <string> after each <key>; upstream wraps some over several lines, which the N loop joins
+  # (GNU sed's `.` spans the joined newlines).
+  local usage_key usage_text
+  while IFS=$'\t' read -r usage_key usage_text; do
+    usage_text=$(sed_escape "$usage_text")
+    sed -i "/<key>${usage_key}<\/key>/{n;:a;/<\/string>/!{N;ba};s|<string>.*</string>|<string>${usage_text}</string>|}" "$info_plist"
+  done < <(jq -r '.mobile.ios_usage_descriptions | to_entries[] | "\(.key)\t\(.value)"' "$CONFIG")
+
+  # Info.plist — version. Upstream hardcodes its own; the release lanes restamp it via fastlane.
+  if [[ -n "${FORK_VERSION:-}" ]]; then
+    local fork_version_sed build_number_sed
+    fork_version_sed=$(sed_escape "$FORK_VERSION")
+    build_number_sed=$(sed_escape "${BUILD_NUMBER:-1}")
+    sed -i "/<key>CFBundleShortVersionString<\/key>/{n;s|<string>[^<]*</string>|<string>${fork_version_sed}</string>|}" "$info_plist"
+    sed -i "/<key>CFBundleVersion<\/key>/{n;s|<string>[^<]*</string>|<string>${build_number_sed}</string>|}" "$info_plist"
   fi
 
   # Info.plist — background task identifiers
-  sed -i "s/app\.alextran\.immich\.background/${BG_TASK_PREFIX}/g" "$info_plist"
-  sed -i "s/app\.alextran\.immich\.backgroundFetch/${BUNDLE_ID}.backgroundFetch/g" "$info_plist"
-  sed -i "s/app\.alextran\.immich\.backgroundProcessing/${BUNDLE_ID}.backgroundProcessing/g" "$info_plist"
+  sed -i "s|app\.alextran\.immich\.background|${bg_task_sed}|g" "$info_plist"
+  sed -i "s|app\.alextran\.immich\.backgroundFetch|${bundle_id_sed}.backgroundFetch|g" "$info_plist"
+  sed -i "s|app\.alextran\.immich\.backgroundProcessing|${bundle_id_sed}.backgroundProcessing|g" "$info_plist"
 
   # Shared app group is branded via IMMICH_GROUP_ID in Signing.xcconfig above (#29077):
   # project.pbxproj's CUSTOM_GROUP_ID and the entitlements' $(CUSTOM_GROUP_ID) both derive
@@ -895,16 +1014,16 @@ patch_ios() {
   # Fastlane — Appfile
   local appfile="$REPO_ROOT/mobile/ios/fastlane/Appfile"
   if [[ -f "$appfile" ]]; then
-    sed -i "s/app_identifier \"app\.alextran\.immich\"/app_identifier \"${BUNDLE_ID}\"/g" "$appfile"
+    sed -i "s|app_identifier \"app\.alextran\.immich\"|app_identifier \"${bundle_id_sed}\"|g" "$appfile"
     sed -i "/apple_id/d" "$appfile"
   fi
 
   # Fastlane — Fastfile constants
   local fastfile="$REPO_ROOT/mobile/ios/fastlane/Fastfile"
   if [[ -f "$fastfile" ]]; then
-    sed -i "s/TEAM_ID = \"2F67MQ8R79\"/TEAM_ID = ENV[\"FASTLANE_TEAM_ID\"] || \"${APPLE_TEAM_ID}\"/g" "$fastfile"
-    sed -i "s/CODE_SIGN_IDENTITY = \"Apple Distribution: Hau Tran (#{TEAM_ID})\"/CODE_SIGN_IDENTITY = \"Apple Distribution: David Pierre Marais (#{TEAM_ID})\"/g" "$fastfile"
-    sed -i "s/BASE_BUNDLE_ID = \"app\.alextran\.immich\"/BASE_BUNDLE_ID = \"${BUNDLE_ID}\"/g" "$fastfile"
+    sed -i "s|TEAM_ID = \"2F67MQ8R79\"|TEAM_ID = ENV[\"FASTLANE_TEAM_ID\"] \|\| \"${apple_team_sed}\"|g" "$fastfile"
+    sed -i "s|CODE_SIGN_IDENTITY = \"Apple Distribution: Hau Tran (#{TEAM_ID})\"|CODE_SIGN_IDENTITY = \"Apple Distribution: David Pierre Marais (#{TEAM_ID})\"|g" "$fastfile"
+    sed -i "s|BASE_BUNDLE_ID = \"app\.alextran\.immich\"|BASE_BUNDLE_ID = \"${bundle_id_sed}\"|g" "$fastfile"
   fi
 
   echo "  Patched project.pbxproj, Info.plist, entitlements, Swift sources, and Fastlane"
@@ -917,15 +1036,20 @@ patch_docker() {
   echo "--- Patching Docker configs ---"
 
   local compose_dir="$REPO_ROOT/docker"
+  local docker_registry_sed docker_server_sed docker_ml_sed repo_name_sed
+  docker_registry_sed=$(sed_escape "$DOCKER_REGISTRY")
+  docker_server_sed=$(sed_escape "$DOCKER_SERVER_IMAGE")
+  docker_ml_sed=$(sed_escape "$DOCKER_ML_IMAGE")
+  repo_name_sed=$(sed_escape "$REPO_NAME")
   for f in "$compose_dir"/docker-compose*.yml; do
     if [[ -f "$f" ]]; then
       # Replace upstream image references
-      sed -i "s|ghcr\.io/immich-app/immich-server|${DOCKER_REGISTRY}/${DOCKER_SERVER_IMAGE}|g" "$f"
-      sed -i "s|ghcr\.io/immich-app/immich-machine-learning|${DOCKER_REGISTRY}/${DOCKER_ML_IMAGE}|g" "$f"
+      sed -i "s|ghcr\.io/immich-app/immich-server|${docker_registry_sed}/${docker_server_sed}|g" "$f"
+      sed -i "s|ghcr\.io/immich-app/immich-machine-learning|${docker_registry_sed}/${docker_ml_sed}|g" "$f"
       # Package page first: the generic repo rewrite below would keep the upstream package name.
-      sed -i "s|immich-app/immich/pkgs/container/immich-server|${REPO_NAME}/pkgs/container/${DOCKER_SERVER_IMAGE}|g" "$f"
+      sed -i "s|immich-app/immich/pkgs/container/immich-server|${repo_name_sed}/pkgs/container/${docker_server_sed}|g" "$f"
       # Replace upstream repo references in environment variables
-      sed -i "s|immich-app/immich|${REPO_NAME}|g" "$f"
+      sed -i "s|immich-app/immich|${repo_name_sed}|g" "$f"
       echo "  Patched $(basename "$f")"
     fi
   done
@@ -951,13 +1075,9 @@ patch_cli() {
 
   local cli_pkg="$REPO_ROOT/packages/cli/package.json"
   if [[ -f "$cli_pkg" ]]; then
-    local tmp
-    tmp=$(mktemp)
-    jq --arg bin "$CLI_BIN_NAME" \
+    atomic_write "$cli_pkg" jq --arg bin "$CLI_BIN_NAME" \
       '.bin = { ($bin): "./bin/immich" } | .description = "Command Line Interface (CLI) for Noodle Gallery"' \
-      "$cli_pkg" > "$tmp"
-    chmod 644 "$tmp"
-    mv "$tmp" "$cli_pkg"
+      "$cli_pkg"
     echo "  Patched cli/package.json bin name"
   fi
 }
@@ -970,10 +1090,14 @@ patch_docs() {
 
   local docusaurus="$REPO_ROOT/docs/docusaurus.config.js"
   if [[ -f "$docusaurus" ]]; then
-    sed -i "s/title: 'Immich'/title: '${NAME}'/g" "$docusaurus"
-    sed -i "s|url: 'https://docs\.immich\.app'|url: '${DOCS_URL}'|g" "$docusaurus"
-    # Replace remaining user-facing "Immich" references (navbar, footer, etc.)
-    sed -i "s/Immich/${NAME}/g" "$docusaurus"
+    local name_sed docs_url_sed
+    name_sed=$(sed_escape "$NAME")
+    docs_url_sed=$(sed_escape "$DOCS_URL")
+    sed -i "s|title: 'Immich'|title: '${name_sed}'|g" "$docusaurus"
+    sed -i "s|url: 'https://docs\.immich\.app'|url: '${docs_url_sed}'|g" "$docusaurus"
+    sed -i "s|alt: 'Immich Logo'|alt: '${name_sed} Logo'|g" "$docusaurus"
+    # Preserve AGPL upstream attribution ("fork of Immich", Upstream footer links,
+    # and upstream URLs) rather than running a blanket s/Immich/.../g rewrite.
     echo "  Patched docusaurus.config.js"
   fi
 }
@@ -984,16 +1108,21 @@ patch_docs() {
 patch_dockerfiles() {
   echo "--- Patching Dockerfiles ---"
 
+  local repo_name_sed repo_url_sed docker_server_sed docker_ml_sed
+  repo_name_sed=$(sed_escape "$REPO_NAME")
+  repo_url_sed=$(sed_escape "$REPO_URL")
+  docker_server_sed=$(sed_escape "$DOCKER_SERVER_IMAGE")
+  docker_ml_sed=$(sed_escape "$DOCKER_ML_IMAGE")
   for dockerfile in "$REPO_ROOT/server/Dockerfile" "$REPO_ROOT/machine-learning/Dockerfile"; do
     if [[ -f "$dockerfile" ]]; then
-      sed -i "s|immich-app/immich/actions/runs|${REPO_NAME}/actions/runs|g" "$dockerfile"
+      sed -i "s|immich-app/immich/actions/runs|${repo_name_sed}/actions/runs|g" "$dockerfile"
       # Package pages first: the generic repo rewrite below would keep the upstream package names.
-      sed -i "s|immich-app/immich/pkgs/container/immich-server|${REPO_NAME}/pkgs/container/${DOCKER_SERVER_IMAGE}|g" "$dockerfile"
-      sed -i "s|immich-app/immich/pkgs/container/immich-machine-learning|${REPO_NAME}/pkgs/container/${DOCKER_ML_IMAGE}|g" "$dockerfile"
-      sed -i "s|immich-app/immich/pkgs/container|${REPO_NAME}/pkgs/container|g" "$dockerfile"
-      sed -i "s|ENV IMMICH_REPOSITORY=immich-app/immich|ENV IMMICH_REPOSITORY=${REPO_NAME}|g" "$dockerfile"
-      sed -i "s|ENV IMMICH_REPOSITORY_URL=https://github.com/immich-app/immich|ENV IMMICH_REPOSITORY_URL=${REPO_URL}|g" "$dockerfile"
-      sed -i "s|immich-app/immich/commit/|${REPO_NAME}/commit/|g" "$dockerfile"
+      sed -i "s|immich-app/immich/pkgs/container/immich-server|${repo_name_sed}/pkgs/container/${docker_server_sed}|g" "$dockerfile"
+      sed -i "s|immich-app/immich/pkgs/container/immich-machine-learning|${repo_name_sed}/pkgs/container/${docker_ml_sed}|g" "$dockerfile"
+      sed -i "s|immich-app/immich/pkgs/container|${repo_name_sed}/pkgs/container|g" "$dockerfile"
+      sed -i "s|ENV IMMICH_REPOSITORY=immich-app/immich|ENV IMMICH_REPOSITORY=${repo_name_sed}|g" "$dockerfile"
+      sed -i "s|ENV IMMICH_REPOSITORY_URL=https://github.com/immich-app/immich|ENV IMMICH_REPOSITORY_URL=${repo_url_sed}|g" "$dockerfile"
+      sed -i "s|immich-app/immich/commit/|${repo_name_sed}/commit/|g" "$dockerfile"
       echo "  Patched $(basename "$(dirname "$dockerfile")")/Dockerfile"
     fi
   done
@@ -1019,29 +1148,29 @@ patch_versions() {
     "$REPO_ROOT/e2e/package.json" \
     "$REPO_ROOT/i18n/package.json"; do
     if [[ -f "$pkg" ]]; then
-      local tmp
-      tmp=$(mktemp)
       # Keep the upstream base (the source version) as immichVersion: the server reports it to stock
       # Immich clients (server/src/gallery/utils/client-version.ts). `//=` keeps a second run idempotent.
-      jq --arg v "$FORK_VERSION" '.immichVersion //= .version | .version = $v' "$pkg" > "$tmp"
-      chmod 644 "$tmp"
-      mv "$tmp" "$pkg"
+      atomic_write "$pkg" jq --arg v "$FORK_VERSION" '.immichVersion //= .version | .version = $v' "$pkg"
       echo "  Patched $(realpath --relative-to="$REPO_ROOT" "$pkg")"
     fi
   done
+
+  local fork_version_sed build_number_sed
+  fork_version_sed=$(sed_escape "$FORK_VERSION")
+  build_number_sed=$(sed_escape "${BUILD_NUMBER:-1}")
 
   # Patch mobile/pubspec.yaml (format: version: X.Y.Z+BUILD)
   local pubspec="$REPO_ROOT/mobile/pubspec.yaml"
   if [[ -f "$pubspec" ]]; then
     local build_number="${BUILD_NUMBER:-1}"
-    sed -i "s/^version: .*$/version: ${FORK_VERSION}+${build_number}/" "$pubspec"
+    sed -i "s|^version: .*$|version: ${fork_version_sed}+${build_number_sed}|" "$pubspec"
     echo "  Patched mobile/pubspec.yaml (${FORK_VERSION}+${build_number})"
   fi
 
   # Patch machine-learning/pyproject.toml (format: version = "X.Y.Z")
   local pyproject="$REPO_ROOT/machine-learning/pyproject.toml"
   if [[ -f "$pyproject" ]]; then
-    sed -i "s/^version = \".*\"/version = \"${FORK_VERSION}\"/" "$pyproject"
+    sed -i "s|^version = \".*\"|version = \"${fork_version_sed}\"|" "$pyproject"
     echo "  Patched machine-learning/pyproject.toml"
   fi
 }
@@ -1055,6 +1184,7 @@ main() {
   patch_i18n
   patch_web
   patch_app_download_modal
+  patch_loading_spinner
   patch_emails
   patch_help_modal
   patch_assets
@@ -1072,5 +1202,6 @@ main() {
 # tests), this guard lets callers invoke individual patch_* functions without
 # triggering a full branding pass.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  trap 'rm -f "${_BRANDING_TMP:-}"' EXIT
   main "$@"
 fi

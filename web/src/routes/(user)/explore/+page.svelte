@@ -1,107 +1,126 @@
 <script lang="ts">
-  import { lazyComponent } from '$lib/utils/lazy-component.svelte';
-  import ImageThumbnail from '$lib/components/assets/thumbnail/ImageThumbnail.svelte';
-  import PersonIndicator from '$lib/components/faces-page/PersonIndicator.svelte';
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import OnEvents from '$lib/components/OnEvents.svelte';
-  import EmptyState from '$lib/components/omarchy/EmptyState.svelte';
-  import PlaceTile from '$lib/components/places/PlaceTile.svelte';
-  import SingleGridRow from '$lib/components/shared-components/SingleGridRow.svelte';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { memoryManager } from '$lib/managers/memory-manager.svelte';
-  import { placeStats } from '$lib/managers/place-stats.svelte';
-  import { Route } from '$lib/route';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import { locale, peopleViewSettings } from '$lib/stores/preferences.store';
-  import { getAssetMediaUrl, memoryLaneTitle } from '$lib/utils';
-  import { getGlobalPersonHref, getGlobalPersonThumbnailUrl } from '$lib/utils/global-person-route';
-  import {
-    getAssetInfo,
-    AssetMediaSize,
-    type AssetResponseDto,
-    type PersonResponseDto,
-    type SearchExploreResponseDto,
-  } from '@immich/sdk';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import MemoryCard from '$lib/components/memories/MemoryCard.svelte';
-  import { memoryFacts } from '$lib/managers/memory-facts.svelte';
-  import { memoryCardLine, type MemoryCard as MemoryCardModel } from '$lib/utils/memory-cards';
-  import { memoryCover } from '$lib/utils/memory-title';
-  import { sortPeople } from '$lib/utils/people-utils';
-  import { rankPlaces, type PlaceKey } from '$lib/utils/place-stats';
-  import { workspaceGap } from '$lib/managers/VirtualScrollManager/VirtualScrollManager.svelte';
-  import { pxOf } from '$lib/utils/review-grid';
-  import { tileRowColumns } from '$lib/utils/tile-row';
-  import { weekGaps, weekSpread, weekYearDays } from '$lib/utils/week-across-years';
+  import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
+  import PersonIndicator from '#lib/components/faces-page/PersonIndicator.svelte';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import MemoryCard from '#lib/components/memories/MemoryCard.svelte';
+  import EmptyState from '#lib/components/omarchy/EmptyState.svelte';
+  import PlaceTile from '#lib/components/places/PlaceTile.svelte';
+  import SingleGridRow from '#lib/components/shared-components/SingleGridRow.svelte';
+  import Portal from '#lib/elements/Portal.svelte';
+  import { peopleSortManager } from '#lib/gallery/managers/people-sort-manager.svelte.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { workspaceGap } from '#lib/managers/VirtualScrollManager/VirtualScrollManager.svelte.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { memoryFacts } from '#lib/managers/memory-facts.svelte.ts';
+  import { placeStats } from '#lib/managers/place-stats.svelte.ts';
+  import { getAssetInfoQuery } from '#lib/queries/asset.query.ts';
+  import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
+  import { getAllPeopleQuery } from '#lib/queries/person.query.ts';
+  import { getExploreDataQuery } from '#lib/queries/search.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { locale } from '#lib/stores/preferences.store.ts';
+  import { getAssetMediaUrl, memoryLaneTitle } from '#lib/utils.ts';
+  import { getGlobalPersonHref, getGlobalPersonThumbnailUrl } from '#lib/utils/global-person-route.ts';
+  import { lazyComponent } from '#lib/utils/lazy-component.svelte.ts';
+  import { cardsByFacts, memoryCardLine, type MemoryCard as MemoryCardModel } from '#lib/utils/memory-cards.ts';
+  import { memoryCover } from '#lib/utils/memory-title.ts';
+  import { rankPlaces, type PlaceKey } from '#lib/utils/place-stats.ts';
+  import { pxOf } from '#lib/utils/review-grid.ts';
+  import { getAltText } from '#lib/utils/thumbnail-util.ts';
+  import { tileRowColumns } from '#lib/utils/tile-row.ts';
+  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+  import { weekGaps, weekSpread, weekYearDays } from '#lib/utils/week-across-years.ts';
+  import { AssetMediaSize, type AssetResponseDto, type PersonResponseDto } from '@immich/sdk';
   import { onMount, tick } from 'svelte';
   import { t } from 'svelte-i18n';
   import type { PageData } from './$types';
-  import { toTimelineAsset } from '$lib/utils/timeline-util';
-  import { getAltText } from '$lib/utils/thumbnail-util';
-  import Portal from '$lib/elements/Portal.svelte';
 
   interface Props {
     data: PageData;
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => Array.isArray(next.cities) && Array.isArray(next.week),
+  );
 
-  const getFieldItems = (items: SearchExploreResponseDto[], field: string) => {
-    const targetField = items.find((item) => item.fieldName === field);
+  const queries = {
+    explore: createPreloadedQuery(getExploreDataQuery),
+    people: createPreloadedQuery(() => getAllPeopleQuery({ withHidden: false, withSharedSpaces: true })),
+  };
+  const keptExplore = keepRouteData(() => queries.explore.data, Array.isArray);
+  const explore = $derived(keptExplore.current);
+  const keptPeople = keepRouteData(() => queries.people.data, Boolean);
+
+  const getFieldItems = (field: string) => {
+    const targetField = explore.find((item) => item.fieldName === field);
     return targetField?.items || [];
   };
 
   let recents = $derived(
-    getFieldItems(data.explore, 'createdAt').sort((a, b) => new Date(b.value).getTime() - new Date(a.value).getTime()),
+    getFieldItems('createdAt').sort((a, b) => new Date(b.value).getTime() - new Date(a.value).getTime()),
   );
-
   // Local Omarchy layer: Explore's rows in the Places, People and Memories pages' own order (DESIGN.md, Explore), each
   // on the page's one gutter under a heading of the section-label style with View all at its end. Upstream listed the
   // people by name and the places by the first twelve names with five photos, dimmed, and the memories as the server
   // made them, one card per rule and day.
 
-  // the people as the People page orders them (its sort: favourites first, then the most photos by default)
-  let people = $state(sortPeople(data.people.people, $peopleViewSettings.sortBy));
+  // the people as the People page orders them (its saved sort: favourites first, then the most photos by default)
+  const people = $derived(keptPeople.current.people);
+  const sortedPeople = $derived(peopleSortManager.sort(people));
 
   // the places that hold the most photos, as the Places page orders them (managers/place-stats, which the two share):
   // the row waits for the counts (a moment at most) and keeps the order it first took
   type City = AssetResponseDto & { exifInfo: { city: string } };
   const PLACES_PATIENCE_MS = 2000;
-  const cities = $derived(data.cities.filter((item): item is City => !!item.exifInfo?.city));
+  const cities = $derived(routeData.current.cities.filter((item): item is City => !!item.exifInfo?.city));
   const keyOf = (item: City): PlaceKey => ({ city: item.exifInfo.city, country: item.exifInfo.country });
   let places = $state<City[]>();
   onMount(() => {
     const items = cities;
+    const controller = new AbortController();
     void placeStats
       .settle(
         items.map((item) => keyOf(item)),
         PLACES_PATIENCE_MS,
+        controller.signal,
       )
       .then(() => {
+        if (controller.signal.aborted) {
+          return;
+        }
         places = rankPlaces(items, keyOf, (place) => placeStats.get(place), $locale).filter(
           (item) => placeStats.get(keyOf(item))?.count !== 0,
         );
       });
+    return () => controller.abort();
   });
 
-  // the memories as the Memories page shows them (memoryManager.cards): those that read the same as one card, today's
+  // the memories as the Memories page shows them (cardsByFacts): those that read the same as one card, today's
   // first, each with its kind; the upcoming ones wait for their day. The cards wait for Curator's facts (a moment at
   // most), which title them, pick their covers and tell which read the same.
+  const memories = $derived(routeData.current.memories ?? []);
   $effect(() => {
-    memoryFacts.request(memoryManager.memories.map(({ id }) => id));
+    if (authUser()) {
+      memoryFacts.request(memories.map(({ id }) => id));
+    }
   });
-  const memoriesReady = $derived(memoryFacts.settledAll(memoryManager.memories.map(({ id }) => id)));
-  const cards = $derived(memoriesReady ? memoryManager.cards.filter(({ section }) => section !== 'upcoming') : []);
+  const memoriesReady = $derived(memoryFacts.settledAll(memories.map(({ id }) => id)));
+  const cards = $derived(memoriesReady ? cardsByFacts(memories).filter(({ section }) => section !== 'upcoming') : []);
 
   // this week across the years: a row too short for every year shows a spread of them (the newest, five, ten and twenty
   // years ago, the oldest, and between), and All N years at the heading's end opens them all (utils/week-across-years)
   let weekSlots = $state(1);
   let weekOpen = $state(false);
-  const weekShown = $derived(weekOpen ? data.week : weekSpread(data.week, weekSlots, new Date().getFullYear()));
+  const week = $derived(routeData.current.week);
+  const weekShown = $derived(weekOpen ? week : weekSpread(week, weekSlots, new Date().getFullYear()));
   // where years without photos this week lie between two of the row, a dotted break in the gap before the older, as the
   // year strip draws one, and a screen reader hears the run with that year ("2005–2009, no photos"); it had been told by
   // the numerals alone (2026-10-23)
-  const weekGapOf = $derived(weekGaps(weekShown, data.week));
+  const weekGapOf = $derived(weekGaps(weekShown, week));
   const weekSpan = ({ from, to }: { from: number; to: number }) => (from === to ? String(from) : `${from}–${to}`);
 
   // recently added: square tiles of at least 9rem (the Places tiles'), as many as fit one row; fewer than it holds are
@@ -112,7 +131,7 @@
     return tileRowColumns(recentWidth, recents.length, { min: 9 * rem, gap: workspaceGap() });
   });
 
-  let hasPeople = $derived(data.people.total > 0);
+  const hasPeople = $derived(keptPeople.current.total > 0);
 
   // Local Omarchy layer: a screen with room to spare under the rows (the portrait Dell, where the page ended at 60% of
   // its height) gives People, Places, Memories and Recently added a second line each, in that order, while each still
@@ -183,16 +202,8 @@
     return () => observer.disconnect();
   });
 
-  const onPersonThumbnailReady = ({ id }: { id: string }) => {
-    for (const person of people) {
-      if (person.id === id) {
-        person.updatedAt = new Date().toISOString();
-      }
-    }
-  };
-
   const onViewAsset = async (id: string) => {
-    const asset = await getAssetInfo({ ...authManager.params, id });
+    const asset = await queryClient.query(getAssetInfoQuery({ ...authManager.params, id }));
     assetViewerManager.setAsset(asset);
   };
 
@@ -206,20 +217,18 @@
 
   // Mounting the viewer through `{#await}` leaves it permanently unreactive on reopen.
   // See lazyComponent().
-  const LazyAssetViewer = lazyComponent(() => import('$lib/components/asset-viewer/AssetViewer.svelte'));
+  const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
 </script>
 
-<OnEvents {onPersonThumbnailReady} />
-
-<UserPageLayout title={data.meta.title}>
+<UserPageLayout title={routeData.current.meta?.title ?? ''}>
   <div class="ws-sharing ws-explore" bind:this={exploreElement}>
-    {#if data.week.length > 0}
+    {#if week.length > 0}
       <!-- this week in every past year with photos in it, newest first, each year's numeral in the display face over
            the photo of its day nearest today's (utils/week-across-years); a year opens Photos at that photo -->
       <section class="ws-sharing-section" aria-labelledby="explore-week">
         <h2 class="ws-sharing-heading" id="explore-week">
           {$t('explore_week_across_years')}
-          {#if weekOpen || data.week.length > weekSlots}
+          {#if weekOpen || week.length > weekSlots}
             <button
               type="button"
               class="ws-sharing-heading-action"
@@ -227,7 +236,7 @@
               aria-controls="explore-week-years"
               onclick={() => (weekOpen = !weekOpen)}
             >
-              {weekOpen ? $t('show_less') : $t('explore_week_all_years', { values: { count: data.week.length } })}
+              {weekOpen ? $t('show_less') : $t('explore_week_all_years', { values: { count: week.length } })}
             </button>
           {/if}
         </h2>
@@ -235,7 +244,7 @@
         <div id="explore-week-years">
           <SingleGridRow bind:itemCount={weekSlots} class="grid grid-cols-5 gap-(--ws-gap) md:grid-auto-fill-48">
             {#each weekShown as year (year.year)}
-              {@const gap = weekGapOf.get(year.year)}
+              {const gap = $derived(weekGapOf.get(year.year))}
               <a
                 class="ws-explore-tile ws-week-year"
                 href={Route.photos({ at: year.assetId })}
@@ -282,7 +291,7 @@
           class="grid {lines.people > 1 ? '' : 'grid-flow-col'} grid-auto-fill-20 gap-x-4 gap-y-6 md:grid-auto-fill-28"
         >
           {#snippet children({ itemCount })}
-            {#each people.slice(0, itemCount * lines.people) as person (person.id)}
+            {#each sortedPeople.slice(0, itemCount * lines.people) as person (person.id)}
               <a href={getPersonHref(person)} class="text-center">
                 <div class="@container relative">
                   <ImageThumbnail
@@ -344,7 +353,7 @@
              width as there, so a title and its line keep to a line each (upstream's carousel set them in portrait,
              four lines a title, its arrow on the third card) -->
         {#snippet memoryCard(card: MemoryCardModel)}
-          {@const cover = memoryCover(card.lead, memoryFacts.get(card.lead.id))}
+          {const cover = $derived(memoryCover(card.lead, memoryFacts.get(card.lead.id)))}
           <MemoryCard
             class="size-full"
             item={{
@@ -417,7 +426,7 @@
 
 {#if assetViewerManager.isViewing}
   {#if LazyAssetViewer.current}
-    {@const AssetViewer = LazyAssetViewer.current}
+    {const AssetViewer = $derived(LazyAssetViewer.current)}
     <Portal target="body">
       <AssetViewer
         cursor={assetCursor}

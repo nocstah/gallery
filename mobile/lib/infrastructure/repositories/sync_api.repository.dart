@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/constants/constants.dart';
-import 'package:immich_mobile/domain/models/server_capability.model.dart';
 import 'package:immich_mobile/domain/models/sync_event.model.dart';
+import 'package:immich_mobile/infrastructure/repositories/gallery_sync_stream.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/models/server_info/server_version.model.dart';
 import 'package:immich_mobile/services/api.service.dart';
-import 'package:immich_mobile/utils/semver.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
 
@@ -67,7 +67,7 @@ class SyncApiRepository {
 
   Future<void> streamChanges(
     Future<void> Function(List<SyncEvent>, Function() abort, Function() reset) onData, {
-    required SemVer serverVersion,
+    required ServerVersion serverVersion,
     Set<String>? supportedSyncTypes,
     Function()? onReset,
     int batchSize = kSyncEventBatchSize,
@@ -96,16 +96,16 @@ class SyncApiRepository {
         types: [
           declares(SyncRequestType.authUsersV2) ? SyncRequestType.authUsersV2 : SyncRequestType.authUsersV1,
           SyncRequestType.usersV1,
-          serverVersion.supports(.syncV2) ? SyncRequestType.assetsV2 : SyncRequestType.assetsV1,
+          SyncRequestType.assetsV2,
           SyncRequestType.assetExifsV1,
-          if (serverVersion.supports(.syncAssetEditsV1)) SyncRequestType.assetEditsV1,
+          SyncRequestType.assetEditsV1,
           SyncRequestType.assetMetadataV1,
           SyncRequestType.partnersV1,
-          serverVersion.supports(.syncV2) ? SyncRequestType.partnerAssetsV2 : SyncRequestType.partnerAssetsV1,
+          SyncRequestType.partnerAssetsV2,
           SyncRequestType.partnerAssetExifsV1,
-          serverVersion.supports(.syncV2) ? SyncRequestType.albumsV2 : SyncRequestType.albumsV1,
+          serverVersion.supportsAlbumPinning ? SyncRequestType.albumsV3 : SyncRequestType.albumsV2,
           SyncRequestType.albumUsersV1,
-          serverVersion.supports(.syncV2) ? SyncRequestType.albumAssetsV2 : SyncRequestType.albumAssetsV1,
+          SyncRequestType.albumAssetsV2,
           SyncRequestType.albumAssetExifsV1,
           SyncRequestType.albumToAssetsV1,
           declares(SyncRequestType.memoriesV2) ? SyncRequestType.memoriesV2 : SyncRequestType.memoriesV1,
@@ -116,19 +116,16 @@ class SyncApiRepository {
           SyncRequestType.partnerStacksV1,
           SyncRequestType.userMetadataV1,
           SyncRequestType.peopleV1,
-          declares(SyncRequestType.assetFacesV3)
-              ? SyncRequestType.assetFacesV3
-              : serverVersion.supports(.syncAssetFacesV2)
-              ? SyncRequestType.assetFacesV2
-              : SyncRequestType.assetFacesV1,
-          if (serverVersion.supports(.syncAssetOcrV1)) SyncRequestType.assetOcrV1,
+          declares(SyncRequestType.assetFacesV3) ? SyncRequestType.assetFacesV3 : SyncRequestType.assetFacesV2,
+          SyncRequestType.assetOcrV1,
+          if (serverVersion.supportsSyncPendingReset) SyncRequestType.pendingResetV1,
           // --- gallery-fork: shared-space + library sync types ---
           //
           // A stock Immich server 400s the WHOLE /sync/stream request on any of these, so they ride
           // the same declaration-or-version gate as the legacy space-album types below.
           if (supportedSyncTypes != null)
             ...(_forkSyncTypes.where((type) => supportedSyncTypes.contains(type.toJson())))
-          else if (serverVersion > const SemVer(major: 5, minor: 0, patch: 0))
+          else if (serverVersion > const ServerVersion(major: 5, minor: 0, patch: 0))
             ..._forkSyncTypes,
           // --- gallery-fork: shared-space album sync types (Phase 2B) ---
           //
@@ -170,7 +167,7 @@ class SyncApiRepository {
           // not the full _spaceAlbumSyncTypes list.
           if (supportedSyncTypes != null)
             ...(_spaceAlbumSyncTypes.where((type) => supportedSyncTypes.contains(type.toJson())))
-          else if (serverVersion > const SemVer(major: 5, minor: 0, patch: 0))
+          else if (serverVersion > const ServerVersion(major: 5, minor: 0, patch: 0))
             ..._legacySpaceAlbumSyncTypes,
           // #763 per-user favorites stream. AssetFavoritesV1 was introduced AFTER capability
           // signalling shipped (v5.7.0), so — exactly like SharedSpaceAlbumFoldersV1 above — it
@@ -182,6 +179,7 @@ class SyncApiRepository {
           // generated enum has no `.value`.
           if (supportedSyncTypes != null)
             ...(_assetFavoriteSyncTypes.where((type) => supportedSyncTypes.contains(type.toJson()))),
+          if (declares(SyncRequestType.sharedSpaceStacksV1)) SyncRequestType.sharedSpaceStacksV1,
         ],
       ).toJson(),
     );
@@ -291,7 +289,8 @@ const _kResponseMap = <SyncEntityType, Function(Object)>{
   SyncEntityType.partnerAssetExifV1: SyncAssetExifV1.fromJson,
   SyncEntityType.partnerAssetExifBackfillV1: SyncAssetExifV1.fromJson,
   SyncEntityType.albumV1: SyncAlbumV1.fromJson,
-  SyncEntityType.albumV2: SyncAlbumV2.fromJson,
+  SyncEntityType.albumV2: SyncAlbumV3.fromJson,
+  SyncEntityType.albumV3: SyncAlbumV3.fromJson,
   SyncEntityType.albumDeleteV1: SyncAlbumDeleteV1.fromJson,
   SyncEntityType.albumUserV1: SyncAlbumUserV1.fromJson,
   SyncEntityType.albumUserBackfillV1: SyncAlbumUserV1.fromJson,
@@ -310,6 +309,7 @@ const _kResponseMap = <SyncEntityType, Function(Object)>{
   SyncEntityType.albumToAssetDeleteV1: SyncAlbumToAssetDeleteV1.fromJson,
   SyncEntityType.syncAckV1: _SyncEmptyDto.fromJson,
   SyncEntityType.syncResetV1: _SyncEmptyDto.fromJson,
+  SyncEntityType.syncPendingResetV1: SyncPendingResetV1.fromJson,
   SyncEntityType.memoryV1: SyncMemoryV2.fromJson,
   SyncEntityType.memoryV2: SyncMemoryV2.fromJson,
   SyncEntityType.memoryDeleteV1: SyncMemoryDeleteV1.fromJson,
@@ -332,58 +332,7 @@ const _kResponseMap = <SyncEntityType, Function(Object)>{
   SyncEntityType.assetOcrV1: SyncAssetOcrV1.fromJson,
   SyncEntityType.assetOcrDeleteV1: SyncAssetOcrDeleteV1.fromJson,
   SyncEntityType.syncCompleteV1: _SyncEmptyDto.fromJson,
-  // --- gallery-fork: shared-space sync types ---
-  SyncEntityType.sharedSpaceV1: SyncSharedSpaceV1.fromJson,
-  SyncEntityType.sharedSpaceDeleteV1: SyncSharedSpaceDeleteV1.fromJson,
-  SyncEntityType.sharedSpaceMemberV1: SyncSharedSpaceMemberV1.fromJson,
-  SyncEntityType.sharedSpaceMemberBackfillV1: SyncSharedSpaceMemberV1.fromJson,
-  SyncEntityType.sharedSpaceMemberDeleteV1: SyncSharedSpaceMemberDeleteV1.fromJson,
-  SyncEntityType.sharedSpaceAssetCreateV1: SyncAssetV1.fromJson,
-  SyncEntityType.sharedSpaceAssetUpdateV1: SyncAssetV1.fromJson,
-  SyncEntityType.sharedSpaceAssetBackfillV1: SyncAssetV1.fromJson,
-  SyncEntityType.sharedSpaceAssetExifCreateV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.sharedSpaceAssetExifUpdateV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.sharedSpaceAssetExifBackfillV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.sharedSpaceToAssetV1: SyncSharedSpaceToAssetV1.fromJson,
-  SyncEntityType.sharedSpaceToAssetBackfillV1: SyncSharedSpaceToAssetV1.fromJson,
-  SyncEntityType.sharedSpaceToAssetDeleteV1: SyncSharedSpaceToAssetDeleteV1.fromJson,
-  // --- gallery-fork: library sync types ---
-  SyncEntityType.libraryV1: SyncLibraryV1.fromJson,
-  SyncEntityType.libraryDeleteV1: SyncLibraryDeleteV1.fromJson,
-  SyncEntityType.libraryAssetCreateV1: SyncAssetV1.fromJson,
-  SyncEntityType.libraryAssetBackfillV1: SyncAssetV1.fromJson,
-  SyncEntityType.libraryAssetDeleteV1: SyncLibraryAssetDeleteV1.fromJson,
-  SyncEntityType.libraryAssetExifCreateV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.libraryAssetExifBackfillV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.sharedSpaceLibraryV1: SyncSharedSpaceLibraryV1.fromJson,
-  SyncEntityType.sharedSpaceLibraryBackfillV1: SyncSharedSpaceLibraryV1.fromJson,
-  SyncEntityType.sharedSpaceLibraryDeleteV1: SyncSharedSpaceLibraryDeleteV1.fromJson,
-  // --- gallery-fork: shared-space album sync types (Phase 2B) ---
-  SyncEntityType.sharedSpaceAlbumV1: SyncAlbumV2.fromJson,
-  SyncEntityType.sharedSpaceAlbumBackfillV1: SyncAlbumV2.fromJson,
-  SyncEntityType.sharedSpaceAlbumDeleteV1: SyncAlbumDeleteV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumLinkV1: SyncSharedSpaceAlbumLinkV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumLinkBackfillV1: SyncSharedSpaceAlbumLinkV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumLinkDeleteV1: SyncSharedSpaceAlbumLinkDeleteV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumFolderV1: SyncSharedSpaceAlbumFolderV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumFolderBackfillV1: SyncSharedSpaceAlbumFolderV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumFolderDeleteV1: SyncSharedSpaceAlbumFolderDeleteV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumToAssetV1: SyncAlbumToAssetV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumToAssetBackfillV1: SyncAlbumToAssetV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumToAssetDeleteV1: SyncAlbumToAssetDeleteV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumAssetCreateV1: SyncAssetV2.fromJson,
-  SyncEntityType.sharedSpaceAlbumAssetUpdateV1: SyncAssetV2.fromJson,
-  SyncEntityType.sharedSpaceAlbumAssetBackfillV1: SyncAssetV2.fromJson,
-  SyncEntityType.sharedSpaceAlbumAssetExifCreateV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumAssetExifUpdateV1: SyncAssetExifV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumAssetExifBackfillV1: SyncAssetExifV1.fromJson,
-  // gallery-fork (#1041): per-member "hidden from my timeline" album rows.
-  SyncEntityType.sharedSpaceAlbumHiddenV1: SyncSharedSpaceAlbumHiddenV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumHiddenBackfillV1: SyncSharedSpaceAlbumHiddenV1.fromJson,
-  SyncEntityType.sharedSpaceAlbumHiddenDeleteV1: SyncSharedSpaceAlbumHiddenDeleteV1.fromJson,
-  // --- gallery-fork: per-user favorites sync (#763) ---
-  SyncEntityType.assetFavoriteV1: SyncAssetFavoriteV1.fromJson,
-  SyncEntityType.assetFavoriteDeleteV1: SyncAssetFavoriteDeleteV1.fromJson,
+  ...gallerySyncResponseMap,
 };
 
 class _SyncEmptyDto {

@@ -1,8 +1,8 @@
+import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import { toTimeBucketsRequest } from '#lib/gallery/timeline/request-options.ts';
+import { curator } from '#lib/utils/curator.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { AssetVisibility, TimeBucketSize, type AssetResponseDto, type SearchResponseDto } from '@immich/sdk';
-import { sdkMock } from '$lib/__mocks__/sdk.mock';
-import { curator } from '$lib/utils/curator';
-import { assetFactory } from '@test-data/factories/asset-factory';
-import { toTimeBucketsRequest } from './internal/request-options';
 import { PersonPhotos } from './person-photos';
 import { TimelineManager } from './timeline-manager.svelte';
 
@@ -21,7 +21,7 @@ const first = photo('july-7', '2007-07-07T09:35:39.000Z', '2007-07-07T02:35:39.0
 const second = photo('july-6', '2007-07-06T00:14:03.000Z', '2007-07-05T17:14:03.000Z');
 const third = photo('july-5', '2007-07-05T23:44:57.000Z', '2007-07-05T16:44:57.000Z');
 const response = (items: AssetResponseDto[], nextPage: string | null = null): SearchResponseDto => ({
-  assets: { items, nextPage, total: items.length, count: items.length, facets: [] },
+  assets: { items, nextPage, nextCursor: null, total: items.length, count: items.length, facets: [] },
   albums: { items: [], total: 0, count: 0, facets: [] },
 });
 const options = {
@@ -74,7 +74,7 @@ describe('face page photo source', () => {
     const buckets = manager.timelineBuckets;
     expect(buckets).toHaveLength(1);
     expect(buckets[0].count).toBe(3);
-    await manager.loadCoversForBuckets(buckets.map((bucket) => bucket.timeBucket));
+    await manager.bucketLayout.loadCovers(buckets.map((bucket) => bucket.timeBucket));
     expect(buckets[0].representativeAssetId).toBe('july-7');
     expect(sdkMock.getTimeBucketCovers).not.toHaveBeenCalled();
   });

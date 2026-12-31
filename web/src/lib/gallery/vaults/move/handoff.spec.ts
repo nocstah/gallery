@@ -1,15 +1,13 @@
-/* eslint-disable unicorn/prefer-https -- Kioku's own page and the vault chooser's receiver are http on this computer's
-   own addresses, which this rule takes for public hosts */
 import {
+  MOVE_DEVICE,
+  MOVE_SESSION_SECONDS,
+  VAULT_HANDOFF_URL,
+  VAULT_MOVE_URI,
   canMoveToVault,
   createMoveSession,
   dropMoveSession,
   handOffMove,
-  MOVE_DEVICE,
-  MOVE_SESSION_SECONDS,
   unlockMoveSession,
-  VAULT_HANDOFF_URL,
-  VAULT_MOVE_URI,
 } from './handoff';
 
 const { createSession, deleteSession, unlockAuthSession, logout } = vi.hoisted(() => ({

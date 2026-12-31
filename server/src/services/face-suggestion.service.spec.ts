@@ -105,7 +105,7 @@ describe(FaceSuggestionService.name, () => {
       } as any);
       await expect(sut.handlePersonSuggestionScan({ id: 'p' })).resolves.toBe(JobStatus.Skipped);
 
-      expect(mocks.person.getAssignedFaceEmbeddings).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getAssignedFaceEmbeddings).not.toHaveBeenCalled();
       expect(mocks.facePersonVerdict.upsertPending).not.toHaveBeenCalled();
     });
 
@@ -118,7 +118,7 @@ describe(FaceSuggestionService.name, () => {
         isHidden: false,
         type: 'person',
       } as any);
-      mocks.person.getAssignedFaceEmbeddings.mockResolvedValue([]);
+      mocks.galleryPerson.getAssignedFaceEmbeddings.mockResolvedValue([]);
 
       await expect(sut.handlePersonSuggestionScan({ id: 'p' })).resolves.toBe(JobStatus.Skipped);
       expect(mocks.faceSearch.searchFaces).not.toHaveBeenCalled();
@@ -134,7 +134,10 @@ describe(FaceSuggestionService.name, () => {
         isHidden: false,
         type: 'person',
       } as any);
-      mocks.person.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e1' }, { embedding: 'e2' }] as any);
+      mocks.galleryPerson.getAssignedFaceEmbeddings.mockResolvedValue([
+        { embedding: 'e1' },
+        { embedding: 'e2' },
+      ] as any);
       mocks.faceSearch.searchFaces
         .mockResolvedValueOnce([
           { id: 'f-low', personGroupId: null, distance: 0.45 }, // <= maxDistance → excluded (auto-assign band)
@@ -178,12 +181,12 @@ describe(FaceSuggestionService.name, () => {
         isHidden: false,
         type: 'person',
       } as any);
-      mocks.person.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e' }] as any);
+      mocks.galleryPerson.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e' }] as any);
       mocks.faceSearch.searchFaces.mockResolvedValue([]);
 
       await sut.handlePersonSuggestionScan({ id: 'p' });
 
-      expect(mocks.person.getAssignedFaceEmbeddings).toHaveBeenCalledWith('p', 20);
+      expect(mocks.galleryPerson.getAssignedFaceEmbeddings).toHaveBeenCalledWith('p', 20);
       expect(mocks.faceSearch.searchFaces).toHaveBeenCalledWith(expect.objectContaining({ numResults: 100 }));
     });
 
@@ -206,7 +209,7 @@ describe(FaceSuggestionService.name, () => {
         isHidden: false,
         type: 'person',
       } as any);
-      mocks.person.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e' }] as any);
+      mocks.galleryPerson.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e' }] as any);
       mocks.faceSearch.searchFaces.mockResolvedValue([
         { id: 'f-dismissed', personGroupId: null, distance: 0.7 },
       ] as any);
@@ -231,7 +234,7 @@ describe(FaceSuggestionService.name, () => {
         type: 'person',
         identityId: 'identity-p',
       } as any);
-      mocks.person.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e' }] as any);
+      mocks.galleryPerson.getAssignedFaceEmbeddings.mockResolvedValue([{ embedding: 'e' }] as any);
       mocks.faceSearch.searchFaces.mockResolvedValue([
         { id: 'f-manual', personGroupId: null, distance: 0.7 },
         { id: 'f-negative-person', personGroupId: null, distance: 0.7 },
@@ -365,13 +368,13 @@ describe(FaceSuggestionService.name, () => {
       });
 
       await expect(sut.handlePersonSuggestionScanQueueAll({})).resolves.toBe(JobStatus.Skipped);
-      expect((mocks.person as any).getScannablePeopleWithUnassignedFaces).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getScannablePeopleWithUnassignedFaces).not.toHaveBeenCalled();
       expect(mocks.job.queueAll).not.toHaveBeenCalled();
     });
 
     it('queues one PersonSuggestionScan per scannable person', async () => {
       mocks.systemMetadata.get.mockResolvedValue(enabled);
-      (mocks.person as any).getScannablePeopleWithUnassignedFaces.mockReturnValue(
+      mocks.galleryPerson.getScannablePeopleWithUnassignedFaces.mockReturnValue(
         makeStream([
           { personGroupId: 'p1', ownerId: 'u' },
           { personGroupId: 'p2', ownerId: 'u' },
@@ -388,7 +391,7 @@ describe(FaceSuggestionService.name, () => {
 
     it('empty library → success, no scan jobs queued except empty flush', async () => {
       mocks.systemMetadata.get.mockResolvedValue(enabled);
-      (mocks.person as any).getScannablePeopleWithUnassignedFaces.mockReturnValue(makeStream([]));
+      mocks.galleryPerson.getScannablePeopleWithUnassignedFaces.mockReturnValue(makeStream([]));
 
       await expect(sut.handlePersonSuggestionScanQueueAll({})).resolves.toBe(JobStatus.Success);
       expect(mocks.job.queueAll).toHaveBeenCalledWith([]);
@@ -689,6 +692,9 @@ describe(FaceSuggestionService.name, () => {
             boundingBoxY1: 3,
             boundingBoxY2: 4,
             fileCreatedAt: new Date('2026-01-01T00:00:00.000Z'),
+            frameTimeSeconds: null,
+            trimStart: null,
+            trimEnd: null,
           },
         ],
       });
@@ -718,6 +724,41 @@ describe(FaceSuggestionService.name, () => {
           },
         ],
       });
+    });
+
+    // #1363: a video face's box is measured on the best frame found for it, not on the poster.
+    it.each([
+      { name: 'a face with no frame', frameTimeSeconds: null, trimStart: null, trimEnd: null, expected: undefined },
+      { name: 'a video face', frameTimeSeconds: 42, trimStart: null, trimEnd: null, expected: 42 },
+      { name: 'a trimmed video', frameTimeSeconds: 42, trimStart: 10, trimEnd: 60, expected: 32 },
+      { name: 'a moment trimmed away', frameTimeSeconds: 42, trimStart: 50, trimEnd: 60, expected: null },
+    ])('reports the frame time of $name', async ({ frameTimeSeconds, trimStart, trimEnd, expected }) => {
+      mocks.systemMetadata.get.mockResolvedValue(enabled);
+      mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set(['person-1']));
+      mocks.facePersonVerdict.getPendingForPerson.mockResolvedValue({
+        total: 1,
+        items: [
+          {
+            assetFaceId: 'face-1',
+            distance: 0.62,
+            assetId: 'asset-1',
+            imageWidth: 4000,
+            imageHeight: 3000,
+            boundingBoxX1: 1,
+            boundingBoxX2: 2,
+            boundingBoxY1: 3,
+            boundingBoxY2: 4,
+            fileCreatedAt: new Date('2026-01-01T00:00:00.000Z'),
+            frameTimeSeconds,
+            trimStart,
+            trimEnd,
+          },
+        ],
+      });
+
+      const { items } = await sut.getFaceSuggestions(AuthFactory.create(), 'person-1', { page: 1, size: 50 });
+
+      expect(items[0].videoFrameTime).toBe(expected);
     });
 
     it('returns an empty page without querying the repository when the band is inverted (edge 7)', async () => {
@@ -833,7 +874,7 @@ describe(FaceSuggestionService.name, () => {
       // (204, no-op) side of the same signal.
       await expect(sut.confirmFaceSuggestion(AuthFactory.create(), person.personGroupId, face.id)).resolves.toBe(true);
 
-      // Both writes run inside `databaseRepository.transaction`, so each call carries a trailing trx arg — the
+      // Both writes run inside `databaseRepository.runInTransaction`, so each call carries a trailing trx arg — the
       // test/utils.ts passthrough default makes `trx === mocks.database`.
       // Slice 3 (S3.9): claimPending now also takes the eligibility band, read from the same config lookup.
       expect(mocks.facePersonVerdict.claimPending).toHaveBeenCalledWith(

@@ -17,11 +17,15 @@
 --     activity, audit trail
 --   * User groups and their memberships
 --   * Classification categories and prompts (including the merged copy in
---     system_metadata's system-config row — that key is stripped too)
+--     system_metadata's system-config row)
+--   * Every Gallery setting in system-config and Gallery's per-type memory
+--     switches in user preferences
 --   * Pet detection results: every pet, its faces and its embeddings
 --   * Rule memories (Immich only knows on-this-day and birthday memories)
 --   * Video trims: the full-length video comes back and the trimmed copy is
 --     no longer referenced
+--   * Data Saver video copies: the files are no longer referenced, and the
+--     mobile app plays the normal encoded video on mobile data again
 --   * Other members' photos in links shared from a space, album links to
 --     albums the creator neither owns nor edits, and asset links left empty
 --     by that
@@ -29,6 +33,9 @@
 --   * Asset duplicate checksums
 --   * Library sync state (library_audit, library_user, library.createId)
 --   * Storage migration history
+--   * Library Cleanup progress: keep decisions (cleanup_decision), reviewed
+--     dates (cleanup_day_review) and quality-analysis scores (asset_quality,
+--     asset_job_status_gallery.qualityAnalyzedAt)
 --
 -- Assets you uploaded through Gallery are preserved as long as they are stored
 -- in Immich-native rows (asset, asset_exif, asset_face, etc.). If an asset
@@ -113,6 +120,212 @@ BEGIN
 END $$;
 
 -- -----------------------------------------------------------------------------
+-- 0a. Optional: keep each shared space as an Immich shared album.
+--
+-- Off unless the session sets  SET gallery.convert_spaces = 'on';  (next to
+-- gallery.revert_token). Each space becomes one album holding every photo a
+-- member could open through it: its own photos, the online photos of its linked
+-- libraries (a snapshot), the photos of its linked albums shown in the space,
+-- and the photos members added to those albums from the space. Nothing becomes
+-- more visible than it was:
+--   * the creator owns the album while the account is live, else the
+--     longest-standing live member, owners first; a space with no live member
+--     is skipped. Space owners and editors become editors, viewers viewers.
+--   * linked albums get a direct grant for each member (strongest role across
+--     spaces); a user who already has a row on that album keeps it.
+--   * 'Add to space' workflow steps add to the new albums through Immich's
+--     'Add to Album(s)'. 'Add to space album' has no Immich equivalent and goes.
+--   * a space person's name and birth date go onto the matching unnamed
+--     personal person when exactly one value maps.
+-- Others' photos a user favorited become a private album only when the session
+-- also sets  SET gallery.convert_favorites = 'on';  that album is a grant the
+-- photo's owner can neither see nor revoke.
+-- Lost: colour and crop, co-owners, folders, hidden albums, activity, aliases.
+-- -----------------------------------------------------------------------------
+DO $$
+DECLARE
+  core_method uuid;
+  n_spaces int; n_skipped int; n_assets int; n_grants int; n_favorites int; n_names int;
+  n_steps int; n_steps_dropped int;
+BEGIN
+  IF current_setting('gallery.convert_spaces', true) IS DISTINCT FROM 'on'
+     OR to_regclass('public.shared_space') IS NULL THEN
+    RETURN;
+  END IF;
+  IF to_regclass('public.person_identity') IS NULL THEN
+    RAISE EXCEPTION USING
+      MESSAGE = 'revert-to-immich.sql refused: converting spaces needs the current Gallery schema. Start the latest Gallery release once so its migrations run, stop it, then run this script again.';
+  END IF;
+
+  CREATE TEMP TABLE conv_space ON COMMIT DROP AS
+  SELECT s."id" AS "spaceId", gen_random_uuid() AS "albumId", s."name", s."description",
+         s."thumbnailAssetId", s."createdAt", o."userId" AS "ownerId"
+    FROM "shared_space" s
+    CROSS JOIN LATERAL (
+      SELECT c."userId"
+        FROM (SELECT m."userId", m."role", m."joinedAt"
+                FROM "shared_space_member" m
+               WHERE m."spaceId" = s."id"
+              UNION ALL
+              SELECT s."createdById", 'owner', s."createdAt") c
+        JOIN "user" u ON u."id" = c."userId" AND u."deletedAt" IS NULL
+       ORDER BY c."userId" = s."createdById" DESC,
+                CASE c."role" WHEN 'owner' THEN 0 WHEN 'editor' THEN 1 ELSE 2 END,
+                c."joinedAt", c."userId"
+       LIMIT 1) o;
+  SELECT count(*) INTO n_spaces FROM conv_space;
+  SELECT count(*) - n_spaces INTO n_skipped FROM "shared_space";
+
+  INSERT INTO "album" ("id", "albumName", "description", "createdAt")
+  SELECT "albumId", "name", "description", "createdAt" FROM conv_space;
+
+  INSERT INTO "album_user" ("albumId", "userId", "role")
+  SELECT "albumId", "ownerId", 'owner'::album_user_role_enum FROM conv_space;
+
+  INSERT INTO "album_user" ("albumId", "userId", "role")
+  SELECT cs."albumId", m."userId",
+         (CASE WHEN m."role" IN ('owner', 'editor') THEN 'editor' ELSE 'viewer' END)::album_user_role_enum
+    FROM conv_space cs
+    JOIN "shared_space_member" m ON m."spaceId" = cs."spaceId"
+    JOIN "user" u ON u."id" = m."userId" AND u."deletedAt" IS NULL
+   WHERE m."userId" <> cs."ownerId"
+  ON CONFLICT DO NOTHING;
+
+  INSERT INTO "album_asset" ("albumId", "assetId")
+  SELECT DISTINCT cs."albumId", a."id"
+    FROM conv_space cs
+    CROSS JOIN LATERAL (
+      SELECT ssa."assetId" FROM "shared_space_asset" ssa WHERE ssa."spaceId" = cs."spaceId"
+      UNION
+      SELECT la."id"
+        FROM "shared_space_library" ssl
+        JOIN "asset" la ON la."libraryId" = ssl."libraryId" AND NOT la."isOffline"
+       WHERE ssl."spaceId" = cs."spaceId"
+      UNION
+      SELECT aa."assetId"
+        FROM "shared_space_album" l
+        JOIN "album" al ON al."id" = l."albumId" AND al."deletedAt" IS NULL
+        JOIN "album_asset" aa ON aa."albumId" = l."albumId"
+       WHERE l."spaceId" = cs."spaceId" AND l."showInTimeline"
+      UNION
+      SELECT asa."assetId"
+        FROM "album_space_asset" asa
+        JOIN "shared_space_album" l ON l."albumId" = asa."albumId" AND l."spaceId" = asa."spaceId"
+        JOIN "album" al ON al."id" = l."albumId" AND al."deletedAt" IS NULL
+       WHERE asa."spaceId" = cs."spaceId") x
+    JOIN "asset" a ON a."id" = x."assetId"
+                  AND a."deletedAt" IS NULL
+                  AND a."visibility" IN ('timeline', 'archive')
+  ON CONFLICT DO NOTHING;
+  GET DIAGNOSTICS n_assets = ROW_COUNT;
+
+  UPDATE "album" al
+     SET "albumThumbnailAssetId" = COALESCE(
+           (SELECT aa."assetId" FROM "album_asset" aa
+             WHERE aa."albumId" = al."id" AND aa."assetId" = cs."thumbnailAssetId"),
+           (SELECT aa."assetId" FROM "album_asset" aa JOIN "asset" a ON a."id" = aa."assetId"
+             WHERE aa."albumId" = al."id" ORDER BY a."fileCreatedAt" DESC, a."id" LIMIT 1))
+    FROM conv_space cs
+   WHERE cs."albumId" = al."id";
+
+  INSERT INTO "album_user" ("albumId", "userId", "role")
+  SELECT l."albumId", m."userId",
+         (CASE WHEN bool_or(m."role" IN ('owner', 'editor')) THEN 'editor' ELSE 'viewer' END)::album_user_role_enum
+    FROM "shared_space_album" l
+    JOIN "album" al ON al."id" = l."albumId" AND al."deletedAt" IS NULL
+    JOIN "shared_space_member" m ON m."spaceId" = l."spaceId"
+    JOIN "user" u ON u."id" = m."userId" AND u."deletedAt" IS NULL
+   GROUP BY l."albumId", m."userId"
+  ON CONFLICT ("albumId", "userId") DO NOTHING;
+  GET DIAGNOSTICS n_grants = ROW_COUNT;
+
+  -- Workflow steps. Section 6b deletes Gallery's plugin, and every step wired to it with it.
+  IF to_regclass('public.workflow_step') IS NOT NULL THEN
+    SELECT pm."id" INTO core_method
+      FROM "plugin_method" pm JOIN "plugin" p ON p."id" = pm."pluginId"
+     WHERE p."name" = 'immich-plugin-core' AND pm."name" = 'assetAddToAlbums';
+    UPDATE "workflow_step" ws
+       SET "pluginMethodId" = core_method, "config" = jsonb_build_object('albumIds', mapped."albumIds")
+      FROM (SELECT ws2."id", jsonb_agg(cs."albumId" ORDER BY sp."n") AS "albumIds"
+              FROM "workflow_step" ws2
+              JOIN "plugin_method" gm ON gm."id" = ws2."pluginMethodId" AND gm."name" = 'addToSpace'
+              JOIN "plugin" gp ON gp."id" = gm."pluginId" AND gp."name" = 'gallery-core'
+              CROSS JOIN LATERAL jsonb_array_elements_text(ws2."config" -> 'spaceIds') WITH ORDINALITY sp("spaceId", "n")
+              JOIN conv_space cs ON cs."spaceId"::text = sp."spaceId"
+             GROUP BY ws2."id") mapped
+     WHERE ws."id" = mapped."id" AND core_method IS NOT NULL;
+    GET DIAGNOSTICS n_steps = ROW_COUNT;
+    SELECT count(*) INTO n_steps_dropped
+      FROM "workflow_step" ws
+      JOIN "plugin_method" gm ON gm."id" = ws."pluginMethodId"
+      JOIN "plugin" gp ON gp."id" = gm."pluginId" AND gp."name" = 'gallery-core';
+    IF n_steps_dropped > 0 THEN
+      RAISE NOTICE 'convert-spaces: % Gallery workflow step(s) have no Immich equivalent and will be deleted (Add to space album, or a space that was skipped)', n_steps_dropped;
+    END IF;
+  END IF;
+
+  IF current_setting('gallery.convert_favorites', true) = 'on'
+     AND to_regclass('public.asset_favorite') IS NOT NULL THEN
+    CREATE TEMP TABLE conv_favorite ON COMMIT DROP AS
+    SELECT f."userId", f."assetId"
+      FROM "asset_favorite" f
+      JOIN "asset" a ON a."id" = f."assetId" AND a."ownerId" <> f."userId" AND a."deletedAt" IS NULL
+      JOIN "user" u ON u."id" = f."userId" AND u."deletedAt" IS NULL
+     WHERE EXISTS (SELECT FROM "album_user" au
+                     JOIN "album" al ON al."id" = au."albumId" AND al."deletedAt" IS NULL
+                     JOIN "album_asset" aa ON aa."albumId" = au."albumId"
+                    WHERE au."userId" = f."userId" AND aa."assetId" = f."assetId")
+        OR EXISTS (SELECT FROM "partner" p
+                    WHERE p."sharedById" = a."ownerId" AND p."sharedWithId" = f."userId"
+                      AND a."visibility" IN ('timeline', 'hidden'));
+    CREATE TEMP TABLE conv_favorite_album ON COMMIT DROP AS
+    SELECT "userId", gen_random_uuid() AS "albumId" FROM (SELECT DISTINCT "userId" FROM conv_favorite) u;
+    INSERT INTO "album" ("id", "albumName", "description")
+    SELECT "albumId", 'Favorites from shared spaces', 'Other people''s photos you favorited in Gallery.'
+      FROM conv_favorite_album;
+    INSERT INTO "album_user" ("albumId", "userId", "role")
+    SELECT "albumId", "userId", 'owner'::album_user_role_enum FROM conv_favorite_album;
+    INSERT INTO "album_asset" ("albumId", "assetId")
+    SELECT fa."albumId", f."assetId" FROM conv_favorite f JOIN conv_favorite_album fa USING ("userId")
+    ON CONFLICT DO NOTHING;
+    GET DIAGNOSTICS n_favorites = ROW_COUNT;
+  END IF;
+
+  -- A space person maps to a member's personal person through its faces or its face identity.
+  CREATE TEMP TABLE conv_person ON COMMIT DROP AS
+  SELECT op."personGroupId", nullif(btrim(ssp."name"), '') AS "name", ssp."birthDate"
+    FROM "shared_space_person" ssp
+    JOIN "shared_space_person_face" f ON f."personId" = ssp."id"
+    JOIN "asset_face" af ON af."id" = f."assetFaceId" AND af."deletedAt" IS NULL
+    JOIN "person" op ON op."personGroupId" = af."personGroupId"
+    JOIN "shared_space_member" m ON m."spaceId" = ssp."spaceId" AND m."userId" = op."ownerId"
+   WHERE NOT ssp."isHidden" AND ssp."type" = 'person'
+  UNION
+  SELECT op."personGroupId", nullif(btrim(ssp."name"), ''), ssp."birthDate"
+    FROM "shared_space_person" ssp
+    JOIN "person_identity" pi ON pi."identityId" = ssp."identityId"
+    JOIN "person" op ON op."personGroupId" = pi."personGroupId" AND op."ownerId" = pi."ownerId"
+    JOIN "shared_space_member" m ON m."spaceId" = ssp."spaceId" AND m."userId" = op."ownerId"
+   WHERE NOT ssp."isHidden" AND ssp."type" = 'person';
+
+  UPDATE "person" p
+     SET "name" = n."name"
+    FROM (SELECT "personGroupId", min("name") AS "name" FROM conv_person WHERE "name" IS NOT NULL
+           GROUP BY "personGroupId" HAVING count(DISTINCT "name") = 1) n
+   WHERE p."personGroupId" = n."personGroupId" AND btrim(p."name") = '';
+  GET DIAGNOSTICS n_names = ROW_COUNT;
+
+  UPDATE "person" p
+     SET "birthDate" = n."birthDate"
+    FROM (SELECT "personGroupId", min("birthDate") AS "birthDate" FROM conv_person WHERE "birthDate" IS NOT NULL
+           GROUP BY "personGroupId" HAVING count(DISTINCT "birthDate") = 1) n
+   WHERE p."personGroupId" = n."personGroupId" AND p."birthDate" IS NULL;
+
+  RAISE NOTICE 'convert-spaces: % space(s) became albums (% skipped: no live member), % album photo(s), % linked-album grant(s), % workflow step(s) moved to Add to Album(s), % favorite(s) kept, % person name(s) kept',
+    n_spaces, n_skipped, n_assets, n_grants, coalesce(n_steps, 0), coalesce(n_favorites, 0), n_names;
+END $$;
+
+-- -----------------------------------------------------------------------------
 -- 0b. Remove Gallery data that stock Immich would misread.
 --
 -- These rows sit in upstream tables, so dropping the fork tables and columns
@@ -140,6 +353,67 @@ BEGIN
      WHERE "personGroupId" IN (SELECT "personGroupId" FROM "person" WHERE "type" = 'pet');
     DELETE FROM "person_group"
      WHERE "id" IN (SELECT "personGroupId" FROM "person" WHERE "type" = 'pet');
+  END IF;
+END $$;
+
+-- Person groups split on the way in (1790900000000-SplitSharedPersonGroups).
+-- Immich 3.3 lets several users own a person row in one person group (cluster
+-- groups and person sharing); Gallery split those one per owner and recorded
+-- how. This puts every row, its faces and the person_user shares back, so
+-- cluster groups and person sharing work again in Immich. It needs Gallery's
+-- one-row-per-group index gone first (section 4 drops it again, a no-op).
+-- The statements match server/src/gallery/utils/person-group-split.ts.
+DROP INDEX IF EXISTS "person_personGroupId_key";
+DO $$
+BEGIN
+  IF to_regclass('public.person_group_split') IS NOT NULL THEN
+    WITH "pending" AS MATERIALIZED (
+      SELECT "split"."splitGroupId", "split"."originalGroupId", "split"."ownerId"
+      FROM "person_group_split" AS "split"
+      WHERE EXISTS (
+        SELECT FROM "person" WHERE "person"."personGroupId" = "split"."splitGroupId" AND "person"."ownerId" = "split"."ownerId"
+      )
+      AND NOT EXISTS (
+        SELECT FROM "person" WHERE "person"."personGroupId" = "split"."originalGroupId" AND "person"."ownerId" = "split"."ownerId"
+      )
+    ),
+    "people" AS (
+      UPDATE "person" SET "personGroupId" = "pending"."originalGroupId"
+      FROM "pending"
+      WHERE "person"."personGroupId" = "pending"."splitGroupId" AND "person"."ownerId" = "pending"."ownerId"
+    ),
+    "faces" AS (
+      UPDATE "asset_face" SET "personGroupId" = "pending"."originalGroupId"
+      FROM "pending"
+      WHERE "asset_face"."personGroupId" = "pending"."splitGroupId"
+    )
+    INSERT INTO "person_audit" ("personGroupId", "ownerId")
+    SELECT "splitGroupId", "ownerId" FROM "pending";
+    DELETE FROM "person_group"
+    USING "person_group_split"
+    WHERE "person_group"."id" = "person_group_split"."splitGroupId"
+      AND NOT EXISTS (SELECT FROM "person" WHERE "person"."personGroupId" = "person_group"."id")
+      AND NOT EXISTS (SELECT FROM "asset_face" WHERE "asset_face"."personGroupId" = "person_group"."id");
+    INSERT INTO "person" ("ownerId", "personGroupId", "createdAt", "name", "thumbnailPath", "isHidden", "birthDate", "faceAssetId", "isFavorite", "color")
+    SELECT "parked"."ownerId", "parked"."personGroupId", "parked"."createdAt", "parked"."name", "parked"."thumbnailPath", "parked"."isHidden", "parked"."birthDate",
+      (SELECT "asset_face"."id" FROM "asset_face" WHERE "asset_face"."id" = "parked"."faceAssetId"), "parked"."isFavorite", "parked"."color"
+    FROM "person_group_split_person" AS "parked"
+    ON CONFLICT DO NOTHING;
+    ALTER TABLE "person_user" DISABLE TRIGGER "person_user_after_insert";
+    INSERT INTO "person_user" ("personGroupId", "sharedById", "sharedWithId", "role", "createdAt", "updatedAt", "updateId")
+    SELECT "share"."personGroupId", "share"."sharedById", "share"."sharedWithId", "share"."role", "share"."createdAt", "share"."updatedAt", "share"."updateId"
+    FROM "person_group_split_share" AS "share"
+    WHERE EXISTS (
+      SELECT FROM "person" WHERE "person"."personGroupId" = "share"."personGroupId" AND "person"."ownerId" = "share"."sharedById"
+    )
+    AND EXISTS (
+      SELECT FROM "person" WHERE "person"."personGroupId" = "share"."personGroupId" AND "person"."ownerId" = "share"."sharedWithId"
+    )
+    ON CONFLICT DO NOTHING;
+    ALTER TABLE "person_user" ENABLE TRIGGER "person_user_after_insert";
+    DELETE FROM "person_group_split_share";
+    DELETE FROM "person_group_split_person";
+    DELETE FROM "person_group_split";
   END IF;
 END $$;
 
@@ -230,8 +504,10 @@ DELETE FROM "asset_edit" WHERE "action" = 'adjust';
 -- Immich (own assets, and partners' assets under the same conditions as
 -- Immich's asset share permission), drop album links to albums the creator
 -- neither owns nor edits (Immich's album share permission), and drop asset
--- links this leaves empty. Space access to an album lives in the dropped
--- shared_space_album* tables, never in album_user.
+-- links this leaves empty. Without 0a, space access to an album lives only in
+-- the dropped shared_space_album* tables, never in album_user. With 0a, every
+-- member holds an album_user row on the space's linked albums, so a link a space
+-- owner or editor made on a linked album survives as an Immich album editor's.
 -- The asset prune covers every link, not only those made from a space: deleting
 -- a space drops the link's space row but keeps the other members' asset rows. It
 -- also drops assets of partners removed since the link was made.
@@ -284,7 +560,9 @@ DELETE FROM "system_metadata"
    'classification-config-state',
    'shared-space-face-job-cleanup-state',
    'face-suggestion-default-on-state',
-   'person-suggestion-scan-job-cleanup-state'
+   'person-suggestion-scan-job-cleanup-state',
+   'space-person-metadata-restore-state',
+   'storage-template-s3-state'
  );
 
 -- Gallery-only API key permissions (Gallery's Permission enum minus Immich's).
@@ -301,13 +579,44 @@ UPDATE "api_key" k
                 'sharedSpaceAlbum.create', 'sharedSpaceAlbum.update', 'sharedSpaceAlbum.delete',
                 'sharedSpaceAlbumFolder.create', 'sharedSpaceAlbumFolder.update', 'sharedSpaceAlbumFolder.delete',
                 'sharedSpaceLibrary.create', 'sharedSpaceLibrary.delete',
-                'userGroup.create', 'userGroup.read', 'userGroup.update', 'userGroup.delete'
+                'userGroup.create', 'userGroup.read', 'userGroup.update', 'userGroup.delete',
+                'cleanup.read', 'cleanup.update'
               ]::character varying[])
            )::character varying[] AS "permissions"
       FROM "api_key"
   ) kept
  WHERE kept."id" = k."id"
    AND kept."permissions" <> k."permissions";
+
+-- Sync checkpoints for Gallery's sync streams (Gallery's SyncEntityType values
+-- minus Immich's). Immich never reads them; they would stay in its table forever.
+DELETE FROM "session_sync_checkpoint"
+ WHERE "type" IN (
+    'AssetFavoriteDeleteV1', 'AssetFavoriteV1', 'LibraryAssetBackfillV1', 'LibraryAssetCreateV1',
+    'LibraryAssetDeleteV1', 'LibraryAssetExifBackfillV1', 'LibraryAssetExifCreateV1',
+    'LibraryDeleteV1', 'LibraryV1', 'SharedSpaceAlbumAssetBackfillV1',
+    'SharedSpaceAlbumAssetCreateV1', 'SharedSpaceAlbumAssetExifBackfillV1',
+    'SharedSpaceAlbumAssetExifCreateV1', 'SharedSpaceAlbumAssetExifUpdateV1',
+    'SharedSpaceAlbumAssetUpdateV1', 'SharedSpaceAlbumBackfillV1', 'SharedSpaceAlbumDeleteV1',
+    'SharedSpaceAlbumFolderBackfillV1', 'SharedSpaceAlbumFolderDeleteV1',
+    'SharedSpaceAlbumFolderV1', 'SharedSpaceAlbumHiddenBackfillV1',
+    'SharedSpaceAlbumHiddenDeleteV1', 'SharedSpaceAlbumHiddenV1', 'SharedSpaceAlbumLinkBackfillV1',
+    'SharedSpaceAlbumLinkDeleteV1', 'SharedSpaceAlbumLinkV1', 'SharedSpaceAlbumToAssetBackfillV1',
+    'SharedSpaceAlbumToAssetDeleteV1', 'SharedSpaceAlbumToAssetV1', 'SharedSpaceAlbumV1',
+    'SharedSpaceAssetBackfillV1', 'SharedSpaceAssetCreateV1', 'SharedSpaceAssetExifBackfillV1',
+    'SharedSpaceAssetExifCreateV1', 'SharedSpaceAssetExifUpdateV1', 'SharedSpaceAssetUpdateV1',
+    'SharedSpaceDeleteV1', 'SharedSpaceLibraryBackfillV1', 'SharedSpaceLibraryDeleteV1',
+    'SharedSpaceLibraryV1', 'SharedSpaceMemberBackfillV1', 'SharedSpaceMemberDeleteV1',
+    'SharedSpaceMemberV1', 'SharedSpaceStackAlbumBackfillV1', 'SharedSpaceStackBackfillV1',
+    'SharedSpaceStackDeleteV1', 'SharedSpaceStackLibraryBackfillV1', 'SharedSpaceStackV1',
+    'SharedSpaceToAssetBackfillV1', 'SharedSpaceToAssetDeleteV1', 'SharedSpaceToAssetV1', 'SharedSpaceV1',
+    -- space people sync
+    'FaceIdentityFavoriteDeleteV1', 'FaceIdentityFavoriteV1', 'PersonIdentityDeleteV1', 'PersonIdentityV1',
+    'SharedSpaceAssetFaceBackfillV1', 'SharedSpaceAssetFaceCreateV1', 'SharedSpaceAssetFaceUpdateV1',
+    'SharedSpacePersonAliasDeleteV1', 'SharedSpacePersonAliasV1', 'SharedSpacePersonBackfillV1',
+    'SharedSpacePersonDeleteV1', 'SharedSpacePersonFaceBackfillV1', 'SharedSpacePersonFaceDeleteV1',
+    'SharedSpacePersonFaceV1', 'SharedSpacePersonV1'
+ );
 
 -- -----------------------------------------------------------------------------
 -- 1. Drop Gallery-only triggers on Immich-native tables.
@@ -397,16 +706,23 @@ DROP TABLE IF EXISTS "shared_space_album_audit" CASCADE;
 DROP TABLE IF EXISTS "shared_space_album" CASCADE;
 DROP TABLE IF EXISTS "shared_space_album_folder_audit" CASCADE;
 DROP TABLE IF EXISTS "shared_space_album_folder" CASCADE;
+DROP TABLE IF EXISTS "shared_space_withheld_names" CASCADE;
 DROP TABLE IF EXISTS "shared_space_member" CASCADE;
 DROP TABLE IF EXISTS "shared_space" CASCADE;
 
 -- Face identities
+DROP TABLE IF EXISTS "person_cover" CASCADE;
+DROP TABLE IF EXISTS "shared_space_person_cover" CASCADE;
 DROP TABLE IF EXISTS "person_identity" CASCADE;
 DROP TABLE IF EXISTS "person_pet" CASCADE;
+DROP TABLE IF EXISTS "person_group_split" CASCADE;
+DROP TABLE IF EXISTS "person_group_split_share" CASCADE;
+DROP TABLE IF EXISTS "person_group_split_person" CASCADE;
 DROP TABLE IF EXISTS "face_repair_scan_flagged_face" CASCADE;
 DROP TABLE IF EXISTS "face_repair_decline" CASCADE;
 DROP TABLE IF EXISTS "face_repair_lock" CASCADE;
 DROP TABLE IF EXISTS "face_repair_scan" CASCADE;
+DROP TABLE IF EXISTS "face_identity_favorite" CASCADE;
 DROP TABLE IF EXISTS "face_identity_face" CASCADE;
 DROP TABLE IF EXISTS "asset_face_creator" CASCADE;
 DROP TABLE IF EXISTS "face_identity" CASCADE;
@@ -432,12 +748,35 @@ DROP TABLE IF EXISTS "asset_duplicate_checksum" CASCADE;
 DROP TABLE IF EXISTS "asset_favorite_audit" CASCADE;
 DROP TABLE IF EXISTS "asset_favorite" CASCADE;
 
+-- Space people sync audit tables (specs/2026-12-04-space-people-sync-design.md).
+DROP TABLE IF EXISTS "shared_space_person_audit" CASCADE;
+DROP TABLE IF EXISTS "shared_space_person_face_audit" CASCADE;
+DROP TABLE IF EXISTS "shared_space_person_alias_audit" CASCADE;
+DROP TABLE IF EXISTS "face_identity_favorite_audit" CASCADE;
+DROP TABLE IF EXISTS "person_identity_audit" CASCADE;
+
 -- Gallery job stamps (pet detection, classification) beside asset_job_status.
 DROP TABLE IF EXISTS "asset_job_status_gallery" CASCADE;
 
 -- Video trims, cleaned up in step 1 above.
 DROP TABLE IF EXISTS "asset_video_trim" CASCADE;
 DROP TABLE IF EXISTS "asset_image_adjust" CASCADE;
+
+-- Library Cleanup (specs/2026-09-23-library-cleanup-design.md)
+DROP TABLE IF EXISTS "cleanup_decision" CASCADE;
+DROP TABLE IF EXISTS "cleanup_day_review" CASCADE;
+DROP TABLE IF EXISTS "asset_quality" CASCADE;
+-- Spatial Scene depth maps. Immich has no equivalent; the <assetId>_depth.png
+-- files stay in the thumbnails folder, where Immich never reads them.
+DROP TABLE IF EXISTS "asset_spatial_scene" CASCADE;
+-- Spatial Scene per-photo choices, which only mean anything beside the depth maps.
+DROP TABLE IF EXISTS "asset_spatial_scene_offer" CASCADE;
+-- Data Saver video copies. Immich has no equivalent; the <assetId>_ds.mp4
+-- files stay in the encoded-video folder, where Immich never reads them.
+DROP TABLE IF EXISTS "asset_data_saver_video" CASCADE;
+-- Best frames of video faces. The faces stay in asset_face; the <assetId>_faces/
+-- folders stay in the thumbnails folder, where Immich never reads them.
+DROP TABLE IF EXISTS "asset_face_video_frame" CASCADE;
 
 -- -----------------------------------------------------------------------------
 -- 3. Drop Gallery-only functions.
@@ -474,6 +813,15 @@ DROP FUNCTION IF EXISTS asset_favorite_delete_audit() CASCADE;
 DROP FUNCTION IF EXISTS asset_favorite_after_insert() CASCADE;
 DROP FUNCTION IF EXISTS asset_favorite_after_delete() CASCADE;
 DROP FUNCTION IF EXISTS asset_is_favorite_after_write() CASCADE;
+DROP FUNCTION IF EXISTS gallery_bump_update_id() CASCADE;
+DROP FUNCTION IF EXISTS shared_space_person_delete_audit() CASCADE;
+DROP FUNCTION IF EXISTS shared_space_person_face_delete_audit() CASCADE;
+DROP FUNCTION IF EXISTS shared_space_person_face_update_audit() CASCADE;
+DROP FUNCTION IF EXISTS shared_space_person_alias_delete_audit() CASCADE;
+DROP FUNCTION IF EXISTS face_identity_favorite_delete_audit() CASCADE;
+DROP FUNCTION IF EXISTS face_identity_favorite_update_audit() CASCADE;
+DROP FUNCTION IF EXISTS person_identity_delete_audit() CASCADE;
+DROP FUNCTION IF EXISTS person_identity_update_audit() CASCADE;
 
 -- -----------------------------------------------------------------------------
 -- 4. Drop Gallery-added columns from Immich-native tables.
@@ -488,6 +836,12 @@ ALTER TABLE "asset_job_status"  DROP COLUMN IF EXISTS "petsDetectedAt";
 ALTER TABLE "asset_job_status"  DROP COLUMN IF EXISTS "classifiedAt";
 -- Databases from before 1798200000000-DropLibraryCreateId.
 DROP INDEX IF EXISTS "library_createId_idx";
+-- Library Cleanup indexes on Immich tables.
+DROP INDEX IF EXISTS "asset_localMonthDay_idx";
+DROP INDEX IF EXISTS "asset_cleanup_localDateTime_idx";
+DROP INDEX IF EXISTS "asset_exif_fileSizeInByte_idx";
+-- Aspect ratio filter index on an Immich table.
+DROP INDEX IF EXISTS "asset_aspectClass_idx";
 ALTER TABLE "library"           DROP COLUMN IF EXISTS "createId";
 -- 1791000000000-RepointFaceReviewToPersonGroup added this unique index to make option M's
 -- one-person-per-group invariant a database fact. It lives on the upstream `person` table, so
@@ -511,13 +865,49 @@ DROP INDEX IF EXISTS "asset_face_createdBy_idx";
 ALTER TABLE "asset_face"        DROP COLUMN IF EXISTS "createdBy";
 
 -- -----------------------------------------------------------------------------
--- 5. Strip Gallery's merged 'classification' key out of system_metadata's
---    system-config row (added by migration 1778000000000).
+-- 5. Strip Gallery's settings out of system_metadata's system-config row and
+--    out of each user's preferences.
+--
+-- Stock Immich warns about every unknown key in system-config on each config
+-- load, until an admin next saves the settings. The list is every fork path in
+-- the config DTO (server/src/gallery/dtos/config.dto.ts and its spreads in
+-- server/src/dtos/config.dto.ts); revert-to-immich.spec.ts fails until a new
+-- one is added here. 'classification' holds the categories that migration
+-- 1778000000000 merged in from the dropped classification tables.
 -- -----------------------------------------------------------------------------
 UPDATE "system_metadata"
-   SET "value" = "value" - 'classification'
- WHERE "key" = 'system-config'
-   AND "value" ? 'classification';
+   SET "value" = "value"
+     #- '{classification}'
+     #- '{memories}'
+     #- '{storageUsage}'
+     #- '{backup,database,s3}'
+     #- '{ffmpeg,dataSaver}'
+     #- '{job,peopleBackfill}'
+     #- '{job,petDetection}'
+     #- '{job,classification}'
+     #- '{job,qualityAnalysis}'
+     #- '{job,spatialScene}'
+     #- '{job,personCover}'
+     #- '{machineLearning,clip,maxDistance}'
+     #- '{machineLearning,petDetection}'
+     #- '{machineLearning,petRecognition}'
+     #- '{machineLearning,facialRecognition,suggestions}'
+     #- '{machineLearning,facialRecognition,suggestionMaxDistance}'
+     #- '{machineLearning,facialRecognition,video}'
+     #- '{machineLearning,facialRecognition,covers}'
+     #- '{machineLearning,spatialScene}'
+     #- '{nightlyTasks,clusterNewPets}'
+     #- '{server,mergePeopleAcrossOwners}'
+     #- '{server,spaceEditorsCanAddMembers}'
+     #- '{server,spaceEditorsCanChangeRoles}'
+ WHERE "key" = 'system-config';
+
+-- Gallery's per-type memory switches (memories.types), which Immich's
+-- preferences do not have.
+UPDATE "user_metadata"
+   SET "value" = "value" #- '{memories,types}'
+ WHERE "key" = 'preferences'
+   AND "value" #> '{memories,types}' IS NOT NULL;
 
 -- -----------------------------------------------------------------------------
 -- 6. Delete Gallery-added rows from migration_overrides.
@@ -529,6 +919,27 @@ UPDATE "system_metadata"
 -- -----------------------------------------------------------------------------
 DELETE FROM "migration_overrides"
  WHERE "name" IN (
+   'function_gallery_bump_update_id',
+   'function_shared_space_person_delete_audit',
+   'function_shared_space_person_face_delete_audit',
+   'function_shared_space_person_face_update_audit',
+   'function_shared_space_person_alias_delete_audit',
+   'function_face_identity_favorite_delete_audit',
+   'function_face_identity_favorite_update_audit',
+   'function_person_identity_delete_audit',
+   'function_person_identity_update_audit',
+   'trigger_shared_space_person_delete_audit',
+   'trigger_shared_space_person_face_delete_audit',
+   'trigger_shared_space_person_face_update_audit',
+   'trigger_shared_space_person_face_bump_update_id',
+   'trigger_shared_space_person_alias_delete_audit',
+   'trigger_shared_space_person_alias_bump_update_id',
+   'trigger_face_identity_favorite_delete_audit',
+   'trigger_face_identity_favorite_update_audit',
+   'trigger_face_identity_favorite_bump_update_id',
+   'trigger_person_identity_delete_audit',
+   'trigger_person_identity_update_audit',
+   'trigger_person_identity_bump_update_id',
    'function_asset_library_delete_audit',
    'function_library_after_insert',
    'function_library_user_delete_after_audit',
@@ -578,6 +989,10 @@ DELETE FROM "migration_overrides"
    'index_shared_space_album_folder_nested_name_key',
    'index_shared_space_album_folder_root_name_key',
    'function_shared_space_album_folder_delete_audit',
+   'index_asset_localMonthDay_idx',
+   'index_asset_cleanup_localDateTime_idx',
+   'index_asset_aspectClass_idx',
+   'index_asset_quality_ownerId_screenshot_idx',
    'trigger_asset_library_delete_audit',
    'trigger_classification_category_updatedAt',
    'trigger_face_identity_face_updatedAt',
@@ -623,14 +1038,16 @@ DELETE FROM "migration_overrides"
 -- 6b. Delete Gallery's own workflow plugin.
 --
 -- Plugins are stored IN THE DATABASE (`plugin.wasmBytes`), not just on disk, and the server loads
--- every row from `getForLoad()` at boot. Gallery ships `gallery-core`, whose wasm imports the
--- fork-only `gallery` host function. Upstream Immich does not register that function, so leaving
--- the row behind makes its microservices worker die on startup with
+-- every enabled row from `getForLoad()` at boot. Current Gallery ships `gallery-core` as a no-op
+-- wasm with no custom host import (its steps run in Gallery's TypeScript), so stock Immich loads it
+-- but every Gallery step would do nothing. Gallery releases before that change shipped a wasm that
+-- imports the fork-only `gallery` host function. A database last booted by one of those still holds
+-- that wasm (the row keeps version 1.0.0 and is rewritten in place only by a newer Gallery boot), and
+-- stock Immich's microservices worker then dies on startup with
 --
 --   cannot resolve import "extism:host/user" "gallery"
 --
--- and the server never answers /api/server/ping. Unlike the migration_overrides cleanup above, this
--- one is load-bearing: skip it and upstream Immich does not boot at all.
+-- so for such a database this delete is load-bearing.
 --
 -- `plugin_method` cascades from `plugin`, and `workflow_step.pluginMethodId` cascades from
 -- `plugin_method`, so this also removes any workflow step wired to a Gallery action. Those steps
@@ -678,7 +1095,7 @@ END $$;
 
 -- 1782000000000-AddAssetExifDescriptionTrigramIndex added a fork-only GIN
 -- trigram index on asset_exif.description (for timeline description filtering)
--- that v2.7.5 does not have, plus its migration_overrides registration row.
+-- that upstream Immich does not have, plus its migration_overrides registration row.
 DROP INDEX IF EXISTS "idx_asset_exif_description_trigram";
 DELETE FROM "migration_overrides" WHERE "name" = 'index_idx_asset_exif_description_trigram';
 
@@ -686,15 +1103,62 @@ DELETE FROM "migration_overrides" WHERE "name" = 'index_idx_asset_exif_descripti
 -- asset."localDateTime" for the filter panel's taken range.
 DROP INDEX IF EXISTS "asset_localDateTime_range_idx";
 
--- 1783628194057-DisablePostgresJit set jit=off on the application role. Restore
--- the PostgreSQL default so the reverted database carries no Gallery-specific
--- planner tuning.
-ALTER ROLE CURRENT_USER RESET jit;
+-- jit=off: restore the PostgreSQL default so the reverted database carries no
+-- Gallery-specific planner tuning. 1799800000000-ScopeJitOffToDatabase keeps the
+-- setting on this database (RC builds recorded it as 1799400000000). Before it,
+-- 1783628194057-DisablePostgresJit set it on the application role, which only that
+-- role can reset here; on such a database this resets the role running the script,
+-- so run it as the application role.
+-- ALTER DATABASE needs the database owner or a superuser. Without that privilege
+-- the migration also left the setting on the role, so the role is reset instead.
+-- The gallery_migrations lookup runs through EXECUTE: PL/pgSQL plans a static
+-- query before running it, so on a database from before the ledger split (no
+-- gallery_migrations table) a static one fails even behind an IF.
+DO $$
+DECLARE
+  database_reset boolean := true;
+  scoped boolean := false;
+BEGIN
+  BEGIN
+    EXECUTE format('ALTER DATABASE %I RESET jit', current_database());
+  EXCEPTION WHEN insufficient_privilege THEN
+    database_reset := false;
+    RAISE WARNING 'jit stays as set on database %: % cannot alter it', current_database(), CURRENT_USER;
+  END;
+  IF to_regclass('public.gallery_migrations') IS NOT NULL THEN
+    EXECUTE $q$SELECT EXISTS (SELECT FROM "gallery_migrations" WHERE "name" IN
+      ('1799800000000-ScopeJitOffToDatabase', '1799400000000-ScopeJitOffToDatabase'))$q$ INTO scoped;
+  END IF;
+  IF NOT database_reset OR NOT scoped THEN
+    EXECUTE 'ALTER ROLE CURRENT_USER RESET jit';
+  END IF;
+END $$;
 
--- No post-tag upstream migration needs reversing right now. `upstream.version` is
--- 3.3.1 and this branch's `server/src/schema/migrations/` is identical to upstream
--- v3.3.1's (same 100 files, unchanged from v3.3.0), so every upstream migration Gallery
--- carries is one the tagged release also ships. The 3.3.0 -> 3.3.1 bump removed nothing.
+-- Post-tag upstream migrations this branch carries: none. `upstream.version` is 4.0.1, which
+-- ships every upstream migration in this tree, and FUTO Backups 1.47.0 as this branch does.
+--
+-- The 4.0.0 -> 4.0.1 bump removed nothing: 4.0.1 adds no migrations.
+-- The 3.4.2 -> 4.0.0 bump removed thirteen entries, now shipped by the tag:
+-- 1795125596774-AddAssetVideoIsFragmented, 1795460399401-AddSessionSyncCheckpointIsPendingReset,
+-- 1795463242422-AddAuthChallengeCodeChallenge, 1795654396198-AssetOriginalPathByteOrder,
+-- 1796032388298-ChangeKeyframeTimesAndVideoBitrateToBigint, 1796321788275-AddAlbumIsPinnedColumn,
+-- 1796376249454-KeepClipModelForExistingInstances, 1796382226277-InlineVectors,
+-- 1796389612254-RemoveBackupsBetaConfig, 1796659651844-MarkSetupCompleteForExistingInstances,
+-- 1797011494026-AddAssetVideoTimeBaseNum, 1797014469784-CreateAssetUploadTable and
+-- 1797515777101-RemoveAssetReplacePermission (with their schema rollbacks), the six FUTO Backups
+-- orchestrator migrations 1.18.1 lacked (1796153668193-ResticEndpoints .. 1796331000000-RepositoryExcludes),
+-- and the AlbumV3 / SyncPendingResetV1 checkpoint values.
+-- The 3.4.0 -> 3.4.1 bump removed nothing: 3.4.1 adds no migrations.
+-- The 3.4.0-rc.3 -> 3.4.0 bump removed nothing: 3.4.0 adds no migrations.
+-- The 3.4.0-rc.2 -> 3.4.0-rc.3 bump removed nothing: rc.3 adds no migrations.
+-- The 3.4.0-rc.1 -> 3.4.0-rc.2 bump removed nothing: rc.2 adds no migrations.
+-- The 3.4.0-rc.0 -> 3.4.0-rc.1 bump removed nothing: rc.1 adds no migrations.
+-- The 3.3.5 -> 3.4.0-rc.0 bump removed three entries, now shipped by the tag:
+-- 1792511451454-AddPasskeyTable, 1792517020180-AddUpdateIdIndexes and
+-- 1792568637987-AddAssetOwnerIdUpdateIdIndex (with their schema rollbacks), plus the passkey.* and
+-- clusterGroup.admin permission values stripped from API keys.
+-- Before 3.3.5 none needed reversing: on 3.3.1 this branch's upstream migrations were identical to
+-- the tag's. The 3.3.0 -> 3.3.1 bump removed nothing.
 -- The 3.2.4 -> 3.3.0 bump removed four more entries, for the
 -- same reason as below: 1789419229196-ConvertUserOAuthIdEmptyStringToNull,
 -- 1790587508209-RenameGeoNamesCountries, 1790616293884-PersonSharing and
@@ -812,12 +1276,14 @@ DELETE FROM "kysely_migrations"
    '1789000000000-AddFacePersonVerdictStatusCreatedAtIdIndex',
   '1787100000000-DropPersonFksBeforeClusterGroups',
   '1790000000000-FixFaceRepairScanInFlightIndex',
+  '1790900000000-SplitSharedPersonGroups',
   '1791000000000-RepointFaceReviewToPersonGroup',
   '1792123120451-AddSharedLinkSpaceId',
   '1793000000000-AddSharedSpaceAlbumHidden',
   '1793100000000-AddSharedSpaceAlbumFolderTable',
   '1793200000000-SharedSpaceAlbumFolderAuditTable',
   '1793300000000-ClearPreOptionMFaceRepairScans',
+  '1793400000000-AddCleanupTables',
   -- #763 per-user favorites. Renumbered off 1784000000000/1784100000000 during the v3.2.0 rebase:
   -- 1784000000000 was already taken by FixFaceRepairScanInFlightIndexOverride above.
   '1794000000000-AddAssetFavoriteTables',
@@ -833,6 +1299,24 @@ DELETE FROM "kysely_migrations"
   '1798800000000-RestoreAssetIsFavoriteProjection',
   '1798900000000-MoveVideoTrimToSidecar',
   '1799000000000-AddAssetImageAdjustTable',
+  '1799100000000-AddSharedSpaceEditorMemberPermissions',
+  '1799500000000-AddCleanupTables',
+  '1799600000000-AddAssetQualityScreenshotVersion',
+  '1799700000000-AddAssetSpatialSceneTable',
+  '1799800000000-ScopeJitOffToDatabase',
+  '1799900000000-AddAssetDataSaverVideoTable',
+  '1800000000000-AddAssetFaceVideoFrameTable',
+  '1800100000000-AddVideoPetsSampledAt',
+  '1800800000000-AddAssetAspectClassIndex',
+  '1801000000000-AddAssetSpatialSceneOfferTable',
+  '1801100000000-AddFaceIdentityFavoriteTable',
+  '1801200000000-AddPersonCoverTables',
+  '1801300000000-AddPersonIdentityManualLink',
+  '1801400000000-AddSpacePersonMetadataAuthor',
+  '1801500000000-AddSpacePeopleSync',
+  '1801650000000-RestoreSpacePersonMetadataAuthors',
+  '1802000000000-RaiseAspectClassPanoramaThreshold',
+  '1802300000000-AddSharedSpaceWithheldNames',
   -- Pre-rename name, recorded by builds from before the ledger split: this migration was
   -- renumbered off 1793000000000 when fork PR #1060 took that timestamp, but rolling RC instances
   -- had already recorded the pre-rename name. Drop that row too, or upstream's migrator aborts
@@ -858,10 +1342,8 @@ DELETE FROM "kysely_migrations"
    -- the upstream file, so it stays.
    '1776735180298-ChangeDurationToInteger'
 
-   -- Post-tag upstream migrations pulled in by rebase would follow here, paired with
-   -- schema rollbacks in step 7 and kept timestamp-sorted. None right now:
-   -- `upstream.version` is 3.3.1 and every upstream migration this branch carries ships
-   -- in that tag (see step 7).
+   -- Post-tag upstream migrations pulled in by rebase go here, paired with schema rollbacks in
+   -- step 7 and kept timestamp-sorted. None at `upstream.version` 4.0.1.
  );
 
 -- Gallery builds since the ledger split record fork migrations in their own table instead. The
@@ -927,13 +1409,14 @@ BEGIN
        'shared_space_face_match_backfill_target',
        'shared_space_asset_audit', 'shared_space_member_audit',
        'shared_space_audit', 'shared_space_asset', 'shared_space_member',
+       'shared_space_withheld_names',
        'shared_space_album', 'shared_space_album_audit',
        'shared_space_album_user', 'shared_space_album_user_audit',
        'shared_space_album_hidden', 'shared_space_album_hidden_audit',
        'shared_space_album_asset_audit', 'shared_space_album_folder',
        'shared_space_album_folder_audit',
        'album_space_asset_audit', 'album_space_asset',
-       'face_identity_face', 'face_identity', 'asset_face_creator',
+       'face_identity_face', 'face_identity_favorite', 'face_identity', 'asset_face_creator',
        'shared_link_space',
        'shared_space', 'user_group_member', 'user_group',
        'classification_prompt_embedding', 'classification_category',
@@ -942,11 +1425,19 @@ BEGIN
        'face_repair_scan_flagged_face', 'face_repair_lock',
        'pet_search',
        'asset_favorite_audit', 'asset_favorite',
+       'shared_space_person_audit', 'shared_space_person_face_audit', 'shared_space_person_alias_audit',
+       'face_identity_favorite_audit', 'person_identity_audit',
        'asset_job_status_gallery',
        'asset_video_trim',
        'asset_image_adjust',
+       'asset_spatial_scene', 'asset_spatial_scene_offer',
+       'asset_data_saver_video',
+       'asset_face_video_frame',
+       'person_cover', 'shared_space_person_cover',
        'person_identity',
        'person_pet',
+       'person_group_split', 'person_group_split_share', 'person_group_split_person',
+       'cleanup_decision', 'cleanup_day_review', 'asset_quality',
        'gallery_migrations', 'gallery_migrations_lock'
      );
   IF fork_tables_left > 0 THEN

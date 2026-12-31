@@ -1,4 +1,4 @@
-# XMP Sidecars
+# XMP sidecars
 
 Gallery supports XMP sidecar files: external `.xmp` files that store metadata for an image or video in XML format. During the metadata extraction job Gallery will read & import metadata from `.xmp` files, and during the Sidecar Write job it will _write_ metadata back to `.xmp`.
 
@@ -6,7 +6,7 @@ Gallery supports XMP sidecar files: external `.xmp` files that store metadata fo
 Tools like Lightroom, Darktable, digiKam and other applications can also be configured to write changes to `.xmp` files, in order to avoid modifying the original file.
 :::
 
-## Metadata Fields
+## Metadata fields
 
 Gallery does not support _all_ metadata fields. Below is a table showing what fields Gallery can _read_ and _write_. Writes do not replace the entire file contents; they are merged with any existing fields.
 
@@ -26,7 +26,7 @@ Gallery automatically queues a Sidecar Write job after editing the description, 
 All other fields (e.g. `Creator`, `Source`, IPTC, Lightroom edits) remain in the `.xmp` file and are **not searchable** in Gallery.
 :::
 
-## File Naming Rules
+## File naming rules
 
 A sidecar must share the base name of the media file:
 
@@ -36,7 +36,7 @@ A sidecar must share the base name of the media file:
 
 If both `.jpg.xmp` and `.xmp` are present, Gallery uses the **`.jpg.xmp`** file.
 
-## CLI Support
+## CLI support
 
 1. **Detect** – Gallery looks for a `.xmp` file placed next to each media file during upload.
 2. **Copy** – Both the media and the sidecar file are copied into Gallery's internal library folder.  
@@ -46,7 +46,7 @@ If both `.jpg.xmp` and `.xmp` are present, Gallery uses the **`.jpg.xmp`** file.
 3. **Extract** – Selected metadata (title, description, date, rating, tags) is parsed from the sidecar and saved to the database.
 4. **Write-back** – If you later update tags, rating, or description in the web UI, Gallery will update **both** the database _and_ the copied `.xmp` file to stay in sync.
 
-## External Library (Mounted Folder) Support
+## External library (mounted folder) support
 
 1. **Detect** – The `DISCOVER` job automatically associates `.xmp` files that sit next to existing media files in your mounted folder. No files are moved or renamed.
 2. **Extract** – Gallery reads and saves the same metadata fields from the sidecar to the database.
@@ -56,7 +56,7 @@ If both `.jpg.xmp` and `.xmp` are present, Gallery uses the **`.jpg.xmp`** file.
 If the mount is **read-only**, Gallery cannot write the sidecar and the edit is **silently reverted**: the new value is saved to the database, then overwritten again when the file is re-read. No error is shown. See issue [#10538](https://github.com/immich-app/immich/issues/10538) for more details.
 :::
 
-## Admin Jobs
+## Admin jobs
 
 Gallery provides two admin jobs for managing sidecars:
 
@@ -65,4 +65,4 @@ Gallery provides two admin jobs for managing sidecars:
 | `DISCOVER` | Finds new `.xmp` files next to media that don’t already have one linked                           |
 | `SYNC`     | Re-reads existing `.xmp` files and refreshes metadata in the database (e.g. after external edits) |
 
-![Sidecar Admin Jobs](./img/sidecar-jobs.webp)
+![Sidecar admin jobs](./img/sidecar-jobs.webp)

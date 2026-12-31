@@ -1,9 +1,13 @@
+import { PEOPLE_PAGE_SIZE } from '#lib/constants.ts';
+import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+import { authenticate } from '#lib/utils/auth.ts';
+import { getFormatter } from '#lib/utils/i18n.ts';
+import {
+  getPersistedPeopleFilterBy,
+  getPersistedPeopleSortParam,
+  peopleFilterToTypeParam,
+} from '#lib/utils/people-filter.ts';
 import { getAllPeople, getPeopleStatistics } from '@immich/sdk';
-import { PEOPLE_PAGE_SIZE } from '$lib/constants';
-import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-import { authenticate } from '$lib/utils/auth';
-import { getFormatter } from '$lib/utils/i18n';
-import { getPersistedPeopleFilterBy, peopleFilterToTypeParam } from '$lib/utils/people-filter';
 import type { PageLoad } from './$types';
 
 export const load = (async ({ parent, url }) => {
@@ -23,6 +27,7 @@ export const load = (async ({ parent, url }) => {
     withSharedSpaces: true,
     size: PEOPLE_PAGE_SIZE,
     $type: type,
+    sortBy: getPersistedPeopleSortParam(),
   });
 
   // parent() resolves once the root layout's init() has populated the feature-flags manager.

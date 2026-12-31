@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import SearchModeControl from '../search-mode-control.svelte';
 
 beforeAll(async () => {
-  register('en-US', () => import('$i18n/en.json'));
+  register('en-US', () => import('#i18n/en.json'));
   await init({ fallbackLocale: 'en-US' });
   await waitLocale('en-US');
 });
@@ -15,8 +15,8 @@ describe('search-mode-control — rail variant', () => {
     render(SearchModeControl, { props: { variant: 'rail', mode: 'smart', onSelect: vi.fn() } });
 
     const values = (screen.getAllByRole('radio') as HTMLInputElement[]).map((radio) => radio.value);
-    // the local Omarchy layer adds 'ask' (questions for Curator)
-    expect(values).toEqual(['smart', 'metadata', 'description', 'ocr', 'ask']);
+    // the local Omarchy layer adds 'ask' (questions for Curator) after Gallery's modes
+    expect(values).toEqual(['smart', 'metadata', 'description', 'ocr', 'fullPath', 'ask']);
   });
 
   it('checks the radio matching the active mode', () => {
@@ -68,6 +68,7 @@ describe('search-mode-control — chip variant', () => {
       'Filename',
       'Description',
       'OCR',
+      'Full path or folder',
       'Ask',
     ]);
   });

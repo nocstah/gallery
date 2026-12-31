@@ -1,22 +1,25 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
-  import { page } from '$app/state';
-  import { shortcuts } from '$lib/actions/shortcut';
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import LinkToDocs from './LinkToDocs.svelte';
-  import DuplicatesCompareControl from './DuplicatesCompareControl.svelte';
-  import { libraryNamed } from '$lib/gallery/libraries/library-words';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { languageManager } from '$lib/managers/language-manager.svelte';
-  import ShortcutsModal from '$lib/modals/ShortcutsModal.svelte';
-  import { Route } from '$lib/route';
-  import { locale } from '$lib/stores/preferences.store';
-  import { handleError } from '$lib/utils/handle-error';
-  import type { ShortcutSection } from '$lib/utils/shortcut-sheet';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import { libraryNamed } from '#lib/gallery/libraries/library-words.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { languageManager } from '#lib/managers/language-manager.svelte.ts';
+  import ShortcutsModal from '#lib/modals/ShortcutsModal.svelte';
+  import { updateAssetsMutation } from '#lib/queries/asset.query.ts';
+  import { createPreloadedQuery, executeMutation } from '#lib/queries/client.ts';
+  import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
+  import {
+    deleteDuplicatesMutation,
+    getAssetDuplicatesQuery,
+    removeDuplicateGroups,
+    resolveDuplicatesMutation,
+  } from '#lib/queries/duplicate.query.ts';
+  import { createStackMutation } from '#lib/queries/stack.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { locale } from '#lib/stores/preferences.store.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import type { ShortcutSection } from '#lib/utils/shortcut-sheet.ts';
   import type { AssetResponseDto } from '@immich/sdk';
-  import { createStack, deleteDuplicates, resolveDuplicates, updateAssets } from '@immich/sdk';
-  import { Button, HStack, Icon, IconButton, modalManager, Text, toastManager } from '@immich/ui';
+  import { Button, HStack, Icon, IconButton, Text, modalManager, shortcuts, toastManager } from '@immich/ui';
   import {
     mdiCheckOutline,
     mdiChevronLeft,
@@ -27,13 +30,24 @@
     mdiTrashCanOutline,
   } from '@mdi/js';
   import { t } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import type { PageData } from './$types';
+  import DuplicatesCompareControl from './DuplicatesCompareControl.svelte';
+  import LinkToDocs from './LinkToDocs.svelte';
+
+  const queries = {
+    config: createPreloadedQuery(getUserConfigQuery),
+    duplicates: createPreloadedQuery(getAssetDuplicatesQuery),
+  };
+  const config = $derived(queries.config.data);
+  const allDuplicates = $derived(queries.duplicates.data);
 
   interface Props {
     data: PageData;
   }
 
-  let { data = $bindable() }: Props = $props();
+  let { data }: Props = $props();
 
   // Local Omarchy layer: the page's own keys as one section of the shortcuts sheet (utils/shortcut-sheet), the arrows
   // through the groups (bound below) with them
@@ -52,11 +66,16 @@
     },
   ]);
 
-  let duplicates = $state(data.duplicates);
-  let qrSlips = $state(data.qrSlips);
+  let includeQrSlips = $state(false);
+  const hiddenQrIds = $derived(includeQrSlips ? undefined : data.qrDuplicateIds);
+  const duplicates = $derived(
+    hiddenQrIds?.size ? allDuplicates.filter(({ duplicateId }) => !hiddenQrIds.has(duplicateId)) : allDuplicates,
+  );
+  const qrSlips = $derived(
+    hiddenQrIds?.size ? allDuplicates.filter(({ duplicateId }) => hiddenQrIds.has(duplicateId)) : [],
+  );
   const showQrSlips = () => {
-    duplicates = [...duplicates, ...qrSlips];
-    qrSlips = [];
+    includeQrSlips = true;
   };
   let showMore = $state(false);
 
@@ -72,6 +91,8 @@
     })(),
   );
 
+  const navigateToDuplicatesIndex = async () => goto(getIndexLink(duplicatesIndex));
+
   let hasDuplicates = $derived(duplicates.length > 0);
   const withConfirmation = async (callback: () => Promise<void>, prompt?: string, confirmText?: string) => {
     if (prompt && confirmText) {
@@ -82,11 +103,7 @@
       }
     }
 
-    try {
-      return await callback();
-    } catch (error) {
-      handleError(error, $t('errors.unable_to_resolve_duplicate'));
-    }
+    return callback();
   };
 
   const deletedNotification = (trashedCount: number) => {
@@ -94,35 +111,35 @@
       return;
     }
 
-    const message = featureFlagsManager.value.trash
+    const message = config.trash.enabled
       ? $t('assets_moved_to_trash_count', { values: { count: trashedCount } })
       : $t('permanently_deleted_assets_count', { values: { count: trashedCount } });
     toastManager.primary(libraryNamed(message));
   };
 
   const handleResolve = async (duplicateId: string, duplicateAssetIds: string[], trashIds: string[]) => {
-    const forceDelete = !featureFlagsManager.value.trash;
+    const forceDelete = !config.trash.enabled;
     const shouldConfirmDelete = trashIds.length > 0 && forceDelete;
 
     return withConfirmation(
       async () => {
         const keepAssetIds = duplicateAssetIds.filter((id) => !trashIds.includes(id));
 
-        const response = await resolveDuplicates({
-          duplicateResolveDto: {
-            groups: [{ duplicateId, keepAssetIds, trashAssetIds: trashIds }],
+        await executeMutation(
+          resolveDuplicatesMutation,
+          [{ duplicateResolveDto: { groups: [{ duplicateId, keepAssetIds, trashAssetIds: trashIds }] } }],
+          {
+            onSuccess: ([{ success, error, errorMessage = error }]) => {
+              if (!success) {
+                handleError(new Error(errorMessage), $t('errors.unable_to_resolve_duplicate'));
+                return;
+              }
+
+              deletedNotification(trashIds.length);
+              void navigateToDuplicatesIndex();
+            },
           },
-        });
-
-        const { success, error, errorMessage } = response[0];
-        if (!success) {
-          throw new Error(errorMessage || error);
-        }
-
-        duplicates = duplicates.filter((duplicate) => duplicate.duplicateId !== duplicateId);
-
-        deletedNotification(trashIds.length);
-        await navigateToIndex(duplicatesIndex);
+        );
       },
       shouldConfirmDelete ? $t('delete_duplicates_confirmation') : undefined,
       shouldConfirmDelete ? $t('permanently_delete') : undefined,
@@ -131,11 +148,22 @@
 
   const handleStack = async (duplicateId: string, assets: AssetResponseDto[]) => {
     const assetIds = assets.map((asset) => asset.id);
-    await createStack({ stackCreateDto: { assetIds } });
-    await updateAssets({ assetBulkUpdateDto: { ids: assetIds, duplicateId: null } });
-    duplicates = duplicates.filter((duplicate) => duplicate.duplicateId !== duplicateId);
-    await navigateToIndex(duplicatesIndex);
+    await executeMutation(createStackMutation, [{ stackCreateDto: { assetIds } }], {
+      onSuccess: () => void handleStacked(duplicateId, assetIds),
+    });
   };
+
+  const handleStacked = (duplicateId: string, assetIds: string[]) =>
+    executeMutation(
+      () => updateAssetsMutation({ error: { toast: 'errors.unable_to_resolve_duplicate' } }),
+      [{ assetBulkUpdateDto: { ids: assetIds, duplicateId: null } }],
+      {
+        onSuccess: () => {
+          removeDuplicateGroups([duplicateId]);
+          void navigateToDuplicatesIndex();
+        },
+      },
+    );
 
   const handleDeduplicateAll = async () => {
     // Use server-provided suggestedKeepAssetIds from each group
@@ -145,7 +173,7 @@
     });
 
     let prompt, confirmText;
-    if (featureFlagsManager.value.trash) {
+    if (config.trash.enabled) {
       prompt = $t('bulk_trash_duplicates_confirmation', { values: { count: idsToDelete.length } });
       confirmText = $t('confirm');
     } else {
@@ -155,32 +183,25 @@
 
     return withConfirmation(
       async () => {
-        // Resolve all groups in a single batch request
-        const response = await resolveDuplicates({
-          duplicateResolveDto: {
-            groups: duplicates.map((group) => {
-              const keepIds = new Set(group.suggestedKeepAssetIds);
-              return {
-                duplicateId: group.duplicateId,
-                keepAssetIds: group.suggestedKeepAssetIds,
-                trashAssetIds: group.assets.map((asset) => asset.id).filter((id) => !keepIds.has(id)),
-              };
-            }),
-          },
+        const groups = duplicates.map((group) => {
+          const keepIds = new Set(group.suggestedKeepAssetIds);
+          return {
+            duplicateId: group.duplicateId,
+            keepAssetIds: group.suggestedKeepAssetIds,
+            trashAssetIds: group.assets.map((asset) => asset.id).filter((id) => !keepIds.has(id)),
+          };
         });
 
-        // Count failures and show appropriate message
-        const failedCount = response.filter(({ success }) => !success).length;
-        if (failedCount > 0) {
-          toastManager.danger($t('errors.unable_to_resolve_duplicate'));
-        }
+        await executeMutation(resolveDuplicatesMutation, [{ duplicateResolveDto: { groups } }], {
+          onSuccess: (response) => {
+            if (response.some(({ success }) => !success)) {
+              toastManager.danger($t('errors.unable_to_resolve_duplicate'));
+            }
 
-        duplicates = [];
-
-        deletedNotification(idsToDelete.length);
-
-        page.url.searchParams.delete('index');
-        await goto(Route.duplicatesUtility());
+            deletedNotification(idsToDelete.length);
+            void goto(Route.duplicatesUtility());
+          },
+        });
       },
       prompt,
       confirmText,
@@ -191,35 +212,32 @@
     const ids = duplicates.map(({ duplicateId }) => duplicateId);
     return withConfirmation(
       async () => {
-        await deleteDuplicates({ bulkIdsDto: { ids } });
-
-        duplicates = [];
-
-        toastManager.primary($t('resolved_all_duplicates'));
-        page.url.searchParams.delete('index');
-        await goto(Route.duplicatesUtility());
+        await executeMutation(deleteDuplicatesMutation, [{ bulkIdsDto: { ids } }], {
+          onSuccess: () => void goto(Route.duplicatesUtility()),
+        });
       },
       $t('bulk_keep_duplicates_confirmation', { values: { count: ids.length } }),
       $t('confirm'),
     );
   };
 
-  const handleFirst = () => navigateToIndex(0);
-  const handlePrevious = () => navigateToIndex(Math.max(duplicatesIndex - 1, 0));
-  const handleNext = async () => navigateToIndex(Math.min(duplicatesIndex + 1, duplicates.length - 1));
-  const handleLast = () => navigateToIndex(duplicates.length - 1);
+  const getIndexLink = (index: number) => Route.duplicatesUtility({ index: correctDuplicatesIndex(index) });
 
-  const navigateToIndex = async (index: number) =>
-    goto(Route.duplicatesUtility({ index: correctDuplicatesIndex(index) }));
+  let firstHref = $derived(getIndexLink(0));
+  let previousHref = $derived(getIndexLink(Math.max(duplicatesIndex - 1, 0)));
+  let nextHref = $derived(getIndexLink(Math.min(duplicatesIndex + 1, duplicates.length - 1)));
+  let lastHref = $derived(getIndexLink(duplicates.length - 1));
 </script>
 
-<svelte:document
-  use:shortcuts={assetViewerManager.isViewing
-    ? []
-    : [
-        { shortcut: { key: 'ArrowLeft' }, onShortcut: handlePrevious },
-        { shortcut: { key: 'ArrowRight' }, onShortcut: handleNext },
-      ]}
+<svelte:window
+  {@attach shortcuts(
+    assetViewerManager.isViewing
+      ? []
+      : [
+          { shortcut: { key: 'ArrowLeft' }, onShortcut: () => goto(previousHref) },
+          { shortcut: { key: 'ArrowRight' }, onShortcut: () => goto(nextHref) },
+        ],
+  )}
 />
 
 <!-- Local Omarchy layer: the count of groups follows the title in data type, as on every page of the one bar -->
@@ -294,7 +312,7 @@
             <button
               type="button"
               class="ws-btn-quiet"
-              onclick={handleFirst}
+              onclick={() => goto(firstHref)}
               disabled={duplicatesIndex === 0}
               title={$t('first')}
             >
@@ -304,7 +322,7 @@
             <button
               type="button"
               class="ws-btn-quiet"
-              onclick={handlePrevious}
+              onclick={() => goto(previousHref)}
               disabled={duplicatesIndex === 0}
               title={$t('previous')}
             >
@@ -317,7 +335,7 @@
             <button
               type="button"
               class="ws-btn-quiet"
-              onclick={handleNext}
+              onclick={() => goto(nextHref)}
               disabled={duplicatesIndex === duplicates.length - 1}
               title={$t('next')}
             >
@@ -327,7 +345,7 @@
             <button
               type="button"
               class="ws-btn-quiet"
-              onclick={handleLast}
+              onclick={() => goto(lastHref)}
               disabled={duplicatesIndex === duplicates.length - 1}
               title={$t('last')}
             >

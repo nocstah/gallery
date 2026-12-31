@@ -3,6 +3,7 @@ import { BulkIdsDto } from 'src/dtos/asset-ids.response.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { StackCreateDto, StackResponseDto, StackSearchDto, StackUpdateDto, mapStack } from 'src/dtos/stack.dto.js';
 import { Permission } from 'src/enum.js';
+import { Resource } from 'src/resource-paths.js';
 import { BaseService } from 'src/services/base.service.js';
 import { findOrFail } from 'src/utils/misc.js';
 import { UUIDAssetIDParamDto } from 'src/validation.js';
@@ -24,18 +25,17 @@ export class StackService extends BaseService {
   async create(auth: AuthDto, dto: StackCreateDto): Promise<StackResponseDto> {
     await this.requireAccess({ auth, permission: Permission.AssetUpdate, ids: dto.assetIds });
 
-    // #734: AssetUpdate now grants a space Owner/Editor write access over other members'
-    // assets, but stacking is owner-only filing — and StackUpdate/StackDelete are
-    // stack-owner-only, so a stack created over someone else's assets would leave the
-    // asset owner unable to manage it. AssetDelete is the pure owner arm (checkOwnerAccess,
-    // same hasElevatedPermission as the AssetUpdate gate's isOwner sub-check). Mirrors the
-    // rbac-3 shape in asset.service.ts.
+    // #734: stacking is owner-only filing — StackUpdate/StackDelete are stack-owner-only, so a
+    // stack created over someone else's assets would leave the asset owner unable to manage it.
+    // AssetDelete is the pure owner arm (checkOwnerAccess, same hasElevatedPermission as the
+    // AssetUpdate gate). Kept explicit so the rule never depends on how AssetUpdate is granted.
     const ownedIds = await this.checkAccess({ auth, permission: Permission.AssetDelete, ids: dto.assetIds });
     if (ownedIds.size !== new Set(dto.assetIds).size) {
       throw new ForbiddenException('Stacks can only be created from assets you own');
     }
 
     const stack = await this.stackRepository.create({ ownerId: auth.user.id }, dto.assetIds, auth.user.id);
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.stacks()] });
 
     await this.eventRepository.emit('StackCreate', { stackId: stack.id, userId: auth.user.id });
 
@@ -60,6 +60,7 @@ export class StackService extends BaseService {
       { id, primaryAssetId: dto.primaryAssetId },
       auth.user.id,
     );
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.stack({ id })] });
 
     await this.eventRepository.emit('StackUpdate', { stackId: id, userId: auth.user.id });
 
@@ -69,12 +70,14 @@ export class StackService extends BaseService {
   async delete(auth: AuthDto, id: string): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.StackDelete, ids: [id] });
     await this.stackRepository.delete(id);
+    this.resourceRepository.send({ userIds: [auth.user.id], deleted: [Resource.stack({ id })] });
     await this.eventRepository.emit('StackDelete', { stackId: id, userId: auth.user.id });
   }
 
   async deleteAll(auth: AuthDto, dto: BulkIdsDto): Promise<void> {
     await this.requireAccess({ auth, permission: Permission.StackDelete, ids: dto.ids });
     await this.stackRepository.deleteAll(dto.ids);
+    this.resourceRepository.send({ userIds: [auth.user.id], deleted: dto.ids.map((id) => Resource.stack({ id })) });
     await this.eventRepository.emit('StackDeleteAll', { stackIds: dto.ids, userId: auth.user.id });
   }
 
@@ -93,6 +96,7 @@ export class StackService extends BaseService {
     }
 
     await this.assetRepository.update({ id: assetId, stackId: null });
+    this.resourceRepository.send({ userIds: [auth.user.id], changed: [Resource.stack({ id: stackId })] });
     await this.eventRepository.emit('StackUpdate', { stackId, userId: auth.user.id });
   }
 

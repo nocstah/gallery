@@ -1,8 +1,8 @@
+import TestWrapper from '#lib/components/TestWrapper.svelte';
+import SpaceActivityFeed from '#lib/components/spaces/space-activity-feed.svelte';
 import { render, screen } from '@testing-library/svelte';
 import type { Component } from 'svelte';
 import { init, register, waitLocale } from 'svelte-i18n';
-import TestWrapper from '$lib/components/TestWrapper.svelte';
-import SpaceActivityFeed from '$lib/components/spaces/space-activity-feed.svelte';
 
 function renderFeed(props: Record<string, unknown>) {
   return render(TestWrapper as Component<{ component: typeof SpaceActivityFeed; componentProps: typeof props }>, {
@@ -26,7 +26,7 @@ const makeActivity = (overrides: Record<string, unknown> = {}) => ({
 
 describe('SpaceActivityFeed', () => {
   beforeAll(async () => {
-    register('en-US', () => import('$i18n/en.json'));
+    register('en-US', () => import('#i18n/en.json'));
     await init({ fallbackLocale: 'en-US' });
     await waitLocale('en-US');
   });
@@ -47,6 +47,25 @@ describe('SpaceActivityFeed', () => {
     const activities = [makeActivity({ id: 'act-2', type: 'member_join', data: { role: 'editor' } })];
     renderFeed({ activities, spaceColor: 'primary', onLoadMore: vi.fn(), hasMore: false });
     expect(screen.getByTestId('activity-item-act-2')).toBeInTheDocument();
+  });
+
+  it('should name the inviter when member_join carries invitedByName', () => {
+    const activities = [
+      makeActivity({
+        id: 'act-4',
+        type: 'member_join',
+        userName: 'Ben',
+        data: { role: 'viewer', invitedByName: 'Anna' },
+      }),
+    ];
+    renderFeed({ activities, spaceColor: 'primary', onLoadMore: vi.fn(), hasMore: false });
+    expect(screen.getByTestId('activity-item-act-4')).toHaveTextContent('Anna added Ben as viewer');
+  });
+
+  it('should fall back to the joined-as line when member_join has no invitedByName', () => {
+    const activities = [makeActivity({ id: 'act-5', type: 'member_join', userName: 'Ben', data: { role: 'viewer' } })];
+    renderFeed({ activities, spaceColor: 'primary', onLoadMore: vi.fn(), hasMore: false });
+    expect(screen.getByTestId('activity-item-act-5')).toHaveTextContent('Ben joined as viewer');
   });
 
   it('should render space_rename event with compact styling', () => {

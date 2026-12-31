@@ -1,27 +1,29 @@
 <script lang="ts">
-  import { isDefined } from '$lib';
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import Timeline from '$lib/components/timeline/Timeline.svelte';
-  import { AssetAction } from '$lib/constants';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import type { TimelineDay } from '$lib/managers/timeline-manager/timeline-day.svelte';
-  import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-  import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-  import GeolocationPointPickerModal from '$lib/modals/GeolocationPointPickerModal.svelte';
-  import GeolocationUpdateConfirmModal from '$lib/modals/GeolocationUpdateConfirmModal.svelte';
-  import { keyboardManager } from '$lib/stores/keyboard-manager.svelte';
-  import type { LatLng } from '$lib/types';
-  import { setQueryValue } from '$lib/utils/navigation';
-  import { openFileUploadDialog } from '$lib/utils/file-uploader';
-  import { beforeChange, placesDone } from '$lib/utils/undoable';
-  import { toTimelineAsset } from '$lib/utils/timeline-util';
-  import { AssetVisibility, getAssetInfo, updateAssets } from '@immich/sdk';
-  import { Button, Icon, modalManager } from '@immich/ui';
-  import { mdiMapMarkerMultipleOutline, mdiMapMarkerOutline, mdiSelectRemove } from '@mdi/js';
+  import { isDefined } from '#lib';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import Timeline from '#lib/components/timeline/Timeline.svelte';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import type { TimelineDay } from '#lib/managers/timeline-manager/timeline-day.svelte.ts';
+  import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+  import GeolocationHelpModal from '#lib/modals/GeolocationHelpModal.svelte';
+  import GeolocationPointPickerModal from '#lib/modals/GeolocationPointPickerModal.svelte';
+  import GeolocationUpdateConfirmModal from '#lib/modals/GeolocationUpdateConfirmModal.svelte';
+  import { getAssetInfoQuery, updateAssetsMutation } from '#lib/queries/asset.query.ts';
+  import { createQuery, executeMutation, queryClient } from '#lib/queries/client.ts';
+  import { reverseGeocodeQuery } from '#lib/queries/map.query.ts';
+  import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
+  import type { LatLng } from '#lib/types.ts';
+  import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
+  import { setQueryValue } from '#lib/utils/navigation.ts';
+  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+  import { beforeChange, placesDone } from '#lib/utils/undoable.ts';
+  import { AssetVisibility } from '@immich/sdk';
+  import { Button, Icon, IconButton, LoadingSpinner, modalManager } from '@immich/ui';
+  import { mdiInformationOutline, mdiMapMarkerMultipleOutline, mdiMapMarkerOutline, mdiSelectRemove } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import type { PageData } from './$types';
-  import LoadingSpinner from '$lib/components/shared-components/LoadingSpinner.svelte';
 
   type Props = {
     data: PageData;
@@ -30,21 +32,36 @@
   let { data }: Props = $props();
 
   let isLoading = $state(false);
-  let point = $state<LatLng>();
+  let point = $state.raw<LatLng>();
   let locationUpdated = $state(false);
+  let assetPlace = $state.raw<Place>();
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
-  const options = {
+  let showOnlyWithoutGps = $state(true);
+  const options = $derived({
     visibility: AssetVisibility.Timeline,
     withStacked: true,
     withPartners: true,
     withCoordinates: true,
-  };
+    hasCoordinates: showOnlyWithoutGps ? false : undefined,
+  });
+
+  type Place = { city?: string | null; country?: string | null };
+
+  const formatPlace = ({ city, country }: Place) => [city, country].filter(Boolean).join(', ');
+  const formatPoint = ({ lat, lng }: LatLng) => `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+
+  const placeQuery = createQuery(() => ({
+    ...reverseGeocodeQuery({ lat: point?.lat ?? 0, lon: point?.lng ?? 0 }),
+    enabled: !!point && !assetPlace,
+  }));
+
+  const selectedPlace = $derived(assetPlace ?? placeQuery.data?.[0]);
+  const selectedPlaceName = $derived(selectedPlace ? formatPlace(selectedPlace) : '');
 
   const isOwnAsset = (asset: TimelineAsset) => asset.ownerId === authManager.user.id;
   // Local Omarchy layer: the page's note waits until there are photos to point at
   const isEmpty = $derived(!!timelineManager?.isInitialized && timelineManager.assetCount === 0);
-  const coordinates = $derived(point ? `${point.lat.toFixed(3)}, ${point.lng.toFixed(3)}` : '');
 
   const handleUpdate = async () => {
     if (!point) {
@@ -63,24 +80,35 @@
     const ids = assetMultiSelectManager.assets.filter((asset) => isOwnAsset(asset)).map((asset) => asset.id);
     // Local Omarchy layer: each photo's place as it was, so the change can be undone (utils/undoable)
     const before = await beforeChange(ids);
-    await updateAssets({
-      assetBulkUpdateDto: {
-        ids,
-        latitude: point.lat,
-        longitude: point.lng,
+    await executeMutation(
+      () => updateAssetsMutation({ error: { toast: 'errors.unable_to_change_location' } }),
+      [
+        {
+          assetBulkUpdateDto: {
+            ids,
+            latitude: point.lat,
+            longitude: point.lng,
+          },
+        },
+      ],
+      {
+        onSuccess: () => {
+          placesDone(ids, before);
+          void refreshUpdatedAssets();
+        },
       },
-    });
-    placesDone(ids, before);
+    );
+  };
 
+  const refreshUpdatedAssets = async () => {
     const updatedAssets = await Promise.all(
       assetMultiSelectManager.assets.map(async (asset) => {
-        const updatedAsset = await getAssetInfo({ ...authManager.params, id: asset.id });
+        const updatedAsset = await queryClient.query(getAssetInfoQuery({ ...authManager.params, id: asset.id }));
         return toTimelineAsset(updatedAsset);
       }),
     );
 
     timelineManager.upsertAssets(updatedAssets);
-
     assetMultiSelectManager.clear();
   };
 
@@ -105,16 +133,8 @@
     }
 
     point = selected;
+    assetPlace = undefined;
   };
-  const handleEscape = () => {
-    if (!assetMultiSelectManager.selectionActive) {
-      return;
-    }
-
-    assetMultiSelectManager.clear();
-    return;
-  };
-
   type AssetPoint = { latitude: number; longitude: number };
 
   const hasGps = (asset: TimelineAsset | AssetPoint): asset is AssetPoint =>
@@ -139,6 +159,7 @@
         locationUpdated = false;
       }, 1500);
       point = { lat: asset.latitude, lng: asset.longitude };
+      assetPlace = asset;
       void setQueryValue('at', asset.id);
     } else if (isOwnAsset(asset)) {
       onClick(timelineManager, timelineDay.getAssets(), timelineDay.groupTitle, asset);
@@ -154,17 +175,27 @@
        picks one), Unselect all while photos are selected, and Apply, ink, once there are photos and a place. How it
        works moved under the bar, so nothing crowds the title -->
   {#snippet buttons()}
+    <div class="ws-seg" role="group" aria-label={data.meta.title}>
+      <button type="button" aria-pressed={!showOnlyWithoutGps} onclick={() => (showOnlyWithoutGps = false)}>
+        {$t('all')}
+      </button>
+      <button type="button" aria-pressed={showOnlyWithoutGps} onclick={() => (showOnlyWithoutGps = true)}>
+        {$t('no_gps')}
+      </button>
+    </div>
     <button
       type="button"
       class="ws-geo-point"
       class:ws-geo-point-set={locationUpdated}
       onclick={handlePickPoint}
-      title={$t('location_picker_choose_on_map')}
-      aria-label={point ? `${$t('selected_gps_coordinates')}: ${coordinates}` : $t('location_picker_choose_on_map')}
+      title={selectedPlaceName && point ? formatPoint(point) : $t('location_picker_choose_on_map')}
+      aria-label={point
+        ? `${$t('selected_gps_location')}: ${selectedPlaceName || formatPoint(point)}`
+        : $t('location_picker_choose_on_map')}
     >
       <Icon icon={mdiMapMarkerOutline} size="16" />
       {#if point}
-        <span class="ws-geo-coordinates">{coordinates}</span>
+        <span class="ws-geo-coordinates">{selectedPlaceName || formatPoint(point)}</span>
       {:else}
         <span class="ws-action-label">{$t('location_picker_choose_on_map')}</span>
       {/if}
@@ -177,6 +208,7 @@
         variant="ghost"
         onclick={() => assetMultiSelectManager.clear()}
         title={$t('unselect_all')}
+        aria-label={$t('unselect_all')}
       >
         <span class="ws-action-label">{$t('unselect_all')}</span>
       </Button>
@@ -188,11 +220,21 @@
       disabled={assetMultiSelectManager.assets.length === 0 || !point}
       onclick={() => handleUpdate()}
       title={$t('apply_count', { values: { count: assetMultiSelectManager.assets.length } })}
+      aria-label={$t('apply_count', { values: { count: assetMultiSelectManager.assets.length } })}
     >
       <span class="ws-action-label">
         {$t('apply_count', { values: { count: assetMultiSelectManager.assets.length } })}
       </span>
     </Button>
+    <IconButton
+      shape="round"
+      color="secondary"
+      variant="ghost"
+      size="small"
+      icon={mdiInformationOutline}
+      aria-label={$t('about')}
+      onclick={() => modalManager.show(GeolocationHelpModal)}
+    />
   {/snippet}
 
   {#if isLoading}
@@ -207,8 +249,6 @@
     bind:timelineManager
     {options}
     assetInteraction={assetMultiSelectManager}
-    removeAction={AssetAction.ARCHIVE}
-    onEscape={handleEscape}
     withStacked
     onThumbnailClick={handleThumbnailClick}
   >

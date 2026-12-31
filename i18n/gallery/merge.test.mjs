@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
+  checkOverlay,
   enTag,
+  hasEnglishDefinition,
   mergeLocale,
+  orphanedKeyProblem,
   parseOverrides,
   translationOnlyProblem,
   unpinnedTranslationProblem,
@@ -74,4 +80,71 @@ test("a translation of an upstream key the locale lacks must be pinned", () => {
     unpinnedTranslationProblem("zh_Hant.json", "k", "Old text"),
     new RegExp(`"k en:${enTag("Old text")}"`),
   );
+});
+
+test("hasEnglishDefinition accepts upstream keys, fork keys, and CLDR plural categories only", () => {
+  const en = { up_key: "Up", admin: { existing: "Admin" } };
+  const galleryEn = {
+    fork_key: "Fork",
+    photo_count: { one: "{count} photo", other: "{count} photos" },
+  };
+  assert.equal(hasEnglishDefinition(en, galleryEn, ["up_key"]), true);
+  assert.equal(hasEnglishDefinition(en, galleryEn, ["fork_key"]), true);
+  assert.equal(
+    hasEnglishDefinition(en, galleryEn, ["photo_count", "few"]),
+    true,
+  );
+  assert.equal(
+    hasEnglishDefinition(en, galleryEn, ["photo_count", "many"]),
+    true,
+  );
+  assert.equal(
+    hasEnglishDefinition(en, galleryEn, ["photo_count", "bogus"]),
+    false,
+  );
+  assert.equal(hasEnglishDefinition(en, galleryEn, ["admin", "few"]), false);
+  assert.equal(hasEnglishDefinition(en, galleryEn, ["orphan_key"]), false);
+});
+
+test("checkOverlay flags orphaned keys while keeping translation-only overrides and CLDR plurals", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "i18n-merge-test-"));
+  const gallery = path.join(root, "gallery");
+  fs.mkdirSync(gallery);
+  try {
+    const upEn = { up_key: "Upstream text" };
+    const galEn = {
+      fork_key: "Fork text",
+      photo_count: { one: "{count} photo", other: "{count} photos" },
+    };
+    fs.writeFileSync(path.join(root, "en.json"), JSON.stringify(upEn));
+    fs.writeFileSync(path.join(root, "pl.json"), JSON.stringify({}));
+    fs.writeFileSync(path.join(gallery, "en.json"), JSON.stringify(galEn));
+    fs.writeFileSync(
+      path.join(gallery, "overrides.txt"),
+      `up_key en:${enTag(upEn.up_key)}\n`,
+    );
+    fs.writeFileSync(
+      path.join(gallery, "pl.json"),
+      JSON.stringify({
+        up_key: "Tekst z nadpisania",
+        fork_key: "Tekst forka",
+        photo_count: {
+          one: "{count} zdjęcie",
+          few: "{count} zdjęcia",
+          many: "{count} zdjęć",
+          other: "{count} zdjęć",
+        },
+        dead_key: "Sierota",
+        admin: { dead_nested: "Sierota" },
+      }),
+    );
+
+    const problems = checkOverlay({ gallery, upstream: root });
+    assert.deepEqual(problems, [
+      orphanedKeyProblem("pl.json", "dead_key"),
+      orphanedKeyProblem("pl.json", "admin.dead_nested"),
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

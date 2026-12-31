@@ -7,7 +7,7 @@ import LocationFilter from '../location-filter.svelte';
 import PeopleFilter from '../people-filter.svelte';
 
 beforeAll(async () => {
-  register('en-US', () => import('$i18n/en.json'));
+  register('en-US', () => import('#i18n/en.json'));
   await init({ fallbackLocale: 'en-US' });
   await waitLocale('en-US');
 });
@@ -122,6 +122,24 @@ describe('PeopleFilter', () => {
     expect(queryByTestId('people-item-p3')).toBeNull();
     expect(queryByTestId('people-item-p4')).toBeNull();
     expect(queryByTestId('people-item-p5')).toBeNull();
+  });
+
+  it('should match names without regard to diacritics and case', async () => {
+    const { getByTestId, queryByTestId } = render(PeopleFilter, {
+      props: {
+        people: [
+          { id: 'p1', name: 'Róza' },
+          { id: 'p2', name: 'Běta' },
+        ],
+        selectedIds: [],
+        onSelectionChange: () => {},
+      },
+    });
+
+    await fireEvent.input(getByTestId('people-search-input'), { target: { value: 'ROZA' } });
+
+    expect(queryByTestId('people-item-p1')).toBeTruthy();
+    expect(queryByTestId('people-item-p2')).toBeNull();
   });
 
   it('should show "Show N more" when list exceeds 5 items', () => {

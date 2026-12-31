@@ -9,11 +9,21 @@
 // never out of the Locked Folder, and not while another special album still holds it. Both are undoable (the bar,
 // Ctrl+Z, the toast). Every way into these albums goes through here (the album picker, the album's own Add photos,
 // uploads into it: services/album.service), so a photo is never in one of them and in Photos too.
+import { vaultEdition } from '#lib/gallery/edition.ts';
+import { libraryHas } from '#lib/gallery/libraries/library-context.svelte.ts';
+import type { SpecialAlbumSlug } from '#lib/gallery/special-album-slugs.ts';
+import { villaFolders } from '#lib/managers/album-folders.svelte.ts';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { undoManager } from '#lib/managers/undo-manager.svelte.ts';
+import { refreshAssets } from '#lib/utils/asset-refresh.ts';
+import { handleError } from '#lib/utils/handle-error.ts';
+import { toastUndoable } from '#lib/utils/undoable.ts';
 import {
-  addAssetsToAlbum,
   AssetOrder,
   AssetVisibility,
   BulkIdErrorReason,
+  addAssetsToAlbum,
   createAlbum,
   deleteBulkAssetMetadata,
   getAllAlbums,
@@ -42,14 +52,6 @@ import {
 } from '@mdi/js';
 import { t, type Translations } from 'svelte-i18n';
 import { get } from 'svelte/store';
-import { vaultEdition } from '$lib/gallery/edition';
-import { libraryHas } from '$lib/gallery/libraries/library-context.svelte';
-import { authManager } from '$lib/managers/auth-manager.svelte';
-import { eventManager } from '$lib/managers/event-manager.svelte';
-import { undoManager } from '$lib/managers/undo-manager.svelte';
-import { refreshAssets } from '$lib/utils/asset-refresh';
-import { handleError } from '$lib/utils/handle-error';
-import { toastUndoable } from '$lib/utils/undoable';
 
 export type From = 'timeline' | 'archive';
 /** A photo as the caller knows it; a missing visibility is read from Gallery. */
@@ -81,8 +83,8 @@ type Config = {
   name: string;
   /** where each photo notes where it came from, in Gallery's per-photo metadata */
   key: string;
-  /** the sidebar's page (/todo): the album, or how to fill it before it exists */
-  slug: string;
+  /** the sidebar's page (/todo): the album, or how to fill it before it exists; one of gallery/special-album-slugs */
+  slug: SpecialAlbumSlug;
   /** moves the selection in, and takes it out inside the album */
   shortcut: string;
   icon: string;
@@ -117,10 +119,10 @@ const succeeded = (results: BulkIdResponseDto[]) => results.filter(({ success })
 const asFrom = (value: unknown): From | undefined => (value === 'timeline' || value === 'archive' ? value : undefined);
 
 /**
- * What moving into a special album changes: a photo on the timeline is archived and notes that it came from Photos.
- * One already archived notes where it came from when it is new to the album: from Photos when another special album
- * took it out of there (that album's note says so), else from Archive. One already in the album keeps its note.
- */
+What moving into a special album changes: a photo on the timeline is archived and notes that it came from Photos.
+One already archived notes where it came from when it is new to the album: from Photos when another special album
+took it out of there (that album's note says so), else from Archive. One already in the album keeps its note.
+*/
 export const planMove = (
   ids: string[],
   visibility: ReadonlyMap<string, string | undefined>,
@@ -142,10 +144,10 @@ export const planMove = (
 };
 
 /**
- * The photos taking them out puts back in Photos: those that came from there and are still archived, unless another
- * special album still holds them (they come back when the last one lets go). A photo that was archived before stays
- * archived, and so does one with no note; one moved to the Locked Folder stays locked.
- */
+The photos taking them out puts back in Photos: those that came from there and are still archived, unless another
+special album still holds them (they come back when the last one lets go). A photo that was archived before stays
+archived, and so does one with no note; one moved to the Locked Folder stays locked.
+*/
 export const planDone = (
   ids: string[],
   visibility: ReadonlyMap<string, string | undefined>,
@@ -159,7 +161,7 @@ export const planDone = (
 export class SpecialAlbumManager {
   readonly name: string;
   readonly key: string;
-  readonly slug: string;
+  readonly slug: SpecialAlbumSlug;
   readonly shortcut: string;
   readonly icon: string;
   readonly activeIcon: string;
@@ -173,6 +175,7 @@ export class SpecialAlbumManager {
   count = $state<number | undefined>();
   #looking: Promise<string | undefined> | undefined;
   #checked = false;
+  #epoch = 0;
 
   constructor({
     name,
@@ -196,19 +199,29 @@ export class SpecialAlbumManager {
     this.words = words;
     this.ownerOnly = ownerOnly;
     this.iconCover = iconCover;
+    eventManager.on({ AuthLogout: () => this.reset() });
+  }
+
+  reset() {
+    this.#epoch++;
+    this.albumId = undefined;
+    this.count = undefined;
+    this.#looking = undefined;
+    this.#checked = false;
   }
 
   /**
-   * Local Omarchy layer: whether whoever is signed in has this album ("Hide Villa and QR, keep To do"): To do is
-   * everyone's; Villa and QR are the owner's own workflows, the server's admin's. A family account is offered neither,
-   * its keys don't move photos there, and an album of its own that happens to bear the name is just an album. A vault's
-   * Gallery (gallery/edition's vault edition) offers none of the three, to anyone ("no need for QR or Villa or those
-   * special albums in the vaults"), and neither does a library whose context leaves them out (gallery/libraries).
-   */
+  Local Omarchy layer: whether whoever is signed in has this album ("Hide Villa and QR, keep To do"): To do is
+  everyone's; Villa and QR are the owner's own workflows, the server's admin's. A family account is offered neither,
+  its keys don't move photos there, and an album of its own that happens to bear the name is just an album. A vault's
+  Gallery (gallery/edition's vault edition) offers none of the three, to anyone ("no need for QR or Villa or those
+  special albums in the vaults"), and neither does a library whose context leaves them out (gallery/libraries).
+  */
   get offered() {
     return (
       !vaultEdition() &&
       libraryHas('specialAlbums') &&
+      !authManager.isSharedLink &&
       (!this.ownerOnly || (authManager.authenticated && authManager.user.isAdmin))
     );
   }
@@ -227,13 +240,18 @@ export class SpecialAlbumManager {
   }
 
   /** The album by its name (the user's own), so a renamed or deleted one is noticed; throws when Gallery can't say. */
-  async #fetch() {
+  async #fetch(epoch = this.#epoch) {
     if (!this.offered) {
-      this.albumId = undefined;
-      this.count = undefined;
+      if (epoch === this.#epoch) {
+        this.albumId = undefined;
+        this.count = undefined;
+      }
       return;
     }
     const [album] = await getAllAlbums({ name: this.name, isOwned: true });
+    if (epoch !== this.#epoch) {
+      return;
+    }
     this.albumId = album?.id;
     this.count = album?.assetCount;
     return album?.id;
@@ -241,32 +259,42 @@ export class SpecialAlbumManager {
 
   /** Looks the album up for the sidebar and the album picker; a failed lookup keeps what was known. */
   lookUp() {
-    this.#looking ??= this.#fetch()
-      .catch(() => this.albumId)
-      .finally(() => {
-        this.#looking = undefined;
-      });
+    const epoch = this.#epoch;
+    if (!this.#looking) {
+      const task = this.#fetch(epoch)
+        .catch(() => (epoch === this.#epoch ? this.albumId : undefined))
+        .finally(() => {
+          if (this.#looking === task) {
+            this.#looking = undefined;
+          }
+        });
+      this.#looking = task;
+    }
     return this.#looking;
   }
 
   /** The album, looked up once per page load (the user layout asks at start). */
   async ready() {
+    const epoch = this.#epoch;
     if (!this.#checked) {
       this.#checked = true;
       await this.lookUp();
     }
-    return this.albumId;
+    return epoch === this.#epoch ? this.albumId : undefined;
   }
 
-  async #album() {
+  async #album(epoch = this.#epoch) {
     // a lookup that failed must not make a second album
-    const id = await this.#fetch();
-    if (id) {
+    const id = await this.#fetch(epoch);
+    if (id || epoch !== this.#epoch) {
       return id;
     }
     const album = await createAlbum({ createAlbumDto: { albumName: this.name } });
     // newest first, as in Photos
     await updateAlbumInfo({ id: album.id, updateAlbumDto: { order: AssetOrder.Desc } }).catch(() => undefined);
+    if (epoch !== this.#epoch) {
+      return;
+    }
     this.albumId = album.id;
     this.count = 0;
     return album.id;
@@ -281,25 +309,32 @@ export class SpecialAlbumManager {
   async #visibilities(assets: SpecialAsset[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const known = new Map<string, string | undefined>();
+    const me = authManager.authenticated ? authManager.user.id : undefined;
+    if (!me) {
+      return known;
+    }
     const unknown: string[] = [];
-    for (const { id, visibility } of assets) {
-      known.set(id, visibility);
-      if (!visibility) {
+    for (const { id, visibility, ownerId } of assets) {
+      if (ownerId && ownerId !== me) {
+        known.set(id, undefined);
+      } else if (visibility && ownerId === me) {
+        known.set(id, visibility);
+      } else {
+        known.set(id, undefined);
         unknown.push(id);
       }
     }
     const read = await readEach(unknown, (id) => getAssetInfo({ ...authManager.params, id }));
     for (const [id, asset] of read) {
-      const own = asset && (!authManager.authenticated || asset.ownerId === authManager.user.id);
-      known.set(id, own ? asset.visibility : undefined);
+      known.set(id, asset && asset.ownerId === me ? asset.visibility : undefined);
     }
     return known;
   }
 
   /**
-   * This album's note on each photo, and where the other special albums holding it say it came from (Photos wins):
-   * one read per photo, its whole metadata.
-   */
+  This album's note on each photo, and where the other special albums holding it say it came from (Photos wins):
+  one read per photo, its whole metadata.
+  */
   async #notes(ids: string[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity
     const mine = new Map<string, From | undefined>();
@@ -318,24 +353,66 @@ export class SpecialAlbumManager {
     return { mine, elsewhere };
   }
 
+  /** Whether any OTHER Villa album (root or sibling sub-album) still holds each photo after removing `fromAlbumId`. */
+  async #heldByOtherVillaAlbum(ids: string[], fromAlbumId: string | undefined): Promise<Set<string>> {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity
+    const kept = new Set<string>();
+    if (this !== villaManager || villaFolders.linked.length === 0) {
+      return kept;
+    }
+    const albumsByAsset = await readEach(ids, (id) => getAllAlbums({ assetId: id }));
+    for (const [id, albums] of albumsByAsset) {
+      if (
+        albums?.some(
+          (album) => album.id !== fromAlbumId && (album.id === this.albumId || villaFolders.hasAlbum(album.id)),
+        )
+      ) {
+        kept.add(id);
+      }
+    }
+    return kept;
+  }
+
   /** Whether taking this photo out would put it back in Photos (the viewer moves on first when it would). */
-  async wouldReturn(asset: SpecialAsset) {
+  async wouldReturn(asset: SpecialAsset, { fromAlbumId }: { fromAlbumId?: string } = {}) {
+    if (!this.offered || !authManager.authenticated) {
+      return false;
+    }
     const visibility = await this.#visibilities([asset]);
+    if (visibility.get(asset.id) === undefined) {
+      return false;
+    }
+    const effectiveFrom = fromAlbumId ?? this.albumId;
+    const stillInVilla = await this.#heldByOtherVillaAlbum([asset.id], effectiveFrom);
+    if (stillInVilla.has(asset.id)) {
+      return false;
+    }
     const { mine, elsewhere } = await this.#notes([asset.id]);
     return planDone([asset.id], visibility, mine, elsewhere).length > 0;
   }
 
   /**
-   * Moves photos in: into the album, tagged, out of Photos. Quiet (an upload into the album) skips the toast and the
-   * undo. Resolves with what it did, or undefined when nothing moved.
-   */
-  async move(assets: SpecialAsset[], { quiet = false }: { quiet?: boolean } = {}) {
-    if (!this.offered) {
+  Moves photos in: into the album (or a Villa sub-album via `targetAlbumId`), tagged, out of Photos. Quiet (an upload
+  into the album) skips the toast and the undo. Resolves with what it did, or undefined when nothing moved.
+  */
+  async move(
+    assets: SpecialAsset[],
+    {
+      quiet = false,
+      targetAlbumId,
+      targetAlbumName,
+    }: { quiet?: boolean; targetAlbumId?: string; targetAlbumName?: string } = {},
+  ) {
+    if (!this.offered || !authManager.authenticated) {
       return;
     }
+    const epoch = this.#epoch;
     const translate = get(t);
     try {
       const visibility = await this.#visibilities(assets);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const ids = assets
         .map(({ id }) => id)
         .filter((id) => {
@@ -348,8 +425,14 @@ export class SpecialAlbumManager {
         }
         return;
       }
-      const albumId = await this.#album();
+      const albumId = targetAlbumId ?? (await this.#album(epoch));
+      if (!albumId || epoch !== this.#epoch) {
+        return;
+      }
       const tagId = await this.#tag();
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const results = await addAssetsToAlbum({ ...authManager.params, id: albumId, bulkIdsDto: { ids } });
       // eslint-disable-next-line svelte/prefer-svelte-reactivity
       const added = new Set(succeeded(results));
@@ -360,6 +443,9 @@ export class SpecialAlbumManager {
       const { elsewhere } = await this.#notes(
         there.filter((id) => added.has(id) && visibility.get(id) === AssetVisibility.Archive),
       );
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const { notes, archive } = planMove(there, visibility, added, elsewhere);
       if (notes.length > 0) {
         await updateBulkAssetMetadata({
@@ -372,13 +458,27 @@ export class SpecialAlbumManager {
       if (archive.length > 0) {
         await updateAssets({ assetBulkUpdateDto: { ids: archive, visibility: AssetVisibility.Archive } });
       }
-      this.count = (this.count ?? 0) + added.size;
+      if (epoch !== this.#epoch) {
+        return;
+      }
+      const isRoot = !targetAlbumId || targetAlbumId === this.albumId;
+      if (isRoot) {
+        this.count = (this.count ?? 0) + added.size;
+      } else if (this === villaManager) {
+        void villaFolders.reload();
+      }
       eventManager.emit('AlbumAddAssets', { assetIds: [...added], albumIds: [albumId] });
       // every live view catches up, whichever way the photos came (the album picker tells no page)
       await refreshAssets(archive);
+      if (epoch !== this.#epoch) {
+        return;
+      }
 
       if (!quiet && there.length > 0) {
-        const label = translate(this.words.moved, { values: { count: there.length } });
+        const label =
+          !isRoot && targetAlbumName
+            ? translate('villa_filed_count', { values: { count: there.length, name: targetAlbumName } })
+            : translate(this.words.moved, { values: { count: there.length } });
         const entry = undoManager.record(
           label,
           async () => {
@@ -387,21 +487,30 @@ export class SpecialAlbumManager {
               await removeAssetFromAlbum({ id: albumId, bulkIdsDto: { ids: back } });
               eventManager.emit('AlbumRemoveAssets', { assetIds: back, albumIds: [albumId] });
             }
-            if (tagged.length > 0) {
-              await untagAssets({ id: tagId, bulkIdsDto: { ids: tagged } });
+            const stillInVilla = await this.#heldByOtherVillaAlbum(there, albumId);
+            const toUntag = tagged.filter((id) => !stillInVilla.has(id));
+            if (toUntag.length > 0) {
+              await untagAssets({ id: tagId, bulkIdsDto: { ids: toUntag } });
             }
-            // one another special album took in meanwhile stays out of Photos
+            // one another special album or sibling Villa album took in meanwhile stays out of Photos
             const { elsewhere: held } = await this.#notes(archive);
-            const free = archive.filter((id) => !held.get(id));
+            const free = archive.filter((id) => !held.get(id) && !stillInVilla.has(id));
             if (free.length > 0) {
               await updateAssets({ assetBulkUpdateDto: { ids: free, visibility: AssetVisibility.Timeline } });
             }
-            if (notes.length > 0) {
+            const notesToDelete = notes.filter(({ id }) => !stillInVilla.has(id));
+            if (notesToDelete.length > 0) {
               await deleteBulkAssetMetadata({
-                assetMetadataBulkDeleteDto: { items: notes.map(({ id }) => ({ assetId: id, key: this.key })) },
+                assetMetadataBulkDeleteDto: { items: notesToDelete.map(({ id }) => ({ assetId: id, key: this.key })) },
               });
             }
-            this.count = Math.max(0, (this.count ?? 0) - added.size);
+            if (epoch === this.#epoch) {
+              if (isRoot) {
+                this.count = Math.max(0, (this.count ?? 0) - added.size);
+              } else if (this === villaManager) {
+                void villaFolders.reload();
+              }
+            }
             await refreshAssets(free);
             return free.length > 0 ? translate('back_in_photos_count', { values: { count: free.length } }) : undefined;
           },
@@ -411,39 +520,159 @@ export class SpecialAlbumManager {
       }
       return { albumId, added: [...added], archived: archive, count: there.length };
     } catch (error) {
-      handleError(error, translate(this.words.failed));
+      if (epoch === this.#epoch) {
+        handleError(error, translate(this.words.failed));
+      }
     }
   }
 
-  /** Takes photos out: out of the album and the tag, back where they came from. Resolves with what it did. */
-  async done(assets: SpecialAsset[]) {
+  /**
+  Moves photos between two Villa albums (e.g., from root Villa into Construction, or between sub-albums), keeping them
+  archived and tagged Villa so they never flash back into Photos. Undoable.
+  */
+  async fileBetween(fromAlbumId: string, toAlbumId: string, toAlbumName: string, assets: SpecialAsset[]) {
+    if (!this.offered || !authManager.authenticated || fromAlbumId === toAlbumId) {
+      return;
+    }
+    const epoch = this.#epoch;
     const translate = get(t);
     try {
       const visibility = await this.#visibilities(assets);
+      if (epoch !== this.#epoch) {
+        return;
+      }
+      const ids = assets
+        .map(({ id }) => id)
+        .filter((id) => {
+          const where = visibility.get(id);
+          return where === AssetVisibility.Timeline || where === AssetVisibility.Archive;
+        });
+      if (ids.length === 0) {
+        toastManager.warning(translate(this.words.nothing));
+        return;
+      }
+      const addResults = await addAssetsToAlbum({ ...authManager.params, id: toAlbumId, bulkIdsDto: { ids } });
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity
+      const added = new Set(succeeded(addResults));
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity
+      const already = new Set(
+        addResults.filter(({ error }) => error === BulkIdErrorReason.Duplicate).map(({ id }) => id),
+      );
+      const reached = ids.filter((id) => added.has(id) || already.has(id));
+      if (epoch !== this.#epoch || reached.length === 0) {
+        return;
+      }
+      const removed = succeeded(await removeAssetFromAlbum({ id: fromAlbumId, bulkIdsDto: { ids: reached } }));
+      if (epoch !== this.#epoch) {
+        return;
+      }
+      if (this.albumId === fromAlbumId) {
+        this.count = Math.max(0, (this.count ?? 0) - removed.length);
+      } else if (this.albumId === toAlbumId) {
+        this.count = (this.count ?? 0) + added.size;
+      }
+      if (this === villaManager) {
+        void villaFolders.reload();
+      }
+      if (added.size > 0) {
+        eventManager.emit('AlbumAddAssets', { assetIds: [...added], albumIds: [toAlbumId] });
+      }
+      if (removed.length > 0) {
+        eventManager.emit('AlbumRemoveAssets', { assetIds: removed, albumIds: [fromAlbumId] });
+      }
+
+      const label = translate('villa_filed_count', { values: { count: reached.length, name: toAlbumName } });
+      const entry = undoManager.record(
+        label,
+        async () => {
+          if (removed.length > 0) {
+            await addAssetsToAlbum({ ...authManager.params, id: fromAlbumId, bulkIdsDto: { ids: removed } });
+            eventManager.emit('AlbumAddAssets', { assetIds: removed, albumIds: [fromAlbumId] });
+          }
+          if (added.size > 0) {
+            await removeAssetFromAlbum({ id: toAlbumId, bulkIdsDto: { ids: [...added] } });
+            eventManager.emit('AlbumRemoveAssets', { assetIds: [...added], albumIds: [toAlbumId] });
+          }
+          if (epoch === this.#epoch) {
+            if (this.albumId === fromAlbumId) {
+              this.count = (this.count ?? 0) + removed.length;
+            } else if (this.albumId === toAlbumId) {
+              this.count = Math.max(0, (this.count ?? 0) - added.size);
+            }
+            if (this === villaManager) {
+              void villaFolders.reload();
+            }
+          }
+          return undefined;
+        },
+        translate(this.words.failed),
+      );
+      toastUndoable(label, entry);
+      return { added: [...added], removed, count: reached.length };
+    } catch (error) {
+      if (epoch === this.#epoch) {
+        handleError(error, translate(this.words.failed));
+      }
+    }
+  }
+
+  /** Takes photos out: out of the album (or a Villa sub-album via `fromAlbumId`) and, if no other Villa album still
+  holds them, out of the tag and back where they came from. Resolves with what it did. */
+  async done(assets: SpecialAsset[], { fromAlbumId }: { fromAlbumId?: string } = {}) {
+    if (!this.offered || !authManager.authenticated) {
+      return;
+    }
+    const epoch = this.#epoch;
+    const translate = get(t);
+    try {
+      const visibility = await this.#visibilities(assets);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const ids = assets.map(({ id }) => id).filter((id) => visibility.get(id) !== undefined);
       if (ids.length === 0) {
         return;
       }
-      const albumId = await this.#fetch();
+      const albumId = fromAlbumId ?? (await this.#fetch(epoch));
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const tagId = await this.#tag();
       const { mine: notes, elsewhere } = await this.#notes(ids);
-      const back = planDone(ids, visibility, notes, elsewhere);
+      const stillInVilla = await this.#heldByOtherVillaAlbum(ids, albumId);
+      if (epoch !== this.#epoch) {
+        return;
+      }
+      const releasing = ids.filter((id) => !stillInVilla.has(id));
+      const back = planDone(releasing, visibility, notes, elsewhere);
       const removed = albumId ? succeeded(await removeAssetFromAlbum({ id: albumId, bulkIdsDto: { ids } })) : [];
-      const untagged = succeeded(await untagAssets({ id: tagId, bulkIdsDto: { ids } }));
+      const untagged =
+        releasing.length > 0 ? succeeded(await untagAssets({ id: tagId, bulkIdsDto: { ids: releasing } })) : [];
       if (back.length > 0) {
         await updateAssets({ assetBulkUpdateDto: { ids: back, visibility: AssetVisibility.Timeline } });
       }
-      const noted = ids.filter((id) => notes.get(id));
+      const noted = releasing.filter((id) => notes.get(id));
       if (noted.length > 0) {
         await deleteBulkAssetMetadata({
           assetMetadataBulkDeleteDto: { items: noted.map((id) => ({ assetId: id, key: this.key })) },
         });
       }
-      this.count = Math.max(0, (this.count ?? 0) - removed.length);
+      if (epoch !== this.#epoch) {
+        return;
+      }
+      const isRoot = !fromAlbumId || fromAlbumId === this.albumId;
+      if (isRoot) {
+        this.count = Math.max(0, (this.count ?? 0) - removed.length);
+      } else if (this === villaManager) {
+        void villaFolders.reload();
+      }
       if (albumId && removed.length > 0) {
         eventManager.emit('AlbumRemoveAssets', { assetIds: removed, albumIds: [albumId] });
       }
       await refreshAssets(back);
+      if (epoch !== this.#epoch) {
+        return;
+      }
 
       const label =
         back.length === ids.length
@@ -469,7 +698,13 @@ export class SpecialAlbumManager {
               },
             });
           }
-          this.count = (this.count ?? 0) + removed.length;
+          if (epoch === this.#epoch) {
+            if (isRoot) {
+              this.count = (this.count ?? 0) + removed.length;
+            } else if (this === villaManager) {
+              void villaFolders.reload();
+            }
+          }
           await refreshAssets(back);
           return translate(this.words.moved, { values: { count: ids.length } });
         },
@@ -478,7 +713,9 @@ export class SpecialAlbumManager {
       toastUndoable(label, entry);
       return { back, removed };
     } catch (error) {
-      handleError(error, translate(this.words.failed));
+      if (epoch === this.#epoch) {
+        handleError(error, translate(this.words.failed));
+      }
     }
   }
 }
@@ -556,12 +793,12 @@ export const qrManager = new SpecialAlbumManager({
 export const specialAlbums: readonly SpecialAlbumManager[] = [todoManager, villaManager, qrManager];
 
 /** Local Omarchy layer: the special albums whoever is signed in has (`offered`): all three for the owner, To do for a
- * family account. Rows, buttons, menu items and keys come from this; lookups by id go through every one. */
+family account. Rows, buttons, menu items and keys come from this; lookups by id go through every one. */
 export const offeredSpecialAlbums = () => specialAlbums.filter((special) => special.offered);
 
 /** Local Omarchy layer: looks each offered special album up, once per page load (`ready`), for whatever asks first: the
- * user pages' layout, and the sidebar wherever it is drawn (an error page's too, which no user layout holds: without
- * it To do, Villa and QR lost their counts there and the Albums tree listed them as plain albums). */
+user pages' layout, and the sidebar wherever it is drawn (an error page's too, which no user layout holds: without
+it To do, Villa and QR lost their counts there and the Albums tree listed them as plain albums). */
 export const resolveSpecialAlbums = () => {
   if (!authManager.authenticated) {
     return;
@@ -569,8 +806,38 @@ export const resolveSpecialAlbums = () => {
   for (const special of offeredSpecialAlbums()) {
     void special.ready();
   }
+  if (villaManager.offered) {
+    void villaFolders.ready();
+  }
 };
 
 /** The special album with this id, if it is one. */
 export const specialAlbumOf = (albumId: string | null | undefined) =>
   specialAlbums.find((album) => album.isAlbum(albumId));
+
+/** Whether `albumId` is a sub-album living inside the Villa folder tree. */
+export const isVillaSubAlbum = (albumId: string | null | undefined): boolean =>
+  villaManager.offered && !!albumId && !villaManager.isAlbum(albumId) && villaFolders.hasAlbum(albumId);
+
+/** Whether `albumId` is either the root Villa album or one of its sub-albums. */
+export const isAnyVillaAlbum = (albumId: string | null | undefined): boolean =>
+  villaManager.isAlbum(albumId) || isVillaSubAlbum(albumId);
+
+/** The special album governing `albumId` (root special album OR Villa when `albumId` is a Villa sub-album). */
+export const specialOwnerOf = (albumId: string | null | undefined): SpecialAlbumManager | undefined =>
+  specialAlbumOf(albumId) ?? (isVillaSubAlbum(albumId) ? villaManager : undefined);
+
+/** Total photo count shown next to Villa in the sidebar (root inbox + all Villa sub-albums). */
+export const villaTotalCount = (): number | undefined => {
+  const rootCount = villaManager.count;
+  let subCount = 0;
+  for (const album of villaFolders.linked) {
+    if (album.id !== villaManager.albumId) {
+      subCount += album.assetCount ?? 0;
+    }
+  }
+  if (rootCount === undefined) {
+    return subCount > 0 ? subCount : undefined;
+  }
+  return rootCount + subCount;
+};

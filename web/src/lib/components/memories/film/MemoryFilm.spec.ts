@@ -1,23 +1,23 @@
+import { reactiveProps } from '#lib/gallery/__mocks__/reactive-props.svelte.ts';
+import type { MemoryTrack } from '#lib/utils/curator.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { AssetTypeEnum, MemoryType, type MemoryResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { rgbaToThumbHash } from 'thumbhash';
-import type { MemoryTrack } from '$lib/utils/curator';
-import { assetFactory } from '@test-data/factories/asset-factory';
-import { reactiveProps } from '@test-data/reactive-props.svelte';
 import MemoryFilm from './MemoryFilm.svelte';
 import { storyOf, type FilmPlan, type FilmStoryCue } from './film-plan';
 import { privateFilmMedia } from './private-film-media';
 
-vi.mock('$lib/managers/auth-manager.svelte', () => ({
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({
   authManager: { authenticated: false, params: {}, preferences: { memories: { duration: 5 } } },
 }));
 
-const memory = (count = 3): MemoryResponseDto =>
+const memory = (): MemoryResponseDto =>
   ({
     id: 'memory-1',
     ownerId: 'owner',
-    assets: Array.from({ length: count }, (_, index) =>
+    assets: Array.from({ length: 3 }, (_, index) =>
       assetFactory.build({
         id: `asset-${index}`,
         type: AssetTypeEnum.Image,
@@ -310,6 +310,65 @@ describe('MemoryFilm', () => {
 
     await rerender({ active: true });
     expect(film).toHaveAttribute('data-playing');
+  });
+
+  it('ends cleanly without throwing when the last asset is removed while playing', async () => {
+    const single = memory();
+    single.assets = [single.assets[0]];
+    const props = reactiveProps({ ...filmProps(), memory: single });
+    render(MemoryFilm, props);
+    const film = await started();
+
+    props.memory = { ...single, assets: [] };
+    await waitFor(() => expect(film).toHaveAttribute('data-ended'));
+    expect(film).not.toHaveAttribute('data-playing');
+
+    await fireEvent.keyDown(document, { key: 'ArrowRight' });
+    await fireEvent.keyDown(document, { key: 'ArrowLeft' });
+    await fireEvent.keyDown(document, { key: ' ' });
+    const replayButton = screen.queryByRole('button', { name: 'memories_start_over' });
+    if (replayButton) {
+      await fireEvent.click(replayButton);
+    }
+    expect(film).toHaveAttribute('data-ended');
+  });
+
+  it('clears decode timeouts when settled and cancels all pending timers on unmount', async () => {
+    const realSetTimeout = setTimeout;
+    const realClearTimeout = clearTimeout;
+    const active = new Map<ReturnType<typeof setTimeout>, number>();
+
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: TimerHandler,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      const id = realSetTimeout(() => {
+        active.delete(id);
+        if (typeof callback === 'function') {
+          callback(...args);
+        }
+      }, ms);
+      active.set(id, ms ?? 0);
+      return id;
+    }) as unknown as typeof setTimeout);
+    vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id: ReturnType<typeof setTimeout> | undefined) => {
+      if (id !== undefined) {
+        active.delete(id);
+      }
+      realClearTimeout(id);
+    }) as typeof clearTimeout);
+
+    const { unmount } = renderFilm();
+    await started();
+
+    // After decode() resolves, no 6000ms READY_MS timeout should remain pending.
+    expect([...active.values()]).not.toContain(6000);
+
+    // Pause to schedule hideLater's idle timer, then unmount and verify every timer is cleared.
+    await fireEvent.keyDown(document, { key: ' ' });
+    unmount();
+    expect(active.size).toBe(0);
   });
 
   it('leaves Enter, ↑ and ↓ alone on a screen, and shows no caption there', async () => {

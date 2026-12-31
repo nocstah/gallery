@@ -80,6 +80,15 @@ where
   "user"."isAdmin" = $1
   and "user"."deletedAt" is null
 
+-- UserRepository.getAdminIds
+select
+  "user"."id"
+from
+  "user"
+where
+  "user"."isAdmin" = $1
+  and "user"."deletedAt" is null
+
 -- UserRepository.getFileSamples
 select
   "id",
@@ -399,17 +408,15 @@ set
     where
       "asset"."libraryId" is null
       and "asset"."ownerId" = "user"."id"
+  ) + (
+    select
+      coalesce(sum("asset_upload"."size"), 0) as "usage"
+    from
+      "asset_upload"
+    where
+      "asset_upload"."ownerId" = "user"."id"
   ),
   "updatedAt" = $1
 where
   "user"."deletedAt" is null
   and "user"."id" = $2::uuid
-
--- UserRepository.setUsage
-update "user"
-set
-  "quotaUsageInBytes" = $1,
-  "updatedAt" = $2
-where
-  "id" = $3::uuid
-  and "user"."deletedAt" is null

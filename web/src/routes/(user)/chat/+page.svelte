@@ -4,26 +4,27 @@
   // events and trips and their stories, counts the library, looks at the AI inbox, and proposes albums or starts
   // highlight reels, which wait for a yes. Answers stream in as they are written. Curator keeps the conversations; the
   // open one rides in the URL (?id=), so a reload or the back button returns to it.
-  import { goto } from '$app/navigation';
-  import { page } from '$app/state';
-  import ChatReply from '$lib/components/curator/ChatReply.svelte';
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import ButtonContextMenu from '$lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
-  import MenuOption from '$lib/components/shared-components/context-menu/MenuOption.svelte';
+  import ChatReply from '#lib/components/curator/ChatReply.svelte';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import {
+    CuratorError,
     chatStream,
     curator,
-    CuratorError,
     curatorPort,
     type ChatAssistantTurn,
     type ChatEvent,
+    type ChatStep,
     type ChatSummary,
     type ChatTurn,
-  } from '$lib/utils/curator';
+  } from '#lib/utils/curator.ts';
   import { Icon } from '@immich/ui';
   import { mdiArrowUp, mdiDeleteOutline, mdiHistory, mdiPlus, mdiStop } from '@mdi/js';
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { locale, t, type Translations } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import type { PageData } from './$types';
 
   interface Props {
@@ -53,6 +54,9 @@
   let input = $state<HTMLTextAreaElement>();
   let end = $state<HTMLElement>();
   let controller: AbortController | undefined;
+  let destroyed = false;
+  let streamRun = 0;
+  let loadRun = 0;
   // follow the newest words only while the person is reading at the bottom
   let pinned = true;
 
@@ -62,8 +66,20 @@
   const refreshRecent = () =>
     curator
       .chats()
-      .then((list) => (recent = list))
+      .then((list) => {
+        if (!destroyed) {
+          recent = list;
+        }
+      })
       .catch(() => undefined);
+
+  const detachStream = () => {
+    streamRun += 1;
+    controller?.abort();
+    controller = undefined;
+    streaming = false;
+    status = null;
+  };
 
   const when = (value: string) =>
     new Date(value).toLocaleString($locale ?? undefined, {
@@ -95,11 +111,12 @@
   };
 
   const load = async (id: string) => {
+    const run = ++loadRun;
     loadingChat = true;
     offline = false;
     try {
       const found = await curator.chat(id);
-      if (page.url.searchParams.get('id') !== id) {
+      if (destroyed || run !== loadRun || page.url.searchParams.get('id') !== id) {
         return;
       }
       turns = found.turns;
@@ -108,27 +125,37 @@
       pinned = true;
       scrollToEnd();
     } catch (error) {
+      if (destroyed || run !== loadRun || page.url.searchParams.get('id') !== id) {
+        return;
+      }
       if (error instanceof CuratorError && error.status === 0) {
         offline = true;
       } else {
         // gone (deleted elsewhere): a new conversation instead
-        await goto(page.url.pathname, { replaceState: true, keepFocus: true, noScroll: true });
+        await goto(page.url.pathname, { replace: true, reset: false });
       }
     } finally {
-      loadingChat = false;
+      if (!destroyed && run === loadRun) {
+        loadingChat = false;
+      }
     }
   };
 
   $effect(() => {
     const id = requested;
     untrack(() => {
-      if (id === chatId || streaming) {
+      if (id === chatId) {
         return;
+      }
+      if (streaming) {
+        detachStream();
       }
       confirmDelete = false;
       if (id) {
         void load(id);
       } else {
+        loadRun += 1;
+        loadingChat = false;
         turns = [];
         chatId = null;
         chatTitle = null;
@@ -136,12 +163,18 @@
     });
   });
 
-  const handle = (event: ChatEvent, reply: ChatAssistantTurn) => {
+  const stepSlot = (index: number, stepSlots: Record<number, number>) =>
+    Object.hasOwn(stepSlots, index) ? stepSlots[index] : undefined;
+
+  const handle = (event: ChatEvent, reply: ChatAssistantTurn, run: number, stepSlots: Record<number, number>) => {
+    if (destroyed || run !== streamRun) {
+      return;
+    }
     switch (event.type) {
       case 'chat': {
         if (chatId !== event.data.id) {
           chatId = event.data.id;
-          void goto(`?id=${event.data.id}`, { replaceState: true, keepFocus: true, noScroll: true });
+          void goto(`?id=${encodeURIComponent(event.data.id)}`, { replace: true, reset: false });
         }
         break;
       }
@@ -151,11 +184,19 @@
       }
       case 'step': {
         status = null;
-        reply.steps[event.data.index] = { tool: event.data.tool, args: event.data.args, running: true };
+        const existing = stepSlot(event.data.index, stepSlots);
+        const nextStep: ChatStep = { tool: event.data.tool, args: event.data.args, running: true };
+        if (existing === undefined) {
+          stepSlots[event.data.index] = reply.steps.length;
+          reply.steps.push(nextStep);
+        } else {
+          reply.steps[existing] = nextStep;
+        }
         break;
       }
       case 'step_done': {
-        const step = reply.steps[event.data.index];
+        const slot = stepSlot(event.data.index, stepSlots);
+        const step = slot === undefined ? undefined : reply.steps[slot];
         if (step) {
           step.outcome = event.data.outcome;
           step.running = false;
@@ -163,15 +204,18 @@
         break;
       }
       case 'photos': {
-        reply.photos.push(event.data);
+        const slot = stepSlot(event.data.step, stepSlots);
+        reply.photos.push(slot === undefined ? event.data : { ...event.data, step: slot });
         break;
       }
       case 'proposal': {
-        reply.proposals.push(event.data);
+        const slot = stepSlot(event.data.step, stepSlots);
+        reply.proposals.push(slot === undefined ? event.data : { ...event.data, step: slot });
         break;
       }
       case 'job': {
-        reply.jobs.push(event.data);
+        const slot = stepSlot(event.data.step, stepSlots);
+        reply.jobs.push(slot === undefined ? event.data : { ...event.data, step: slot });
         break;
       }
       case 'text': {
@@ -192,9 +236,11 @@
 
   const send = async (text: string) => {
     const message = text.trim();
-    if (!message || streaming) {
+    if (!message || streaming || destroyed) {
       return;
     }
+    loadRun += 1;
+    loadingChat = false;
     draft = '';
     requestAnimationFrame(resize);
     offline = false;
@@ -205,28 +251,40 @@
       { role: 'assistant', text: '', steps: [], photos: [], proposals: [], jobs: [] },
     );
     const reply = turns.at(-1) as ChatAssistantTurn;
+    const run = ++streamRun;
+    const stepSlots: Record<number, number> = Object.create(null);
+    const activeController = new AbortController();
+    controller = activeController;
     streaming = true;
     status = null;
     pinned = true;
     scrollToEnd();
-    controller = new AbortController();
     let finished = false;
     try {
       const ended = await chatStream(
         chatId,
         message,
         (event) => {
+          if (destroyed || run !== streamRun || activeController.signal.aborted) {
+            return;
+          }
           finished ||= event.type === 'done';
-          handle(event, reply);
+          handle(event, reply, run, stepSlots);
         },
-        controller.signal,
+        activeController.signal,
       );
+      if (destroyed || run !== streamRun) {
+        return;
+      }
       if (ended === 'aborted') {
         reply.stopped = true;
       } else if (!finished && !reply.error) {
         reply.error = $t('chat_interrupted');
       }
     } catch (error) {
+      if (destroyed || run !== streamRun) {
+        return;
+      }
       reply.error =
         error instanceof CuratorError && error.status === 0
           ? $t('ai_inbox_offline_title')
@@ -235,14 +293,18 @@
             : String(error);
     } finally {
       for (const step of reply.steps) {
-        step.running = false;
+        if (step) {
+          step.running = false;
+        }
       }
-      streaming = false;
-      status = null;
-      controller = undefined;
-      announcement = reply.error ?? reply.text;
-      void refreshRecent();
-      input?.focus();
+      if (!destroyed && run === streamRun) {
+        streaming = false;
+        status = null;
+        controller = undefined;
+        announcement = reply.error ?? reply.text;
+        void refreshRecent();
+        input?.focus();
+      }
     }
   };
 
@@ -256,19 +318,28 @@
   };
 
   const startNew = async () => {
-    stop();
+    detachStream();
+    loadRun += 1;
+    loadingChat = false;
     turns = [];
     chatId = null;
     chatTitle = null;
     confirmDelete = false;
-    await goto(page.url.pathname, { keepFocus: true, noScroll: true });
-    input?.focus();
+    await goto(page.url.pathname, { reset: false });
+    if (!destroyed) {
+      input?.focus();
+    }
   };
 
   const open = (id: string) => {
     if (id !== chatId) {
-      stop();
-      void goto(`?id=${id}`, { noScroll: true });
+      detachStream();
+      if (page.url.searchParams.get('id') === id) {
+        confirmDelete = false;
+        void load(id);
+      } else {
+        void goto(`?id=${encodeURIComponent(id)}`, { reset: false });
+      }
     }
   };
 
@@ -282,6 +353,9 @@
       if (!(error instanceof CuratorError && error.status === 404)) {
         return;
       }
+    }
+    if (destroyed) {
+      return;
     }
     await startNew();
     void refreshRecent();
@@ -304,14 +378,27 @@
     void curator.warmAsk().catch(() => undefined);
     void refreshRecent();
     input?.focus();
-    if (!end || typeof IntersectionObserver === 'undefined') {
-      return;
+    const observer =
+      end && typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(([entry]) => (pinned = entry?.isIntersecting ?? true), {
+            rootMargin: '0px 0px 160px 0px',
+          })
+        : undefined;
+    if (observer && end) {
+      observer.observe(end);
     }
-    const observer = new IntersectionObserver(([entry]) => (pinned = entry?.isIntersecting ?? true), {
-      rootMargin: '0px 0px 160px 0px',
-    });
-    observer.observe(end);
-    return () => observer.disconnect();
+    return () => {
+      observer?.disconnect();
+      destroyed = true;
+      loadRun += 1;
+      detachStream();
+    };
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    loadRun += 1;
+    detachStream();
   });
 </script>
 
@@ -387,7 +474,7 @@
               {#if turn.role === 'user'}
                 <p class="chat-user">{turn.text}</p>
               {:else}
-                {@const live = streaming && turn === last}
+                {const live = $derived(streaming && turn === last)}
                 <ChatReply
                   {turn}
                   {live}

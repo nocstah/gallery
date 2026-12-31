@@ -1,14 +1,15 @@
+import { buildFilterContext, type FilterState } from '#lib/components/filter-panel/filter-panel.ts';
+import { applyAspectClasses } from '#lib/gallery/filter-panel/aspect-class.ts';
+import type { SearchTerms } from '#lib/services/search.service.ts';
 import { AssetTypeEnum } from '@immich/sdk';
-import { buildFilterContext, type FilterState } from '$lib/components/filter-panel/filter-panel';
-import type { SearchTerms } from '$lib/services/search.service';
 
 /**
- * Maps the shared filter-panel state to metadata-search terms, so the exact filters that drive a
- * timeline view can be replayed against `POST /search/metadata` to collect every matching asset id
- * (see `collectSearchResultAssetIds`). Only the filter fields are mapped here — surface-specific
- * scoping (visibility, withPartners / withSharedSpaces, spaceId, albumIds, personId) is added by the
- * caller, mirroring how each `build*TimelineOptions` helper scopes its own timeline query.
- */
+Maps the shared filter-panel state to metadata-search terms, so the exact filters that drive a
+timeline view can be replayed against `POST /search/metadata` to collect every matching asset id
+(see `collectSearchResultAssets`). Only the filter fields are mapped here — surface-specific
+scoping (visibility, withPartners / withSharedSpaces, spaceId, albumIds, personId) is added by the
+caller, mirroring how each `build*TimelineOptions` helper scopes its own timeline query.
+*/
 export function filterStateToSearchTerms(filters: FilterState): SearchTerms {
   const terms: SearchTerms = {};
 
@@ -66,6 +67,7 @@ export function filterStateToSearchTerms(filters: FilterState): SearchTerms {
   if (filters.isInAlbum === true) {
     terms.isInAlbum = true;
   }
+  applyAspectClasses(terms, filters.aspectClasses);
   if (filters.mediaType !== 'all') {
     terms.type = filters.mediaType === 'image' ? AssetTypeEnum.Image : AssetTypeEnum.Video;
   }

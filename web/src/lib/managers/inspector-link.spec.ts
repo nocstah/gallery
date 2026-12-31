@@ -1,3 +1,4 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import {
   InspectorFeed,
   InspectorFollower,
@@ -5,8 +6,9 @@ import {
   subjectOfTimelineAsset,
   type InspectorMessage,
   type InspectorSubject,
-} from '$lib/managers/inspector-link.svelte';
-import { timelineAssetFactory } from '@test-data/factories/asset-factory';
+} from '#lib/managers/inspector-link.svelte.ts';
+import { timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
+import { AssetVisibility } from '@immich/sdk';
 
 // Local Omarchy layer: the main window and the inspector window, each with its own BroadcastChannel on one name, as two
 // windows of one browser profile have.
@@ -39,9 +41,10 @@ const mainWindow = (options: FeedOptions = {}) => {
   feeds.push(feed);
   return feed;
 };
-const inspectorWindow = (onClose = vi.fn()) => {
+const inspectorWindow = (options: Parameters<InspectorFollower['start']>[0] | (() => void) = vi.fn<() => void>()) => {
   const follower = new InspectorFollower();
-  follower.start({ channel, timing, onClose });
+  const resolved = typeof options === 'function' ? { onClose: options } : options;
+  follower.start({ channel, timing, ...resolved });
   followers.push(follower);
   return follower;
 };
@@ -232,9 +235,95 @@ describe('the inspector link', () => {
 
   it('only goes to paths inside Gallery', () => {
     expect(isGalleryPath('/albums/1')).toBe(true);
+    expect(isGalleryPath('/inbox?tab=jobs#failed')).toBe(true);
     expect(isGalleryPath('//evil.test/x')).toBe(false);
     expect(isGalleryPath(String.raw`/\evil.test`)).toBe(false);
+    expect(isGalleryPath('/\t/evil.test')).toBe(false);
+    expect(isGalleryPath('/\n/evil.test')).toBe(false);
+    expect(isGalleryPath('/\r/evil.test')).toBe(false);
+    expect(isGalleryPath('/\t\\evil.test')).toBe(false);
+    expect(isGalleryPath('/albums/1\u{0000}')).toBe(false);
+    expect(isGalleryPath('/albums/1\u{007F}')).toBe(false);
     expect(isGalleryPath('javascript:alert(1)')).toBe(false);
     expect(isGalleryPath('https://evil.test/')).toBe(false);
+    expect(isGalleryPath('')).toBe(false);
+  });
+
+  it('never remembers or broadcasts locked assets', async () => {
+    const feed = mainWindow({ userId: () => 'user-a' });
+    const inspector = inspectorWindow({ userId: () => 'user-a' });
+    await vi.waitFor(() => expect(feed.listening).toBe(true));
+
+    const locked = timelineAssetFactory.build({ visibility: AssetVisibility.Locked });
+    feed.point(locked);
+    await pause(timing.settleMs * 3);
+    expect(inspector.latest).toBeUndefined();
+  });
+
+  it('isolates accounts by userId and clears on mismatch', async () => {
+    const onClear = vi.fn();
+    const feedA = mainWindow({ userId: () => 'user-a' });
+    const inspectorA = inspectorWindow({ userId: () => 'user-a', onClear });
+    await vi.waitFor(() => expect(feedA.listening).toBe(true));
+
+    const photoA = timelineAssetFactory.build();
+    feedA.point(photoA);
+    await vi.waitFor(() => expect(shownId(inspectorA)).toBe(photoA.id));
+
+    // A state broadcast from another account wipes the stale inspector and is ignored
+    const photoB = timelineAssetFactory.build();
+    channel().postMessage({
+      type: 'state',
+      source: 'other-window',
+      at: Date.now() + 1000,
+      pick: { kind: 'pointer', subject: subjectOfTimelineAsset(photoB) },
+      userId: 'user-b',
+    } satisfies InspectorMessage);
+    await vi.waitFor(() => expect(onClear).toHaveBeenCalled());
+    expect(inspectorA.latest).toBeUndefined();
+  });
+
+  it('clears remembered state and broadcasts clear on SessionLocked, and clear + close on AuthLogout', async () => {
+    const onClear = vi.fn();
+    const onClose = vi.fn();
+    const feed = mainWindow({ userId: () => 'user-a' });
+    const inspector = inspectorWindow({ userId: () => 'user-a', onClear, onClose });
+    await vi.waitFor(() => expect(feed.listening).toBe(true));
+
+    const photo = timelineAssetFactory.build();
+    feed.point(photo);
+    await vi.waitFor(() => expect(shownId(inspector)).toBe(photo.id));
+
+    eventManager.emit('SessionLocked');
+    await vi.waitFor(() => expect(onClear).toHaveBeenCalledTimes(1));
+    expect(inspector.latest).toBeUndefined();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // A new inspector joining after SessionLocked does not receive the previously remembered photo
+    const second = inspectorWindow({ userId: () => 'user-a' });
+    await pause(timing.settleMs * 3);
+    expect(second.latest).toBeUndefined();
+
+    // AuthLogout clears and closes open inspectors
+    const nextPhoto = timelineAssetFactory.build();
+    feed.point(nextPhoto);
+    await vi.waitFor(() => expect(shownId(inspector)).toBe(nextPhoto.id));
+
+    eventManager.emit('AuthLogout');
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(inspector.latest).toBeUndefined();
+    expect(feed.listening).toBe(false);
+  });
+
+  it('forgets the remembered photo on stop()', async () => {
+    const feed = mainWindow({ userId: () => 'user-a' });
+    feed.point(timelineAssetFactory.build());
+    feed.stop();
+
+    feed.start({ channel, timing, userId: () => 'user-b' });
+    const inspectorB = inspectorWindow({ userId: () => 'user-b' });
+    await vi.waitFor(() => expect(feed.listening).toBe(true));
+    await pause(timing.settleMs * 3);
+    expect(inspectorB.latest).toBeUndefined();
   });
 });

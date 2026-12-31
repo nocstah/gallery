@@ -1,14 +1,11 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Kysely, Transaction } from 'kysely';
-import type { FilteredMapMarkerDto } from 'src/dtos/gallery-map.dto.js';
-import type { MapMarkerResponseDto } from 'src/dtos/map.dto.js';
-import type { ArgOf } from 'src/repositories/event.repository.js';
-import type { SpaceFaceAssignment } from 'src/repositories/shared-space.repository.js';
-import type { JobOf } from 'src/types.js';
 import { AssetFace, SharedSpacePerson } from 'src/database.js';
 import { OnEvent, OnJob } from 'src/decorators.js';
 import { MapAlbumDto, mapAlbum } from 'src/dtos/album.dto.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
+import type { FilteredMapMarkerDto } from 'src/dtos/gallery-map.dto.js';
+import type { MapMarkerResponseDto } from 'src/dtos/map.dto.js';
 import { mapNotification } from 'src/dtos/notification.dto.js';
 import {
   PeopleFaceStatisticsResponseDto,
@@ -71,19 +68,29 @@ import {
   SystemMetadataKey,
   UserAvatarColor,
 } from 'src/enum.js';
+import { requireSpaceShareAccess } from 'src/gallery/utils/access-grants.js';
+import {
+  resolveSpaceMemberManagement,
+  type ServerMemberPermissionSettings,
+  type SpaceMemberPermissionSettings,
+} from 'src/gallery/utils/space-member-management.js';
+import { frameTimeForPlayer } from 'src/gallery/utils/video-faces.js';
 import { AlbumAssetCount } from 'src/repositories/album.repository.js';
+import type { ArgOf } from 'src/repositories/event.repository.js';
 import {
   SHARED_SPACE_ALBUM_FOLDER_MAX_DEPTH,
   visibleSpaceAssetVisibilities,
+  type SpaceFaceAssignment,
 } from 'src/repositories/shared-space.repository.js';
 import { DB } from 'src/schema/index.js';
 import {
-  type ReconciliationClaim,
   buildAutomaticReconciliationClaim,
   chooseAutomaticTargetIdentity,
   filterUnambiguousReconciliationClaims,
+  type ReconciliationClaim,
 } from 'src/services/accessible-identity-reconciliation.js';
 import { BaseService } from 'src/services/base.service.js';
+import type { JobOf } from 'src/types.js';
 import { convertFaceBoxToOriginalImageSpace, getDimensions } from 'src/utils/asset.util.js';
 import { retryOnDeadlock } from 'src/utils/database.js';
 import { asDateString, asDateTimeString } from 'src/utils/date.js';
@@ -103,6 +110,18 @@ const ROLE_HIERARCHY: Record<SharedSpaceRole, number> = {
 const getSharedSpaceRoleScore = (role: string) => ROLE_HIERARCHY[role as SharedSpaceRole] ?? 0;
 const getMetadataSourceScore = (sourceProfileType?: string | null) => (sourceProfileType === 'user-person' ? 1 : 0);
 
+/**
+The provenance of a name someone typed into space person `personId` (#1317): the name crosses into another space
+only while `authorId` is a member there, so every path that stores a typed name records them.
+*/
+const typedNameFields = (personId: string, authorId: string) => ({
+  nameSource: 'manual' as const,
+  nameSourceProfileType: 'space-person' as const,
+  nameSourceProfileId: personId,
+  nameSourceUpdatedAt: new Date(),
+  nameSetById: authorId,
+});
+
 /** nameSource collapse precedence: a manually-set name wins over an inherited/auto/empty one. */
 const NAME_SOURCE_PRECEDENCE: Record<string, number> = {
   manual: 3,
@@ -120,39 +139,39 @@ const isSamePersonName = (ownerPersonName: string | null | undefined, spacePerso
 };
 
 /**
- * Upper bound on chained {@link SharedSpaceService.handleSharedSpacePersonDedup} passes for one
- * space. Each job runs a single pass and re-queues the next; this caps the chain so a pathological
- * always-reappears bug can't queue passes forever.
- */
+Upper bound on chained {@link SharedSpaceService.handleSharedSpacePersonDedup} passes for one
+space. Each job runs a single pass and re-queues the next; this caps the chain so a pathological
+always-reappears bug can't queue passes forever.
+*/
 export const SHARED_SPACE_DEDUP_MAX_PASSES = 100;
 
 /**
- * Root is depth 1; the cap is inclusive, so a folder at depth 10 cannot take a child.
- *
- * Defined in the repository — the writer enforces it under the advisory lock — and re-exported
- * here, which is where every caller has always imported it from.
- */
+Root is depth 1; the cap is inclusive, so a folder at depth 10 cannot take a child.
+
+Defined in the repository — the writer enforces it under the advisory lock — and re-exported
+here, which is where every caller has always imported it from.
+*/
 export { SHARED_SPACE_ALBUM_FOLDER_MAX_DEPTH } from 'src/repositories/shared-space.repository.js';
 /** Bounds the whole-space folder fetch the web client uses to render the tree. */
 export const SHARED_SPACE_ALBUM_FOLDER_MAX_PER_SPACE = 500;
 
 /**
- * The three folder-write rejection messages, in one place.
- *
- * All three are load-bearing STRINGS, not just copy. The mobile client has no error codes to work
- * with — `_folderErrorKey` in `mobile/lib/pages/library/spaces/space_albums.page.dart`
- * substring-matches each of these to choose a specific toast over a generic one, against the
- * fragments in `mobile/lib/pages/library/spaces/space_album_folder_errors.dart`. Rewording any of
- * them past its fragment silently downgrades mobile to "something went wrong".
- *
- * `shared-space.service.spec.ts` asserts each message still contains the fragment mobile looks
- * for, so that coupling fails a test rather than failing quietly in the app.
- *
- * The name-conflict message is additionally shared by the optimistic pre-check
- * ({@link SharedSpaceService.assertNoAlbumFolderNameConflict}) and the raced-23505 mapper
- * ({@link SharedSpaceService.withAlbumFolderConstraintsMapped}), so the two 400 paths cannot
- * drift apart in wording.
- */
+The three folder-write rejection messages, in one place.
+
+All three are load-bearing STRINGS, not just copy. The mobile client has no error codes to work
+with — `_folderErrorKey` in `mobile/lib/pages/library/spaces/space_albums.page.dart`
+substring-matches each of these to choose a specific toast over a generic one, against the
+fragments in `mobile/lib/pages/library/spaces/space_album_folder_errors.dart`. Rewording any of
+them past its fragment silently downgrades mobile to "something went wrong".
+
+`shared-space.service.spec.ts` asserts each message still contains the fragment mobile looks
+for, so that coupling fails a test rather than failing quietly in the app.
+
+The name-conflict message is additionally shared by the optimistic pre-check
+({@link SharedSpaceService.assertNoAlbumFolderNameConflict}) and the raced-23505 mapper
+({@link SharedSpaceService.withAlbumFolderConstraintsMapped}), so the two 400 paths cannot
+drift apart in wording.
+*/
 export const SHARED_SPACE_ALBUM_FOLDER_NAME_CONFLICT_MESSAGE = 'A folder with that name already exists here';
 
 /** @see SHARED_SPACE_ALBUM_FOLDER_NAME_CONFLICT_MESSAGE — mobile matches on 'nesting is limited to'. */
@@ -163,20 +182,20 @@ export const sharedSpaceAlbumFolderDepthMessage = (resultingDepth: number) =>
 export const SHARED_SPACE_ALBUM_FOLDER_CAP_MESSAGE = `A space is limited to ${SHARED_SPACE_ALBUM_FOLDER_MAX_PER_SPACE} folders`;
 
 /**
- * Why a promote-on-delete was refused, worded per cause.
- *
- * The `parent` arm exists because the two collisions need opposite advice. A `sibling` collision is
- * genuinely at the destination — the user should look there. A `parent` collision is with the
- * folder being deleted itself, which still holds its unique-index entry while its children are
- * promoted past it; pointing at "the destination" sends the user to a parent where nothing is
- * wrong, and the actual fix is to rename the child. The old wording claimed `destination` for both,
- * and for the nameless raced case too.
- *
- * Unlike the depth/cap/name-conflict messages, mobile does NOT map these onto a localized string —
- * `space_album_folder_errors.dart` has no 'Cannot delete:' fragment, so all three surface as the
- * generic "Unable to delete folder" there. That is a separate gap; the wording still has to be
- * right for web, which shows the server message verbatim.
- */
+Why a promote-on-delete was refused, worded per cause.
+
+The `parent` arm exists because the two collisions need opposite advice. A `sibling` collision is
+genuinely at the destination — the user should look there. A `parent` collision is with the
+folder being deleted itself, which still holds its unique-index entry while its children are
+promoted past it; pointing at "the destination" sends the user to a parent where nothing is
+wrong, and the actual fix is to rename the child. The old wording claimed `destination` for both,
+and for the nameless raced case too.
+
+Unlike the depth/cap/name-conflict messages, mobile does NOT map these onto a localized string —
+`space_album_folder_errors.dart` has no 'Cannot delete:' fragment, so all three surface as the
+generic "Unable to delete folder" there. That is a separate gap; the wording still has to be
+right for web, which shows the server message verbatim.
+*/
 export const sharedSpaceAlbumFolderPromotionConflictMessage = (
   name: string,
   reason: 'sibling' | 'parent' | 'unknown',
@@ -191,15 +210,15 @@ export const sharedSpaceAlbumFolderPromotionConflictMessage = (
 };
 
 /**
- * The foreign keys that point AT a folder row. Used by
- * {@link SharedSpaceService.withAlbumFolderConstraintsMapped} to recognise "the folder was
- * deleted underneath us" and nothing else.
- *
- * Keyed on the constraint name rather than on error code 23503 alone, because the same writes
- * touch other foreign keys: a `shared_space_album` row also references the album and the space,
- * so a blanket 23503 → "Folder not found" would confidently misreport a concurrently-deleted
- * album as a missing folder.
- */
+The foreign keys that point AT a folder row. Used by
+{@link SharedSpaceService.withAlbumFolderConstraintsMapped} to recognise "the folder was
+deleted underneath us" and nothing else.
+
+Keyed on the constraint name rather than on error code 23503 alone, because the same writes
+touch other foreign keys: a `shared_space_album` row also references the album and the space,
+so a blanket 23503 → "Folder not found" would confidently misreport a concurrently-deleted
+album as a missing folder.
+*/
 const SHARED_SPACE_ALBUM_FOLDER_REFERENCE_CONSTRAINTS = new Set([
   // shared_space_album.folderId -> shared_space_album_folder.id
   'shared_space_album_folderId_fkey',
@@ -208,15 +227,15 @@ const SHARED_SPACE_ALBUM_FOLDER_REFERENCE_CONSTRAINTS = new Set([
 ]);
 
 /**
- * The partial unique indexes that enforce case-insensitive sibling-name uniqueness — the only two
- * ways a folder write can legitimately raise 23505.
- *
- * Narrowed by name for the same reason {@link SHARED_SPACE_ALBUM_FOLDER_REFERENCE_CONSTRAINTS} is:
- * the wrapped operations touch more than these indexes. `linkAlbum` wraps `addAlbum`, whose
- * transaction also writes `shared_space_album` and `album_space_asset`, so a blanket 23505 →
- * "A folder with that name already exists here" would report a re-linked album as a folder-name
- * clash — naming a folder the caller never mentioned.
- */
+The partial unique indexes that enforce case-insensitive sibling-name uniqueness — the only two
+ways a folder write can legitimately raise 23505.
+
+Narrowed by name for the same reason {@link SHARED_SPACE_ALBUM_FOLDER_REFERENCE_CONSTRAINTS} is:
+the wrapped operations touch more than these indexes. `linkAlbum` wraps `addAlbum`, whose
+transaction also writes `shared_space_album` and `album_space_asset`, so a blanket 23505 →
+"A folder with that name already exists here" would report a re-linked album as a folder-name
+clash — naming a folder the caller never mentioned.
+*/
 const SHARED_SPACE_ALBUM_FOLDER_NAME_CONSTRAINTS = new Set([
   'shared_space_album_folder_nested_name_key',
   'shared_space_album_folder_root_name_key',
@@ -260,20 +279,24 @@ export class SharedSpaceService extends BaseService {
       role: SharedSpaceRole.Owner,
     });
 
-    return this.mapSpace(space);
+    return {
+      ...this.mapSpace(space),
+      memberManagement: await this.memberManagementFor(SharedSpaceRole.Owner, space),
+    };
   }
 
   async getAll(auth: AuthDto): Promise<SharedSpaceResponseDto[]> {
     const spaces = await this.sharedSpaceRepository.getAllByUserId(auth.user.id);
+    // One config read per call, not per space.
+    const { server } = await this.getConfig({ withCache: false });
 
     const results: SharedSpaceResponseDto[] = [];
     // Spaces stay one at a time so a user in many spaces does not take over the connection pool; the reads for
     // one space are independent, so they run side by side, as in get() (#817).
     for (const space of spaces) {
-      const [members, assetCount, recentAssets, albumCount, membership, links] = await Promise.all([
+      const [members, { count: assetCount, recentAssets }, albumCount, membership, links] = await Promise.all([
         this.sharedSpaceRepository.getMembers(space.id),
-        this.sharedSpaceRepository.getAssetCount(space.id),
-        this.sharedSpaceRepository.getRecentAssets(space.id),
+        this.sharedSpaceRepository.getAssetSummary(space.id),
         this.sharedSpaceRepository.getLinkedAlbumCount(space.id),
         // Recency badge data
         this.sharedSpaceRepository.getMember(space.id, auth.user.id),
@@ -322,6 +345,11 @@ export class SharedSpaceService extends BaseService {
 
       results.push({
         ...this.mapSpace(space),
+        memberManagement: await this.memberManagementFor(
+          membership?.role as SharedSpaceRole | undefined,
+          space,
+          server,
+        ),
         memberCount: members.length,
         assetCount,
         albumCount,
@@ -339,12 +367,11 @@ export class SharedSpaceService extends BaseService {
   async get(auth: AuthDto, id: string): Promise<SharedSpaceResponseDto> {
     const membership = await this.requireMembership(auth, id);
 
-    // Independent reads; the two asset scans dominate, so run them side by side.
-    const [space, members, assetCount, recentAssets, newAssetCount] = await Promise.all([
+    // Independent reads; the asset summary dominates, so run them side by side.
+    const [space, members, { count: assetCount, recentAssets }, newAssetCount] = await Promise.all([
       this.sharedSpaceRepository.getById(id),
       this.sharedSpaceRepository.getMembers(id),
-      this.sharedSpaceRepository.getAssetCount(id),
-      this.sharedSpaceRepository.getRecentAssets(id),
+      this.sharedSpaceRepository.getAssetSummary(id),
       membership.lastViewedAt ? this.sharedSpaceRepository.getNewAssetCount(id, membership.lastViewedAt) : 0,
     ]);
     if (!space) {
@@ -395,6 +422,7 @@ export class SharedSpaceService extends BaseService {
 
     return {
       ...this.mapSpace(space),
+      memberManagement: await this.memberManagementFor(membership.role as SharedSpaceRole, space),
       thumbnailAssetId,
       memberCount: members.length,
       assetCount,
@@ -414,9 +442,15 @@ export class SharedSpaceService extends BaseService {
     // changes the whole space's people list. Naming/appearance (name, description, color) and the
     // cover are editor-level. The check runs against the WHOLE dto before any write, so a mixed
     // payload from an editor is rejected outright rather than partially applied.
-    const isOwnerOnlySettingsUpdate = dto.faceRecognitionEnabled !== undefined || dto.petsEnabled !== undefined;
+    // The member-management switches are owner-only too, including a reset to null: an editor must not be
+    // able to undo an owner's choice.
+    const isOwnerOnlySettingsUpdate =
+      dto.faceRecognitionEnabled !== undefined ||
+      dto.petsEnabled !== undefined ||
+      dto.editorsCanAddMembers !== undefined ||
+      dto.editorsCanChangeRoles !== undefined;
     const minimumRole = isOwnerOnlySettingsUpdate ? SharedSpaceRole.Owner : SharedSpaceRole.Editor;
-    await this.requireRole(auth, id, minimumRole);
+    const callerMembership = await this.requireRole(auth, id, minimumRole);
 
     // Validate thumbnail asset belongs to the space
     if (dto.thumbnailAssetId !== undefined && dto.thumbnailAssetId !== null) {
@@ -454,6 +488,12 @@ export class SharedSpaceService extends BaseService {
     }
     if (dto.petsEnabled !== undefined) {
       updatePayload.petsEnabled = dto.petsEnabled;
+    }
+    if (dto.editorsCanAddMembers !== undefined) {
+      updatePayload.editorsCanAddMembers = dto.editorsCanAddMembers;
+    }
+    if (dto.editorsCanChangeRoles !== undefined) {
+      updatePayload.editorsCanChangeRoles = dto.editorsCanChangeRoles;
     }
 
     const space =
@@ -500,7 +540,10 @@ export class SharedSpaceService extends BaseService {
       }
     }
 
-    return this.mapSpace(space);
+    return {
+      ...this.mapSpace(space),
+      memberManagement: await this.memberManagementFor(callerMembership.role as SharedSpaceRole, space),
+    };
   }
 
   async remove(auth: AuthDto, id: string): Promise<void> {
@@ -550,7 +593,22 @@ export class SharedSpaceService extends BaseService {
     spaceId: string,
     dto: SharedSpaceMemberCreateDto,
   ): Promise<SharedSpaceMemberResponseDto> {
-    await this.requireRole(auth, spaceId, SharedSpaceRole.Owner);
+    const caller = await this.requireRole(auth, spaceId, SharedSpaceRole.Editor);
+
+    // The permission gate runs before the existing-member check, so an editor without permission cannot probe
+    // who is a member through the 400 below.
+    if (caller.role !== SharedSpaceRole.Owner) {
+      const management = await this.memberManagementForSpace(caller.role as SharedSpaceRole, spaceId);
+      if (!management.canAddMembers) {
+        throw new ForbiddenException('Not allowed to add members');
+      }
+      if (dto.role === SharedSpaceRole.Owner) {
+        throw new ForbiddenException('Only an owner can add an owner');
+      }
+      if (dto.role === SharedSpaceRole.Editor && !management.canChangeRoles) {
+        throw new ForbiddenException('Not allowed to add an editor');
+      }
+    }
 
     const existing = await this.sharedSpaceRepository.getMember(spaceId, dto.userId);
     if (existing) {
@@ -596,7 +654,15 @@ export class SharedSpaceService extends BaseService {
     userId: string,
     dto: SharedSpaceMemberUpdateDto,
   ): Promise<SharedSpaceMemberResponseDto> {
-    await this.requireRole(auth, spaceId, SharedSpaceRole.Owner);
+    const caller = await this.requireRole(auth, spaceId, SharedSpaceRole.Editor);
+    const callerIsOwner = caller.role === SharedSpaceRole.Owner;
+
+    if (!callerIsOwner) {
+      const management = await this.memberManagementForSpace(caller.role as SharedSpaceRole, spaceId);
+      if (!management.canChangeRoles) {
+        throw new ForbiddenException('Not allowed to change roles');
+      }
+    }
 
     if (auth.user.id === userId) {
       throw new BadRequestException('Cannot change your own role');
@@ -605,6 +671,16 @@ export class SharedSpaceService extends BaseService {
     const existingMember = await this.sharedSpaceRepository.getMember(spaceId, userId);
     if (!existingMember) {
       throw new BadRequestException('Member not found');
+    }
+
+    // Editors manage only viewers and editors: they can neither touch an owner nor make one.
+    if (!callerIsOwner) {
+      if (existingMember.role === SharedSpaceRole.Owner) {
+        throw new ForbiddenException("Cannot change an owner's role");
+      }
+      if (dto.role === SharedSpaceRole.Owner) {
+        throw new ForbiddenException('Only an owner can add an owner');
+      }
     }
 
     // rbac-4: a promoted co-Owner must not be able to demote the space creator.
@@ -705,7 +781,7 @@ export class SharedSpaceService extends BaseService {
   //
   // This is NOT computed by diffing two in-memory hypothetical `TimelineHiddenScope`s: the real
   // timeline predicate's "another visible path rescues this asset" arm
-  // (asset.repository.ts `withTimeBucketAssetFilters`'s `timelineSpaceIds` branch) re-checks LIVE
+  // (gallery/utils/time-bucket-filter.ts `withTimeBucketAssetFilters`'s `timelineSpaceIds` branch) re-checks LIVE
   // per-user state for some path types, so an in-memory simulation of that arm would silently
   // disagree with reality whenever a photo has more than one path into a space (S6/S4-shaped
   // cases in the design doc's truth table). Instead this performs the REAL write — flipping
@@ -780,7 +856,7 @@ export class SharedSpaceService extends BaseService {
   ): Promise<number> {
     const callerId = auth.user.id;
     const scope = await this.resolveViewerScope(auth, 'timeline', { userId: callerId, withSharedSpaces: true }, db);
-    return this.assetRepository.getTimelineAssetCount(
+    return this.galleryAssetRepository.getTimelineAssetCount(
       {
         userIds: [callerId],
         callerId,
@@ -889,7 +965,7 @@ export class SharedSpaceService extends BaseService {
     unlinkedAlbumIds: string[],
   ): Promise<void> {
     for (const albumId of unlinkedAlbumIds) {
-      const album = await this.albumRepository.getById(albumId, { withAssets: false });
+      const album = await this.albumRepository.getById(albumId);
       await this.sharedSpaceRepository.logActivity({
         spaceId,
         userId: actingUserId,
@@ -900,14 +976,14 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Expand a set of asset ids to include every live sibling that shares a stack
-   * with them, so shared-space membership stays stack-atomic (discussion #751).
-   * The explicitly-passed ids are always preserved (even if soft-deleted) so an
-   * explicit add/remove is never silently dropped; the added siblings are the
-   * live stack members only.
-   */
+  Expand a set of asset ids to include every live sibling that shares a stack
+  with them, so shared-space membership stays stack-atomic (discussion #751).
+  The explicitly-passed ids are always preserved (even if soft-deleted) so an
+  explicit add/remove is never silently dropped; the added siblings are the
+  live stack members only.
+  */
   private async expandStackAssetIds(assetIds: string[], visibilities?: AssetVisibility[]): Promise<string[]> {
-    const stacked = await this.stackRepository.getStackedAssetIds(assetIds, visibilities);
+    const stacked = await this.sharedSpaceRepository.getStackedAssetIds(assetIds, visibilities);
     return [...new Set([...assetIds, ...stacked])];
   }
 
@@ -919,14 +995,15 @@ export class SharedSpaceService extends BaseService {
     // stack-collapsed timeline (#751). Auto-expanded siblings are restricted to
     // space-eligible visibility so we never pull a Hidden/Locked frame in, and
     // access is checked on the full expanded set so we never contribute a
-    // sibling the actor cannot read.
-    const assetIds = await this.expandStackAssetIds(dto.assetIds, visibleSpaceAssetVisibilities);
+    // sibling the actor cannot share. Inaccessible automatic siblings are omitted;
+    // every explicitly requested id must still pass (#1330).
+    const expandedAssetIds = await this.expandStackAssetIds(dto.assetIds, visibleSpaceAssetVisibilities);
     // rbac-2: AssetRead's space arm (checkSpaceAccess) includes an un-role-gated shared_space_album branch,
     // so a space Viewer of a space linking album X could read X's assets and re-add them as DIRECT assets
-    // into a space they own — gaining AssetUpdate over the owner's assets via checkSpaceEditAccess. AssetShare
-    // (owner ∪ partner only, no album/space arm) is the same permission album-add already requires and closes
-    // the read→re-share→write escalation.
-    await this.requireAccess({ auth, permission: Permission.AssetShare, ids: assetIds });
+    // into a space they own — gaining edit access over the owner's assets via checkSpaceEditAccess. AssetShare
+    // (owner ∪ partner only, no album/space arm) closes the read→re-share→write escalation. Upstream's AssetShare now
+    // also admits album members (immich-32609), so this checks the narrower pre-32609 rule explicitly.
+    const assetIds = await requireSpaceShareAccess(this.accessRepository, auth, dto.assetIds, expandedAssetIds);
     const inserted = await this.sharedSpaceRepository.addAssets(
       assetIds.map((assetId) => ({ spaceId, assetId, addedById: auth.user.id })),
     );
@@ -1031,7 +1108,7 @@ export class SharedSpaceService extends BaseService {
           data: { spaceId, albumId },
         });
       }
-      const album = await this.albumRepository.getById(albumId, { withAssets: false });
+      const album = await this.albumRepository.getById(albumId);
       await this.sharedSpaceRepository.logActivity({
         spaceId,
         userId: auth.user.id,
@@ -1078,7 +1155,7 @@ export class SharedSpaceService extends BaseService {
       throw new NotFoundException('Album is not linked to this space');
     }
 
-    const album = await this.albumRepository.getById(albumId, { withAssets: false });
+    const album = await this.albumRepository.getById(albumId);
     const orphanedAssetIds = await this.sharedSpaceRepository.getAlbumAssetIdsWithoutOtherSpacePath(spaceId, albumId);
     await this.sharedSpaceRepository.removeAlbum(spaceId, albumId);
     await this.sharedSpaceRepository.logActivity({
@@ -1348,6 +1425,8 @@ export class SharedSpaceService extends BaseService {
     }
   }
 
+  // `??` (not a default parameter) also covers a null name.
+  // eslint-disable-next-line unicorn/prefer-default-parameters
   private normalizeAlbumFolderName(rawName: string): string {
     const name = (rawName ?? '').trim();
     if (!name) {
@@ -1372,28 +1451,28 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Maps the two ways a folder write can lose a race with another editor onto the same 400s the
-   * service's own pre-checks produce. Every other error propagates unchanged — the same error
-   * object, not rewrapped — so neither arm can swallow a genuine failure.
-   *
-   * **23505, a name collision.** The pre-check above (assertNoAlbumFolderNameConflict) is
-   * optimistic — see moveAlbumFolderChecked's comment on why a full re-check under lock isn't
-   * worth the cost for plain create/rename/move. A concurrent request can still race past it and
-   * hit one of the partial unique indexes (shared_space_album_folder_nested_name_key /
-   * _root_name_key). Mapped to the same shared message the pre-check throws.
-   *
-   * **23503, the folder was deleted underneath us.** Every folder write here is
-   * check-then-write, and another editor can delete the folder in between: `setAlbumFolder`
-   * validates with getAlbumFolderById and then writes `folderId`, `moveAlbumFolderChecked` reads
-   * its target and then reparents. Postgres rejects the write with a foreign-key violation, and
-   * without this arm that surfaced as a 500 — design §5.7 C-03 promises the move 400s, and the
-   * medium test `C-03b` in shared-space-album-folder.repository.spec.ts pins the raw repository
-   * behaviour being mapped here. [missingMessage] is the caller's own wording for that folder,
-   * so a missing destination and a missing placement target don't have to share one message.
-   *
-   * Only constraints in {@link SHARED_SPACE_ALBUM_FOLDER_REFERENCE_CONSTRAINTS} count — see that
-   * constant for why the error code alone is not enough.
-   */
+  Maps the two ways a folder write can lose a race with another editor onto the same 400s the
+  service's own pre-checks produce. Every other error propagates unchanged — the same error
+  object, not rewrapped — so neither arm can swallow a genuine failure.
+  
+  **23505, a name collision.** The pre-check above (assertNoAlbumFolderNameConflict) is
+  optimistic — see moveAlbumFolderChecked's comment on why a full re-check under lock isn't
+  worth the cost for plain create/rename/move. A concurrent request can still race past it and
+  hit one of the partial unique indexes (shared_space_album_folder_nested_name_key /
+  _root_name_key). Mapped to the same shared message the pre-check throws.
+  
+  **23503, the folder was deleted underneath us.** Every folder write here is
+  check-then-write, and another editor can delete the folder in between: `setAlbumFolder`
+  validates with getAlbumFolderById and then writes `folderId`, `moveAlbumFolderChecked` reads
+  its target and then reparents. Postgres rejects the write with a foreign-key violation, and
+  without this arm that surfaced as a 500 — design §5.7 C-03 promises the move 400s, and the
+  medium test `C-03b` in shared-space-album-folder.repository.spec.ts pins the raw repository
+  behaviour being mapped here. [missingMessage] is the caller's own wording for that folder,
+  so a missing destination and a missing placement target don't have to share one message.
+  
+  Only constraints in {@link SHARED_SPACE_ALBUM_FOLDER_REFERENCE_CONSTRAINTS} count — see that
+  constant for why the error code alone is not enough.
+  */
   private async withAlbumFolderConstraintsMapped<T>(operation: () => Promise<T>, missingMessage: string): Promise<T> {
     try {
       return await operation();
@@ -1522,6 +1601,9 @@ export class SharedSpaceService extends BaseService {
         ) {
           data.albumName = albumNames.get(data.albumId);
         }
+        if (a.type === SharedSpaceActivityType.MemberJoin && a.invitedByName) {
+          data.invitedByName = a.invitedByName;
+        }
         return {
           id: a.id,
           type: a.type,
@@ -1594,11 +1676,11 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * The linked albums that project the given assets into this space. The web uses this to explain why
-   * "Remove from space" removed nothing for an album-projected asset (it's present via a linked album,
-   * not as a direct member) and to name the album the user should manage it in. Membership-gated: only
-   * surfaces albums linked to a space the caller belongs to (the same visibility as `getLinkedAlbums`).
-   */
+  The linked albums that project the given assets into this space. The web uses this to explain why
+  "Remove from space" removed nothing for an album-projected asset (it's present via a linked album,
+  not as a direct member) and to name the album the user should manage it in. Membership-gated: only
+  surfaces albums linked to a space the caller belongs to (the same visibility as `getLinkedAlbums`).
+  */
   async getAssetLinkedAlbums(
     auth: AuthDto,
     spaceId: string,
@@ -1672,6 +1754,7 @@ export class SharedSpaceService extends BaseService {
       identityIds: scope.identityIds,
       forceEmptyResult: scope.forceEmptyResult,
       tagIds: dto.tagIds,
+      aspectClasses: dto.aspectClasses,
       make: dto.make,
       model: dto.model,
       rating: dto.rating,
@@ -1741,13 +1824,24 @@ export class SharedSpaceService extends BaseService {
       takenBefore: query?.takenBefore,
       minimumFaceCount: machineLearning.facialRecognition.minFaces,
       type: query?.type,
+      viewerUserId: auth.user.id,
     });
 
     const aliases =
       persons.length > 0 ? await this.sharedSpaceRepository.getAliasesBySpaceAndUser(spaceId, auth.user.id) : [];
     const aliasMap = new Map(aliases.map((a) => [a.personId, a.alias]));
+    const favorites = await this.galleryPersonRepository.getFavoriteIdentityIds(
+      auth.user.id,
+      persons.flatMap(({ identityId }) => identityId ?? []),
+    );
 
-    return persons.map((person) => this.mapSpacePerson(person, aliasMap.get(person.id) ?? null));
+    return persons.map((person) =>
+      this.mapSpacePerson(
+        person,
+        aliasMap.get(person.id) ?? null,
+        !!person.identityId && favorites.has(person.identityId),
+      ),
+    );
   }
 
   async getSpacePeopleStatistics(
@@ -1875,6 +1969,7 @@ export class SharedSpaceService extends BaseService {
         boundingBoxY1: item.boundingBoxY1,
         boundingBoxY2: item.boundingBoxY2,
         fileCreatedAt: item.fileCreatedAt?.toISOString(),
+        videoFrameTime: frameTimeForPlayer(item),
       })),
     };
   }
@@ -1910,7 +2005,7 @@ export class SharedSpaceService extends BaseService {
     // every cleanup scan, with no repair path (processSpaceFaceMatch early-returns on `!face.personId`). One
     // transaction makes the whole confirm all-or-nothing, mirroring the personal confirm path. Every call
     // below threads `trx` — never `this.db` inside this callback (issue #595).
-    const claimed = await this.databaseRepository.transaction(async (trx) => {
+    const claimed = await this.databaseRepository.runInTransaction(async (trx) => {
       // Ensured up front, before the claim, so claimPendingForSpacePerson's own negative-verdict
       // exclusion (matched by identityId as well as spacePersonId) has a non-null identityId to join
       // against even when this confirm turns out to be a no-op below.
@@ -1940,15 +2035,15 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * The single implementation of "this face belongs to this space person" (spec §6.3).
-   *
-   * `writeIdentity: false` is §6.3.1 row 3 — the face already belongs to an owner `person`
-   * carrying a different identity. Writing the identity there would re-point an identity the
-   * OWNER's person depends on, and `applyResolvedPersonMetadata` resolves the owner's own view
-   * of names and ages through exactly that identity. Space-person reads go through
-   * `shared_space_person_face`, not the identity layer, so the projection alone is enough for
-   * the space to show the new name while the owner's library stays untouched.
-   */
+  The single implementation of "this face belongs to this space person" (spec §6.3).
+  
+  `writeIdentity: false` is §6.3.1 row 3 — the face already belongs to an owner `person`
+  carrying a different identity. Writing the identity there would re-point an identity the
+  OWNER's person depends on, and `applyResolvedPersonMetadata` resolves the owner's own view
+  of names and ages through exactly that identity. Space-person reads go through
+  `shared_space_person_face`, not the identity layer, so the projection alone is enough for
+  the space to show the new name while the owner's library stays untouched.
+  */
   private async linkFaceToSpacePerson(
     trx: Transaction<DB>,
     person: SharedSpacePerson,
@@ -2009,7 +2104,7 @@ export class SharedSpaceService extends BaseService {
     if (!ownerLink?.ownerIsSpaceMember) {
       return;
     }
-    const ownerPerson = await this.personRepository.getOrCreateOwnerPersonForIdentity(
+    const ownerPerson = await this.galleryPersonRepository.getOrCreateOwnerPersonForIdentity(
       {
         ownerId: ownerLink.assetOwnerId,
         identityId: identity.id,
@@ -2018,21 +2113,24 @@ export class SharedSpaceService extends BaseService {
       },
       trx,
     );
-    await this.personRepository.setFaceOwnerPerson({ assetFaceId, personGroupId: ownerPerson.personGroupId }, trx);
+    await this.galleryPersonRepository.setFaceOwnerPerson(
+      { assetFaceId, personGroupId: ownerPerson.personGroupId },
+      trx,
+    );
   }
 
   /**
-   * #734 follow-up (spec §6.3): attach a space person to a face directly — no pending ML
-   * suggestion required, unlike `confirmSpacePersonFaceSuggestion` above.
-   *
-   * The transaction below shares `linkFaceToSpacePerson` with that method (Slice 2), so the two
-   * can never drift on what "this face belongs to this space person" means.
-   *
-   * Idempotent: `addPersonFaces` is onConflict-doNothing and `replaceFaceIdentity` upserts, so
-   * a double-submit is a no-op. Returns whether it acted, matching the S11 convention on the
-   * sibling confirm/reject routes (a 200-vs-204 status signal is unreadable through
-   * @oazapfts/runtime's ok()).
-   */
+  #734 follow-up (spec §6.3): attach a space person to a face directly — no pending ML
+  suggestion required, unlike `confirmSpacePersonFaceSuggestion` above.
+  
+  The transaction below shares `linkFaceToSpacePerson` with that method (Slice 2), so the two
+  can never drift on what "this face belongs to this space person" means.
+  
+  Idempotent: `addPersonFaces` is onConflict-doNothing and `replaceFaceIdentity` upserts, so
+  a double-submit is a no-op. Returns whether it acted, matching the S11 convention on the
+  sibling confirm/reject routes (a 200-vs-204 status signal is unreadable through
+  @oazapfts/runtime's ok()).
+  */
   async attachFaceToSpacePerson(
     auth: AuthDto,
     spaceId: string,
@@ -2046,7 +2144,7 @@ export class SharedSpaceService extends BaseService {
       throw new BadRequestException('Face not found');
     }
 
-    return this.databaseRepository.transaction(async (trx) => {
+    return this.databaseRepository.runInTransaction(async (trx) => {
       // F-37: lock first, before any read below, so a second concurrent attach on this SAME face
       // waits for this transaction to commit rather than racing its own read of who holds the
       // face right now.
@@ -2128,17 +2226,17 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Spec §6.4 (Slice 4, revised): detach a face from a space person. Removes the space's
-   * `shared_space_person_face` projection row and, where the owner layer is the space's to touch,
-   * the face's `face_identity_face` link to this person's identity and the owner's tag. Like attach,
-   * the identity change reaches every space sharing that identity (§5.1).
-   *
-   * Writes a negative verdict first so the suggestion pipeline does not immediately re-offer the
-   * face back to this same person, mirroring the reassign arm of `attachFaceToSpacePerson`.
-   *
-   * F-38: `isFaceAssignableInSpace` is re-checked here at write time, never trusted from the
-   * §6.1 read — a face the read returned a moment ago may have left the space since.
-   */
+  Spec §6.4 (Slice 4, revised): detach a face from a space person. Removes the space's
+  `shared_space_person_face` projection row and, where the owner layer is the space's to touch,
+  the face's `face_identity_face` link to this person's identity and the owner's tag. Like attach,
+  the identity change reaches every space sharing that identity (§5.1).
+  
+  Writes a negative verdict first so the suggestion pipeline does not immediately re-offer the
+  face back to this same person, mirroring the reassign arm of `attachFaceToSpacePerson`.
+  
+  F-38: `isFaceAssignableInSpace` is re-checked here at write time, never trusted from the
+  §6.1 read — a face the read returned a moment ago may have left the space since.
+  */
   async detachFaceFromSpacePerson(
     auth: AuthDto,
     spaceId: string,
@@ -2152,7 +2250,7 @@ export class SharedSpaceService extends BaseService {
       throw new BadRequestException('Face not found');
     }
 
-    return this.databaseRepository.transaction(async (trx) => {
+    return this.databaseRepository.runInTransaction(async (trx) => {
       // §6.7: read before the face's projection row is removed below, for the asset owner id it
       // carries. Since §6.3.1 was revised the personGroupId/identityId half is used too -- see the
       // owner-layer clear at the end of this transaction.
@@ -2196,7 +2294,7 @@ export class SharedSpaceService extends BaseService {
         person.identityId &&
         ownerLink.identityId === person.identityId
       ) {
-        await this.personRepository.setFaceOwnerPerson(
+        await this.galleryPersonRepository.setFaceOwnerPerson(
           { assetFaceId, personGroupId: null, expectedPersonGroupId: ownerLink.personGroupId },
           trx,
         );
@@ -2221,19 +2319,19 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Spec §6.2 (Slice 4): create a space person, optionally attaching a seed face ("add a name").
-   *
-   * When `assetFaceId` is present this is create-and-attach, and it runs as ONE transaction
-   * (F-15) — a crash between the create and the attach would leave a nameless orphan person in
-   * the space's people list, the same failure mode `confirmSpacePersonFaceSuggestion` guards
-   * against for the suggestion path.
-   *
-   * F-33: the `(spaceId, identityId)` unique index is the trap. A face whose identity a detach
-   * left in place (a non-member owner's own tag, §3), or one linked by ML backfill, may already
-   * resolve to an identity that some OTHER space person here already holds.
-   * `createOrGetPersonForIdentity` is used whenever the seed face already carries an identity, so
-   * that case returns the existing person instead of racing a plain insert into a duplicate key.
-   */
+  Spec §6.2 (Slice 4): create a space person, optionally attaching a seed face ("add a name").
+  
+  When `assetFaceId` is present this is create-and-attach, and it runs as ONE transaction
+  (F-15) — a crash between the create and the attach would leave a nameless orphan person in
+  the space's people list, the same failure mode `confirmSpacePersonFaceSuggestion` guards
+  against for the suggestion path.
+  
+  F-33: the `(spaceId, identityId)` unique index is the trap. A face whose identity a detach
+  left in place (a non-member owner's own tag, §3), or one linked by ML backfill, may already
+  resolve to an identity that some OTHER space person here already holds.
+  `createOrGetPersonForIdentity` is used whenever the seed face already carries an identity, so
+  that case returns the existing person instead of racing a plain insert into a duplicate key.
+  */
   async createSpacePerson(
     auth: AuthDto,
     spaceId: string,
@@ -2241,8 +2339,15 @@ export class SharedSpaceService extends BaseService {
   ): Promise<SharedSpacePersonResponseDto> {
     await this.requireRole(auth, spaceId, SharedSpaceRole.Editor);
 
+    const name = dto.name?.trim() ? dto.name : '';
     if (!dto.assetFaceId) {
-      const created = await this.sharedSpaceRepository.createPerson({ spaceId, name: dto.name ?? '' });
+      let created = await this.sharedSpaceRepository.createPerson({ spaceId, name: '' });
+      if (name) {
+        created = await this.sharedSpaceRepository.updatePerson(created.id, {
+          name,
+          ...typedNameFields(created.id, auth.user.id),
+        });
+      }
       return this.mapSpacePerson(created, null);
     }
 
@@ -2259,7 +2364,7 @@ export class SharedSpaceService extends BaseService {
     // mocked out never exercises it). Re-drive the whole transaction rather than surface a 500 or
     // silently drop the create.
     const person = await retryOnDeadlock(() =>
-      this.databaseRepository.transaction(async (trx) => {
+      this.databaseRepository.runInTransaction(async (trx) => {
         // Mirrors attachFaceToSpacePerson's F-37 lock: two concurrent creates seeded from the SAME
         // face must not both succeed with two different new people each holding a projection row.
         await this.facePersonVerdictRepository.lockFaceForAssignment(assetFaceId, trx);
@@ -2267,16 +2372,21 @@ export class SharedSpaceService extends BaseService {
         const existingIdentityId = await this.faceIdentityRepository.getIdentityIdForFace(assetFaceId, trx);
         let created = existingIdentityId
           ? await this.sharedSpaceRepository.createOrGetPersonForIdentity(
-              { spaceId, identityId: existingIdentityId, name: dto.name ?? '' },
+              { spaceId, identityId: existingIdentityId, name: '' },
               trx,
             )
-          : await this.sharedSpaceRepository.createPerson({ spaceId, name: dto.name ?? '' }, trx);
+          : await this.sharedSpaceRepository.createPerson({ spaceId, name: '' }, trx);
 
         // The identity's space person can already exist, unnamed: SharedSpaceFaceMatch creates one
         // whenever it reaches this face first. The caller asked for a person with this name, so name
-        // that row rather than hand back a blank one. A person someone already named keeps its name.
-        if (dto.name?.trim() && !created.name.trim()) {
-          created = await this.sharedSpaceRepository.updatePerson(created.id, { name: dto.name }, trx);
+        // that row rather than hand back a blank one. A person someone already named keeps its name
+        // and its author.
+        if (name && !created.name.trim()) {
+          created = await this.sharedSpaceRepository.updatePerson(
+            created.id,
+            { name, ...typedNameFields(created.id, auth.user.id) },
+            trx,
+          );
         }
 
         await this.linkFaceToSpacePerson(trx, created, assetFaceId, { writeIdentity: true });
@@ -2285,25 +2395,25 @@ export class SharedSpaceService extends BaseService {
     );
 
     const alias = await this.sharedSpaceRepository.getAlias(person.id, auth.user.id);
-    return this.mapSpacePerson(person, alias?.alias ?? null);
+    return this.mapSpacePerson(person, alias?.alias ?? null, await this.isSpacePersonFavorite(auth, person));
   }
 
   /**
-   * Spec §6.1 (Slice 3): the face boxes on one asset, space-scoped. Editor-only — the response
-   * exposes faces nobody has named yet, which a Viewer has no business seeing.
-   *
-   * The hidden-person exclusion lives in the repository read (`getAssetFacesForSpace`) so it
-   * cannot drift from `isFaceAssignableInSpace`'s write-side exclusion — an editor must never be
-   * able to attach a face this list would not show them (F-8/F-9).
-   *
-   * Boxes are STORED against the original bytes, and the client renders the edited preview and
-   * crops each face out of it, so they are projected on the way out — the same transform the
-   * owner's twin read applies (`PersonService.getFacesById` → `mapFaces`), and the exact inverse of
-   * the one `createSpaceAssetFace` applies on the way in. Returning them raw put this endpoint on
-   * the opposite convention from its own write, so every crop in the editor's panel was cut from
-   * the wrong region of an edited asset — and #992 is what makes editing a MEMBER's asset possible,
-   * so an edited member asset is an ordinary case here, not an exotic one.
-   */
+  Spec §6.1 (Slice 3): the face boxes on one asset, space-scoped. Editor-only — the response
+  exposes faces nobody has named yet, which a Viewer has no business seeing.
+  
+  The hidden-person exclusion lives in the repository read (`getAssetFacesForSpace`) so it
+  cannot drift from `isFaceAssignableInSpace`'s write-side exclusion — an editor must never be
+  able to attach a face this list would not show them (F-8/F-9).
+  
+  Boxes are STORED against the original bytes, and the client renders the edited preview and
+  crops each face out of it, so they are projected on the way out — the same transform the
+  owner's twin read applies (`PersonService.getFacesById` → `mapFaces`), and the exact inverse of
+  the one `createSpaceAssetFace` applies on the way in. Returning them raw put this endpoint on
+  the opposite convention from its own write, so every crop in the editor's panel was cut from
+  the wrong region of an edited asset — and #992 is what makes editing a MEMBER's asset possible,
+  so an edited member asset is an ordinary case here, not an exotic one.
+  */
   async getSpaceAssetFaces(auth: AuthDto, spaceId: string, assetId: string): Promise<SpaceAssetFaceResponseDto[]> {
     await this.requireRole(auth, spaceId, SharedSpaceRole.Editor);
 
@@ -2348,21 +2458,21 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Spec §6.5 (Slice 6, Task 2): draw a face box on a member's asset.
-   *
-   * Coordinates arrive in the (possibly edited) PREVIEW image's space — #992 lets an editor
-   * rotate a member's asset, so a rotated preview is a likely path, not an exotic one (F-16).
-   * `convertFaceBoxToOriginalImageSpace` is the SAME transform `PersonService.createFace` uses
-   * for the owner path, so the two can never drift on this geometry (a drift here silently
-   * misplaces boxes).
-   *
-   * The created face gets `personId = NULL` (never the owner's), `sourceType = Manual`, and
-   * an `asset_face_creator` row for `auth.user.id` — the record §6.6 uses to decide whether the
-   * editor may later delete it, never `sourceType` (see that section's doc comment for why). It is then attached
-   * to the target space person through `linkFaceToSpacePerson`, always with `writeIdentity:
-   * true`: a face this call just created cannot already belong to one of the owner's own people
-   * (§6.3.1), so the identity-skip override case never applies here.
-   */
+  Spec §6.5 (Slice 6, Task 2): draw a face box on a member's asset.
+  
+  Coordinates arrive in the (possibly edited) PREVIEW image's space — #992 lets an editor
+  rotate a member's asset, so a rotated preview is a likely path, not an exotic one (F-16).
+  `convertFaceBoxToOriginalImageSpace` is the SAME transform `PersonService.createFace` uses
+  for the owner path, so the two can never drift on this geometry (a drift here silently
+  misplaces boxes).
+  
+  The created face gets `personId = NULL` (never the owner's), `sourceType = Manual`, and
+  an `asset_face_creator` row for `auth.user.id` — the record §6.6 uses to decide whether the
+  editor may later delete it, never `sourceType` (see that section's doc comment for why). It is then attached
+  to the target space person through `linkFaceToSpacePerson`, always with `writeIdentity:
+  true`: a face this call just created cannot already belong to one of the owner's own people
+  (§6.3.1), so the identity-skip override case never applies here.
+  */
   async createSpaceAssetFace(
     auth: AuthDto,
     spaceId: string,
@@ -2406,7 +2516,7 @@ export class SharedSpaceService extends BaseService {
     const boundingBoxX2 = Math.round(bottomRight.x);
     const boundingBoxY2 = Math.round(bottomRight.y);
 
-    const faceId = await this.databaseRepository.transaction(async (trx) => {
+    const faceId = await this.databaseRepository.runInTransaction(async (trx) => {
       const faceId = await this.personRepository.createAssetFace(
         {
           assetId,
@@ -2444,20 +2554,20 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Spec §6.6 (Slice 6, Task 3): delete a face box an EDITOR of this space drew (§6.5).
-   *
-   * Deletable iff the face has an `asset_face_creator` row AND the face is reachable in a space where
-   * the actor is Owner/Editor — NEVER `sourceType`. `PersonService.createFace` already writes
-   * `SourceType.Manual` for an OWNER-drawn box too, so gating on `sourceType === Manual` would let
-   * a space editor delete boxes the owner drew by hand — the exact regression this whole design
-   * exists to avoid. A detected face (no creator row) is refused: `FaceDelete` stays
-   * owner-only for those.
-   *
-   * Hard-deletes the row. `shared_space_person_face` and `face_identity_face` both cascade away
-   * (`ON DELETE CASCADE`) in EVERY space holding this face, not just this one — the box itself is
-   * being destroyed, not merely detached here — but the cascade does not recount, so every
-   * affected space person is snapshotted first and recounted afterward (mirrors §6.4's detach).
-   */
+  Spec §6.6 (Slice 6, Task 3): delete a face box an EDITOR of this space drew (§6.5).
+  
+  Deletable iff the face has an `asset_face_creator` row AND the face is reachable in a space where
+  the actor is Owner/Editor — NEVER `sourceType`. `PersonService.createFace` already writes
+  `SourceType.Manual` for an OWNER-drawn box too, so gating on `sourceType === Manual` would let
+  a space editor delete boxes the owner drew by hand — the exact regression this whole design
+  exists to avoid. A detected face (no creator row) is refused: `FaceDelete` stays
+  owner-only for those.
+  
+  Hard-deletes the row. `shared_space_person_face` and `face_identity_face` both cascade away
+  (`ON DELETE CASCADE`) in EVERY space holding this face, not just this one — the box itself is
+  being destroyed, not merely detached here — but the cascade does not recount, so every
+  affected space person is snapshotted first and recounted afterward (mirrors §6.4's detach).
+  */
   async deleteSpaceAssetFace(auth: AuthDto, spaceId: string, assetFaceId: string): Promise<void> {
     await this.requireRole(auth, spaceId, SharedSpaceRole.Editor);
 
@@ -2473,7 +2583,7 @@ export class SharedSpaceService extends BaseService {
       throw new BadRequestException('Face not found');
     }
 
-    await this.databaseRepository.transaction(async (trx) => {
+    await this.databaseRepository.runInTransaction(async (trx) => {
       const personIds = await this.sharedSpaceRepository.getPersonIdsHoldingFace(assetFaceId, trx);
       await this.personRepository.deleteAssetFace(assetFaceId, trx);
       if (personIds.length > 0) {
@@ -2561,8 +2671,10 @@ export class SharedSpaceService extends BaseService {
         representativeFaceSource: 'auto',
         representativeFaceId,
       });
+      // Back to automatic: let the cover job pick for it (specs/2026-11-21-person-cover-quality-design.md).
+      await this.jobRepository.queue({ name: JobName.SpacePersonCover, data: { id: person.id } });
       const alias = await this.sharedSpaceRepository.getAlias(person.id, auth.user.id);
-      return this.mapSpacePerson(updated, alias?.alias ?? null);
+      return this.mapSpacePerson(updated, alias?.alias ?? null, await this.isSpacePersonFavorite(auth, updated));
     }
 
     const face = await this.sharedSpaceRepository.getSpaceRepresentativeFaceForUpdate({
@@ -2578,6 +2690,7 @@ export class SharedSpaceService extends BaseService {
       representativeFaceId: face.id,
       representativeFaceSource: 'manual',
     });
+    await this.personCoverRepository.recordSpaceHandPick(person.id, face.id);
     if (person.identityId) {
       await this.faceIdentityRepository.updateRepresentativeFace({
         identityId: person.identityId,
@@ -2585,7 +2698,7 @@ export class SharedSpaceService extends BaseService {
       });
     }
     const alias = await this.sharedSpaceRepository.getAlias(person.id, auth.user.id);
-    return this.mapSpacePerson(updated, alias?.alias ?? null);
+    return this.mapSpacePerson(updated, alias?.alias ?? null, await this.isSpacePersonFavorite(auth, updated));
   }
 
   async getSpacePerson(auth: AuthDto, spaceId: string, personId: string): Promise<SharedSpacePersonResponseDto> {
@@ -2603,7 +2716,7 @@ export class SharedSpaceService extends BaseService {
 
     const alias = await this.sharedSpaceRepository.getAlias(personId, auth.user.id);
 
-    return this.mapSpacePerson(person, alias?.alias ?? null);
+    return this.mapSpacePerson(person, alias?.alias ?? null, await this.isSpacePersonFavorite(auth, person));
   }
 
   async getSpacePersonStatistics(
@@ -2648,7 +2761,7 @@ export class SharedSpaceService extends BaseService {
         throw new NotFoundException();
       }
 
-      const sourcePath = await this.backendMedia.getFaceThumbnailSource(face.assetId);
+      const sourcePath = await this.backendMedia.getFaceThumbnailSource(face);
       if (!sourcePath) {
         throw new NotFoundException();
       }
@@ -2691,7 +2804,7 @@ export class SharedSpaceService extends BaseService {
       throw new NotFoundException();
     }
 
-    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face.assetId);
+    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face);
     if (!sourcePath) {
       throw new NotFoundException();
     }
@@ -2715,7 +2828,7 @@ export class SharedSpaceService extends BaseService {
       throw new NotFoundException();
     }
 
-    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face.assetId);
+    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face);
     if (!sourcePath) {
       throw new NotFoundException();
     }
@@ -2748,11 +2861,7 @@ export class SharedSpaceService extends BaseService {
       representativeFaceId: dto.representativeFaceId,
     };
     if (dto.name !== undefined) {
-      sharedPersonUpdates.name = dto.name;
-      sharedPersonUpdates.nameSource = 'manual';
-      sharedPersonUpdates.nameSourceProfileType = 'space-person';
-      sharedPersonUpdates.nameSourceProfileId = personId;
-      sharedPersonUpdates.nameSourceUpdatedAt = new Date();
+      Object.assign(sharedPersonUpdates, { name: dto.name, ...typedNameFields(personId, auth.user.id) });
     }
 
     const hasSharedPersonUpdates = Object.values(sharedPersonUpdates).some((value) => value !== undefined);
@@ -2767,6 +2876,7 @@ export class SharedSpaceService extends BaseService {
         birthDateSourceProfileType: 'space-person',
         birthDateSourceProfileId: personId,
         birthDateSourceUpdatedAt: new Date(),
+        birthDateSetById: auth.user.id,
       });
     }
 
@@ -2804,7 +2914,7 @@ export class SharedSpaceService extends BaseService {
       data: { personId, personName: enriched.name ?? '' },
     });
 
-    return this.mapSpacePerson(enriched, alias?.alias ?? null);
+    return this.mapSpacePerson(enriched, alias?.alias ?? null, await this.isSpacePersonFavorite(auth, enriched));
   }
 
   async deleteSpacePerson(auth: AuthDto, spaceId: string, personId: string): Promise<void> {
@@ -2912,7 +3022,9 @@ export class SharedSpaceService extends BaseService {
   // they permanently occupy their stable dedup jobIds — BullMQ silently ignores any later add()
   // with the same id, so identity maintenance could never re-queue exactly the crashed work.
   // Deliberately NOT `removeOnFail: true` on the job options: jobs that fail *after* this cleanup
-  // should park visibly in the failed set instead of being retried on every trigger forever.
+  // stay visible in the failed set until the same work is queued again, which clears them
+  // (QueueMaintenanceRepository.prepareStableJobAdd). They used to stay parked, but since immich-32860
+  // any thrown error fails a job, and one temporary error must not stop a photo's matching for good.
   // The flag is written after the sweep so a crash mid-cleanup retries on the next boot
   // (removals are idempotent), and only a non-zero cleanup kicks identity maintenance.
   @OnEvent({ name: 'AppBootstrap', workers: [ImmichWorker.Microservices] })
@@ -2987,6 +3099,10 @@ export class SharedSpaceService extends BaseService {
     for (const spaceId of spaceIds) {
       await this.queueSpaceIdentityReconciliation({ spaceId });
     }
+    // #1317: queued after the reconciliations on the same FacialRecognition queue, so it sees their joins.
+    if (await this.faceIdentityRepository.hasCrossOwnerRepairWork()) {
+      await this.jobRepository.queue({ name: JobName.FaceIdentityCrossOwnerRepair, data: {} });
+    }
     return JobStatus.Success;
   }
 
@@ -3005,29 +3121,29 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * L7: delete the membership row and unlink the departing user's OWNED albums (albums-6)
-   * in ONE transaction, so a failure between the two can never leave the ex-member's own
-   * album linked with no membership row backing it (or vice versa). Fork rule: never run
-   * `this.db` queries inside a Kysely transaction() callback — both repo calls thread the
-   * `trx` handle instead (mirrors recountPersons). Returns the unlinked album ids so the
-   * caller can run face cleanup (outside the transaction — see cleanupDepartingMemberFaces)
-   * and enqueue grant reconciliation.
-   */
+  L7: delete the membership row and unlink the departing user's OWNED albums (albums-6)
+  in ONE transaction, so a failure between the two can never leave the ex-member's own
+  album linked with no membership row backing it (or vice versa). Fork rule: never run
+  `this.db` queries inside a Kysely transaction() callback — both repo calls thread the
+  `trx` handle instead (mirrors recountPersons). Returns the unlinked album ids so the
+  caller can run face cleanup (outside the transaction — see cleanupDepartingMemberFaces)
+  and enqueue grant reconciliation.
+  */
   private async removeMemberAndOwnedAlbumsAtomically(spaceId: string, userId: string): Promise<string[]> {
-    return this.databaseRepository.transaction(async (trx) => {
+    return this.databaseRepository.runInTransaction(async (trx) => {
       await this.sharedSpaceRepository.removeMember(spaceId, userId, trx);
       return (await this.sharedSpaceRepository.removeOwnedAlbumLinksAddedBy(spaceId, userId, trx)) ?? [];
     });
   }
 
   /**
-   * albums-6 / L6: clean up any now-orphaned space person faces for the departing member's
-   * just-unlinked albums (mirrors unlinkAlbum's cleanup). Deliberately OUTSIDE the membership
-   * transaction (no `this.db` inside a Kysely transaction()) and re-drivable: a failure here
-   * doesn't roll back the already-committed membership/album-link removal — it falls back to
-   * the durable per-space reconcile (enqueueSpaceFaceProjectionReconcile / L6's stale-face
-   * sweep) instead of silently leaving stale face rows.
-   */
+  albums-6 / L6: clean up any now-orphaned space person faces for the departing member's
+  just-unlinked albums (mirrors unlinkAlbum's cleanup). Deliberately OUTSIDE the membership
+  transaction (no `this.db` inside a Kysely transaction()) and re-drivable: a failure here
+  doesn't roll back the already-committed membership/album-link removal — it falls back to
+  the durable per-space reconcile (enqueueSpaceFaceProjectionReconcile / L6's stale-face
+  sweep) instead of silently leaving stale face rows.
+  */
   private async cleanupDepartingMemberFaces(
     spaceId: string,
     unlinkedAlbumIds: string[],
@@ -3189,15 +3305,17 @@ export class SharedSpaceService extends BaseService {
       members = await this.sharedSpaceRepository.getMembers(job.spaceId);
     }
 
-    const spacePeopleWithEmbeddings = await this.sharedSpaceRepository.getSpacePersonsWithEmbeddings(job.spaceId);
-    const spacePeople = spacePeopleWithEmbeddings.filter(
-      (person) => (!job.spacePersonId || person.id === job.spacePersonId) && person.identityId && !person.isHidden,
-    );
-
     for (const member of members) {
+      // Re-read per member: a claim applied for an earlier member can merge a space person's identity away or
+      // fold a duplicate space person into another, and a stale target would fail the whole run (#1317).
+      const spacePeopleWithEmbeddings = await this.sharedSpaceRepository.getSpacePersonsWithEmbeddings(job.spaceId);
+      const spacePeople = spacePeopleWithEmbeddings.filter(
+        (person) => (!job.spacePersonId || person.id === job.spacePersonId) && person.identityId && !person.isHidden,
+      );
       const claims: SharedSpaceIdentityReconciliationClaim[] = [];
       for (const spacePerson of spacePeople) {
         const claim = await this.findStrictSpacePersonLocalIdentityClaim({
+          spaceId: job.spaceId,
           memberUserId: member.userId,
           spacePerson,
           maxDistance,
@@ -3216,6 +3334,7 @@ export class SharedSpaceService extends BaseService {
   }
 
   private async findStrictSpacePersonLocalIdentityClaim(input: {
+    spaceId: string;
     memberUserId: string;
     spacePerson: {
       id: string;
@@ -3231,8 +3350,12 @@ export class SharedSpaceService extends BaseService {
       return;
     }
 
+    // #1317: only faces the space can see — the member's assets reachable through this space (direct,
+    // linked library or linked album, visibility-gated). An owner-scoped scan here bound the member's
+    // PRIVATE faces into the space identity, where every other account on that identity could see them.
     const matches = await this.faceSearchRepository.searchFaces({
-      userIds: [input.memberUserId],
+      spaceId: input.spaceId,
+      spaceAssetOwnerId: input.memberUserId,
       embedding: input.spacePerson.embedding,
       maxDistance: input.maxDistance,
       numResults: 2,
@@ -3299,6 +3422,13 @@ export class SharedSpaceService extends BaseService {
   private async applySharedSpaceIdentityReconciliationClaim(
     claim: SharedSpaceIdentityReconciliationClaim,
   ): Promise<void> {
+    // An earlier claim in this run may have moved the space person to another identity or folded it away.
+    const spacePerson = await this.sharedSpaceRepository.getPersonById(claim.spacePersonId);
+    if (spacePerson?.identityId !== claim.targetIdentityId) {
+      this.logger.debug(`Skipping stale identity reconciliation claim for space person ${claim.spacePersonId}`);
+      return;
+    }
+
     const conflicts = await this.faceIdentityRepository.getMergeConflicts({
       targetIdentityId: claim.targetIdentityId,
       sourceIdentityIds: [claim.sourceIdentityId],
@@ -3331,13 +3461,13 @@ export class SharedSpaceService extends BaseService {
   }
 
   /**
-   * Collapses every same-space `shared_space_person` pair that would block the identity merge.
-   * For each pair the survivor is chosen by nameSource precedence (manual > inherited > auto >
-   * none), tie-broken by face count then id; the loser's faces and aliases move to the survivor and
-   * the loser row is deleted. The survivor's winning name is preserved by construction (it always
-   * has at least the loser's nameSource precedence). The subsequent mergeIdentities then sets the
-   * survivor onto the canonical target identity without colliding.
-   */
+  Collapses every same-space `shared_space_person` pair that would block the identity merge.
+  For each pair the survivor is chosen by nameSource precedence (manual > inherited > auto >
+  none), tie-broken by face count then id; the loser's faces and aliases move to the survivor and
+  the loser row is deleted. The survivor's winning name is preserved by construction (it always
+  has at least the loser's nameSource precedence). The subsequent mergeIdentities then sets the
+  survivor onto the canonical target identity without colliding.
+  */
   private async collapseSameSpaceReconciliationConflicts(claim: SharedSpaceIdentityReconciliationClaim): Promise<void> {
     const pairs = await this.faceIdentityRepository.getSpaceMergeConflictPairs({
       targetIdentityId: claim.targetIdentityId,
@@ -3379,7 +3509,7 @@ export class SharedSpaceService extends BaseService {
       if (precedenceDelta !== 0) {
         return precedenceDelta;
       }
-      const faceDelta = Number(y.faceCount) - Number(x.faceCount);
+      const faceDelta = y.faceCount - x.faceCount;
       if (faceDelta !== 0) {
         return faceDelta;
       }
@@ -3464,7 +3594,7 @@ export class SharedSpaceService extends BaseService {
         break;
       }
 
-      const assets = await this.assetRepository.getByLibraryIdWithFaces(job.libraryId, batchSize, offset);
+      const assets = await this.galleryAssetRepository.getByLibraryIdWithFaces(job.libraryId, batchSize, offset);
       if (assets.length === 0) {
         break;
       }
@@ -3514,7 +3644,12 @@ export class SharedSpaceService extends BaseService {
         break;
       }
 
-      const assets = await this.assetRepository.getByAlbumIdWithFaces(job.albumId, job.spaceId, batchSize, offset);
+      const assets = await this.galleryAssetRepository.getByAlbumIdWithFaces(
+        job.albumId,
+        job.spaceId,
+        batchSize,
+        offset,
+      );
       if (assets.length === 0) {
         break;
       }
@@ -3789,9 +3924,18 @@ export class SharedSpaceService extends BaseService {
       }
 
       // Determine merged properties
-      const updates: Partial<{ name: string; isHidden: boolean }> = {};
+      const updates: Parameters<typeof this.sharedSpaceRepository.updatePerson>[1] = {};
       if (!target.name && source.name) {
-        updates.name = source.name;
+        // The name keeps its provenance, so a typed name still crosses spaces only with its author (#1317).
+        const typedHere = source.nameSourceProfileType === 'space-person' && source.nameSourceProfileId === source.id;
+        Object.assign(updates, {
+          name: source.name,
+          nameSource: source.nameSource,
+          nameSourceProfileType: source.nameSourceProfileType,
+          nameSourceProfileId: typedHere ? target.id : source.nameSourceProfileId,
+          nameSourceUpdatedAt: source.nameSourceUpdatedAt,
+          nameSetById: source.nameSetById,
+        });
       }
 
       // Update and delete separately so deletePerson still runs if updatePerson fails
@@ -3832,7 +3976,7 @@ export class SharedSpaceService extends BaseService {
     this.logger.log(`Dedup pass ${pass} for space ${job.spaceId} complete: ${passMerges} merges`);
 
     // Re-queue a fresh, short follow-up pass while merges are still happening, capped to avoid a
-    // runaway chain. The follow-up uses a pass-scoped jobId (see job.repository getJobOptions) so it
+    // runaway chain. The follow-up uses a pass-scoped jobId (see QueueMaintenanceRepository.getJobOptions) so it
     // enqueues even though this job is still "active".
     if (mergedAny) {
       if (pass < SHARED_SPACE_DEDUP_MAX_PASSES) {
@@ -3855,12 +3999,17 @@ export class SharedSpaceService extends BaseService {
     cursor,
     identityId,
     limit = 1000,
+    restore,
   }: JobOf<JobName.SharedSpacePersonMetadataBackfill>): Promise<JobStatus> {
     const result = await this.backfillSpacePersonMetadata({ cursor, identityId, limit });
     if (result.nextCursor) {
       await this.jobRepository.queue({
         name: JobName.SharedSpacePersonMetadataBackfill,
-        data: { cursor: result.nextCursor, identityId, limit },
+        data: { cursor: result.nextCursor, identityId, limit, restore },
+      });
+    } else if (restore) {
+      await this.systemMetadataRepository.set(SystemMetadataKey.SpacePersonMetadataRestoreState, {
+        finishedAt: new Date().toISOString(),
       });
     }
     return JobStatus.Success;
@@ -4282,7 +4431,7 @@ export class SharedSpaceService extends BaseService {
     // is empty, `evidence.some(...)` is false, so the old code took this same
     // branch and threw identically.
     const strongestEvidenceIdentityId = evidence.toSorted((a, b) => {
-      const supportDelta = Number(b.supportingFaceCount) - Number(a.supportingFaceCount);
+      const supportDelta = b.supportingFaceCount - a.supportingFaceCount;
       return supportDelta === 0 ? a.identityId.localeCompare(b.identityId) : supportDelta;
     })[0].identityId;
     const targetIdentityId =
@@ -4473,7 +4622,7 @@ export class SharedSpaceService extends BaseService {
         if (assetAdderDelta !== 0) {
           return assetAdderDelta;
         }
-        const faceDelta = Number(b.candidate.supportingFaceCount) - Number(a.candidate.supportingFaceCount);
+        const faceDelta = b.candidate.supportingFaceCount - a.candidate.supportingFaceCount;
         if (faceDelta !== 0) {
           return faceDelta;
         }
@@ -4490,7 +4639,7 @@ export class SharedSpaceService extends BaseService {
       (item) =>
         getSharedSpaceRoleScore(item.candidate.role) === getSharedSpaceRoleScore(best.role) &&
         item.candidate.isAssetAdder === best.isAssetAdder &&
-        Number(item.candidate.supportingFaceCount) === Number(best.supportingFaceCount) &&
+        item.candidate.supportingFaceCount === best.supportingFaceCount &&
         getMetadataSourceScore(item.candidate.sourceProfileType) === getMetadataSourceScore(best.sourceProfileType),
     );
     const values = new Set(topCandidates.map((item) => item.value));
@@ -4539,6 +4688,25 @@ export class SharedSpaceService extends BaseService {
       maxDistance: machineLearning.facialRecognition.maxDistance,
       suggestionMaxDistance: machineLearning.facialRecognition.suggestions.maxDistance,
     };
+  }
+
+  private async memberManagementFor(
+    role: SharedSpaceRole | undefined,
+    space: SpaceMemberPermissionSettings,
+    server?: ServerMemberPermissionSettings,
+  ) {
+    if (!server) {
+      ({ server } = await this.getConfig({ withCache: false }));
+    }
+    return resolveSpaceMemberManagement(role, space, server);
+  }
+
+  private async memberManagementForSpace(role: SharedSpaceRole, spaceId: string) {
+    const space = await this.sharedSpaceRepository.getById(spaceId);
+    if (!space) {
+      throw new NotFoundException('Space not found');
+    }
+    return this.memberManagementFor(role, space);
   }
 
   private mapMember(member: {
@@ -4597,7 +4765,19 @@ export class SharedSpaceService extends BaseService {
     };
   }
 
-  private mapSpacePerson(person: SharedSpacePerson, alias: string | null): SharedSpacePersonResponseDto {
+  private async isSpacePersonFavorite(auth: AuthDto, person: { identityId?: string | null }): Promise<boolean> {
+    if (!person.identityId) {
+      return false;
+    }
+    const favorites = await this.galleryPersonRepository.getFavoriteIdentityIds(auth.user.id, [person.identityId]);
+    return favorites.has(person.identityId);
+  }
+
+  private mapSpacePerson(
+    person: SharedSpacePerson,
+    alias: string | null,
+    isFavorite = false,
+  ): SharedSpacePersonResponseDto {
     return {
       id: person.id,
       spaceId: person.spaceId,
@@ -4610,6 +4790,7 @@ export class SharedSpaceService extends BaseService {
       faceCount: person.faceCount,
       assetCount: person.assetCount,
       alias,
+      isFavorite,
       createdAt: (person.createdAt as unknown as Date).toISOString(),
       updatedAt: (person.updatedAt as unknown as Date).toISOString(),
       type: person.type,
@@ -4757,6 +4938,26 @@ export class SharedSpaceService extends BaseService {
     } catch (error) {
       this.logger.error(`Failed to sync space people after removing assets from album ${albumId}: ${error}`);
       await this.enqueueSpaceFaceProjectionReconcile(faceEnabledSpaceIds);
+    }
+  }
+
+  // LibraryService.handleSyncFiles: queue face match for spaces linked to the library. Errors propagate, so a failure
+  // fails the sync job as it did when this ran inline.
+  @OnEvent({ name: 'LibraryAssetsCreate' })
+  async onLibraryAssetsCreate({ libraryId, assetIds }: ArgOf<'LibraryAssetsCreate'>): Promise<void> {
+    if (assetIds.length === 0) {
+      return;
+    }
+    const linkedSpaces = await this.sharedSpaceRepository.getSpacesLinkedToLibrary(libraryId);
+    for (const link of linkedSpaces) {
+      if (link.faceRecognitionEnabled) {
+        for (const assetId of assetIds) {
+          await this.jobRepository.queue({
+            name: JobName.SharedSpaceFaceMatch,
+            data: { spaceId: link.spaceId, assetId },
+          });
+        }
+      }
     }
   }
 }

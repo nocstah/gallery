@@ -27,34 +27,26 @@ order by
   "album_audit"."id" asc
 
 -- SyncRepository.album.getUpserts
-select distinct
-  on ("album"."id", "album"."updateId") "album"."id",
+select
+  "album"."id",
   "album"."albumName" as "name",
   "album"."description",
   "album"."createdAt",
   "album"."updatedAt",
   "album"."albumThumbnailAssetId" as "thumbnailAssetId",
   "album"."isActivityEnabled",
+  "album"."isPinned",
   "album"."order",
   "album"."updateId"
 from
   "album" as "album"
-  left join "album_user" as "album_users" on "album"."id" = "album_users"."albumId"
+  inner join "album_user" as "album_users" on "album_users"."albumId" = "album"."id"
+  and "album_users"."userId" = $1
 where
-  "album"."updateId" < $1
-  and "album"."updateId" > $2
-  and "album_users"."userId" = $3
+  "album"."updateId" < $2
+  and "album"."updateId" > $3
 order by
   "album"."updateId" asc
-
--- SyncRepository.album.getAlbumUsers
-select
-  "userId",
-  "role"
-from
-  "album_user"
-where
-  "albumId" = $1
 
 -- SyncRepository.albumAsset.getBackfill
 select
@@ -87,24 +79,19 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  exists (
-    select
-      1 as "exists"
-    from
-      "asset_favorite"
-    where
-      "asset_favorite"."assetId" = "asset"."id"
-      and "asset_favorite"."userId" = $1::uuid
-  ) as "isFavorite",
+  case
+    when "asset"."ownerId" = $1 then "asset"."isFavorite"
+    else $2
+  end as "isFavorite",
   "album_asset"."updateId"
 from
   "album_asset" as "album_asset"
   inner join "asset" on "asset"."id" = "album_asset"."assetId"
 where
-  "album_asset"."updateId" < $2
-  and "album_asset"."updateId" <= $3
-  and "album_asset"."updateId" > $4
-  and "album_asset"."albumId" = $5
+  "album_asset"."updateId" < $3
+  and "album_asset"."updateId" <= $4
+  and "album_asset"."updateId" > $5
+  and "album_asset"."albumId" = $6
 order by
   "album_asset"."updateId" asc
 
@@ -139,25 +126,20 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  exists (
-    select
-      1 as "exists"
-    from
-      "asset_favorite"
-    where
-      "asset_favorite"."assetId" = "asset"."id"
-      and "asset_favorite"."userId" = $1::uuid
-  ) as "isFavorite",
+  case
+    when "asset"."ownerId" = $1 then "asset"."isFavorite"
+    else $2
+  end as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
   inner join "album_asset" on "album_asset"."assetId" = "asset"."id"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
 where
-  "asset"."updateId" < $2
-  and "asset"."updateId" > $3
-  and "album_asset"."updateId" <= $4
-  and "album_user"."userId" = $5
+  "asset"."updateId" < $3
+  and "asset"."updateId" > $4
+  and "album_asset"."updateId" <= $5
+  and "album_user"."userId" = $6
 order by
   "asset"."updateId" asc
 
@@ -193,23 +175,18 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  exists (
-    select
-      1 as "exists"
-    from
-      "asset_favorite"
-    where
-      "asset_favorite"."assetId" = "asset"."id"
-      and "asset_favorite"."userId" = $1::uuid
-  ) as "isFavorite"
+  case
+    when "asset"."ownerId" = $1 then "asset"."isFavorite"
+    else $2
+  end as "isFavorite"
 from
   "album_asset" as "album_asset"
   inner join "asset" on "asset"."id" = "album_asset"."assetId"
   inner join "album_user" on "album_user"."albumId" = "album_asset"."albumId"
 where
-  "album_asset"."updateId" < $2
-  and "album_asset"."updateId" > $3
-  and "album_user"."userId" = $4
+  "album_asset"."updateId" < $3
+  and "album_asset"."updateId" > $4
+  and "album_user"."userId" = $5
 order by
   "album_asset"."updateId" asc
 
@@ -967,23 +944,18 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  exists (
-    select
-      1 as "exists"
-    from
-      "asset_favorite"
-    where
-      "asset_favorite"."assetId" = "asset"."id"
-      and "asset_favorite"."userId" = $1::uuid
-  ) as "isFavorite",
+  case
+    when "asset"."ownerId" = $1 then "asset"."isFavorite"
+    else $2
+  end as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
 where
-  "asset"."updateId" < $2
-  and "asset"."updateId" <= $3
-  and "asset"."updateId" > $4
-  and "ownerId" = $5
+  "asset"."updateId" < $3
+  and "asset"."updateId" <= $4
+  and "asset"."updateId" > $5
+  and "ownerId" = $6
 order by
   "asset"."updateId" asc
 
@@ -1038,28 +1010,23 @@ select
   "asset"."width",
   "asset"."height",
   "asset"."isEdited",
-  exists (
-    select
-      1 as "exists"
-    from
-      "asset_favorite"
-    where
-      "asset_favorite"."assetId" = "asset"."id"
-      and "asset_favorite"."userId" = $1::uuid
-  ) as "isFavorite",
+  case
+    when "asset"."ownerId" = $1 then "asset"."isFavorite"
+    else $2
+  end as "isFavorite",
   "asset"."updateId"
 from
   "asset" as "asset"
 where
-  "asset"."updateId" < $2
-  and "asset"."updateId" > $3
+  "asset"."updateId" < $3
+  and "asset"."updateId" > $4
   and "ownerId" in (
     select
       "sharedById"
     from
       "partner"
     where
-      "sharedWithId" = $4
+      "sharedWithId" = $5
   )
 order by
   "asset"."updateId" asc

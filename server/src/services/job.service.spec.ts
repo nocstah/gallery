@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import type { JobItem } from 'src/types.js';
 import { AssetType, AssetVisibility, ImmichWorker, JobName, JobStatus, ManualJobName, QueueName } from 'src/enum.js';
 import { JobService } from 'src/services/job.service.js';
+import type { JobItem } from 'src/types.js';
 import { AssetFactory } from 'test/factories/asset.factory.js';
 import { newUuid } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
@@ -114,12 +114,50 @@ describe(JobService.name, () => {
       expect(mocks.logger.error).not.toHaveBeenCalled();
     });
 
+    it('should emit JobError and rethrow when a job handler throws', async () => {
+      const error = new Error('Job execution failed');
+      mocks.job.run.mockRejectedValue(error);
+
+      const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow(error);
+
+      expect(mocks.event.emit).toHaveBeenCalledWith('JobStart', QueueName.BackgroundTask, job);
+      expect(mocks.event.emit).toHaveBeenCalledWith('JobError', { job, error });
+      expect(mocks.event.emit).toHaveBeenCalledWith('JobComplete', QueueName.BackgroundTask, job);
+      expect(mocks.event.emit).not.toHaveBeenCalledWith('JobSuccess', expect.anything());
+    });
+
+    it.each([JobStatus.Success, JobStatus.Skipped])(
+      'should queue metadata extraction after a %s sidecar check and preserve its source',
+      async (status) => {
+        mocks.job.run.mockResolvedValue(status);
+        const job: JobItem = { name: JobName.SidecarCheck, data: { id: 'asset-1', source: 'upload' } };
+
+        await sut.onJobRun(QueueName.Sidecar, job);
+
+        expect(mocks.job.queue).toHaveBeenCalledExactlyOnceWith({
+          name: JobName.AssetExtractMetadata,
+          data: { id: 'asset-1', source: 'upload' },
+        });
+        expect(mocks.job.queueAll).not.toHaveBeenCalled();
+      },
+    );
+
+    it('should not queue metadata extraction after a failed sidecar check', async () => {
+      mocks.job.run.mockResolvedValue(JobStatus.Failed);
+
+      await sut.onJobRun(QueueName.Sidecar, { name: JobName.SidecarCheck, data: { id: 'asset-1', source: 'upload' } });
+
+      expect(mocks.job.queue).not.toHaveBeenCalled();
+      expect(mocks.job.queueAll).not.toHaveBeenCalled();
+    });
+
     it('should emit JobError when the job throws an error', async () => {
       const error = new Error('test error');
       mocks.job.run.mockRejectedValue(error);
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).toHaveBeenCalledWith('JobStart', QueueName.BackgroundTask, job);
       expect(mocks.event.emit).toHaveBeenCalledWith('JobError', { job, error });
@@ -130,7 +168,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(new Error('failure'));
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).toHaveBeenCalledWith('JobComplete', QueueName.BackgroundTask, job);
     });
@@ -163,14 +201,6 @@ describe(JobService.name, () => {
     });
 
     const tests: Array<{ item: JobItem; jobs: JobName[]; stub?: any }> = [
-      {
-        item: { name: JobName.SidecarCheck, data: { id: 'asset-1' } },
-        jobs: [JobName.AssetExtractMetadata],
-      },
-      {
-        item: { name: JobName.SidecarCheck, data: { id: 'asset-1' } },
-        jobs: [JobName.AssetExtractMetadata],
-      },
       {
         item: { name: JobName.StorageTemplateMigrationSingle, data: { id: 'asset-1', source: 'upload' } },
         jobs: [JobName.AssetGenerateThumbnails],
@@ -812,7 +842,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(new Error('job failed'));
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).not.toHaveBeenCalledWith('JobSuccess', expect.anything());
     });
@@ -821,7 +851,7 @@ describe(JobService.name, () => {
       mocks.job.run.mockRejectedValue(new Error('job failed'));
 
       const job: JobItem = { name: JobName.SidecarCheck, data: { id: 'asset-1' } };
-      await sut.onJobRun(QueueName.Sidecar, job);
+      await expect(sut.onJobRun(QueueName.Sidecar, job)).rejects.toThrow();
 
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
@@ -830,7 +860,7 @@ describe(JobService.name, () => {
       mocks.event.emit.mockRejectedValueOnce(new Error('emit failed'));
 
       const job: JobItem = { name: JobName.FileDelete, data: { files: ['path/to/file'] } };
-      await sut.onJobRun(QueueName.BackgroundTask, job);
+      await expect(sut.onJobRun(QueueName.BackgroundTask, job)).rejects.toThrow();
 
       expect(mocks.event.emit).toHaveBeenCalledWith('JobError', {
         job,

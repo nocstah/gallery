@@ -54,9 +54,14 @@ const ADMIN_ROUTES = new Set([
 /** Routes a shared link (`?key=`) is allowed to reach, i.e. `@Authenticated({ sharedLink: true })` */
 const SHARED_LINK_ROUTES = new Set([
   'DELETE assets/:id/video/stream/:sessionId',
+  'DELETE uploads/:id',
   'GET albums/:id',
   'GET albums/:id/map-markers',
   'GET assets/:id',
+  // fork-only: the Spatial Scene depth map, viewable wherever the photo is (AssetView + sharedLink, as thumbnail)
+  'GET assets/:id/depth',
+  // fork-only: the Data Saver copy of a video, playable wherever the video is (AssetView + sharedLink, as playback)
+  'GET assets/:id/video/data-saver',
   'GET assets/:id/original',
   'GET assets/:id/thumbnail',
   'GET assets/:id/video/playback',
@@ -68,11 +73,17 @@ const SHARED_LINK_ROUTES = new Set([
   // fork-only: same auth as its upstream siblings above (AssetRead + sharedLink)
   'GET timeline/bucket-covers',
   'GET timeline/buckets',
+  'GET uploads/:id',
+  'PATCH uploads/:id',
   'POST assets',
+  // fork-only: the upload with the file as the body, same auth as `POST assets` (AssetUpload + sharedLink, allowUpload)
+  'POST assets/raw',
   'POST download/archive',
   'POST download/info',
   'POST search/metadata',
   'POST shared-links/login',
+  'POST uploads',
+  'PUT uploads/:id/sidecar',
 ]);
 
 const isAdminPermission = (permission: AuthenticatedOptions['permission']) =>
@@ -102,7 +113,7 @@ const getRoutes = () => {
         id: `${method} ${path}`,
         label: `${Controller.name}.${name} (${method} /${path})`,
         path,
-        auth: getAuthenticatedOptions(reflector, handler),
+        auth: getAuthenticatedOptions(reflector, [handler]),
       };
     });
   });

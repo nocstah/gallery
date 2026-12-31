@@ -1,20 +1,22 @@
-import { createZodDto } from 'nestjs-zod';
+import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import z from 'zod';
 import { HistoryBuilder } from 'src/decorators.js';
 import { BulkIdsSchema } from 'src/dtos/asset-ids.response.dto.js';
 import { AssetType, AssetVisibilitySchema } from 'src/enum.js';
+import { GalleryAssetDownloadOriginalExtension, GalleryUpdateAssetBaseExtension } from 'src/gallery/dtos/asset.dto.js';
 import { AssetStats } from 'src/repositories/asset.repository.js';
-import { IsNotSiblingOf, isoDatetimeToDate, latitudeSchema, longitudeSchema, stringToBool } from 'src/validation.js';
+import {
+  IsNotSiblingOf,
+  isoDatetimeToDate,
+  latitudeSchema,
+  longitudeSchema,
+  nullAsEmptyString,
+  stringToBool,
+} from 'src/validation.js';
 
 const UpdateAssetBaseSchema = z
   .object({
-    // #763: deprecated alias for PUT /assets/favorites. Still routes into the SAME service method
-    // (AssetService.updateFavorites) as the canonical endpoint, behind this DTO's stricter
-    // Permission.AssetUpdate route guard (see specs/2026-07-20-per-user-favorites-design.md §8.1).
-    isFavorite: z
-      .boolean()
-      .optional()
-      .describe('Mark as favorite. Deprecated: use PUT /assets/favorites instead (favorites are per-user).'),
+    isFavorite: z.boolean().optional().describe('Mark as favorite'),
     visibility: AssetVisibilitySchema.optional(),
     dateTimeOriginal: z.string().optional().describe('Original date and time'),
     latitude: latitudeSchema.optional().describe('Latitude coordinate'),
@@ -35,8 +37,12 @@ const UpdateAssetBaseSchema = z
           .updated('v3', 'Using 0 as a rating is no longer valid.')
           .getExtensions(),
       }),
-    description: z.string().optional().describe('Asset description'),
+    description: nullAsEmptyString
+      .optional()
+      .describe('Asset description')
+      .meta(new HistoryBuilder().noMoreMrEmptyString().getExtensions()),
   })
+  .extend(GalleryUpdateAssetBaseExtension)
   .refine(
     (data) =>
       (data.latitude === undefined && data.longitude === undefined) ||
@@ -82,41 +88,12 @@ const AssetJobsSchema = AssetIdsSchema.extend({
   name: AssetJobNameSchema,
 }).meta({ id: 'AssetJobsDto' });
 
-const AssetStatsSchema = z
-  .object({
-    visibility: AssetVisibilitySchema.optional(),
-    isFavorite: stringToBool.optional().describe('Filter by favorite status'),
-    isTrashed: stringToBool.optional().describe('Filter by trash status'),
-  })
-  .meta({ id: 'AssetStatsDto' });
-
-const AssetStatsResponseSchema = z
-  .object({
-    images: z.int().describe('Number of images'),
-    videos: z.int().describe('Number of videos'),
-    total: z.int().describe('Total number of assets'),
-  })
-  .meta({ id: 'AssetStatsResponseDto' });
-
-const AssetMetadataRouteParamsSchema = z
-  .object({
-    id: z.uuidv4().describe('Asset ID'),
-    key: z.string().describe('Metadata key'),
-  })
-  .meta({ id: 'AssetMetadataRouteParams' });
-
 export const AssetMetadataUpsertItemSchema = z
   .object({
     key: z.string().describe('Metadata key'),
     value: z.record(z.string(), z.unknown()).describe('Metadata value (object)'),
   })
   .meta({ id: 'AssetMetadataUpsertItemDto' });
-
-const AssetMetadataUpsertSchema = z
-  .object({
-    items: z.array(AssetMetadataUpsertItemSchema).describe('Metadata items to upsert'),
-  })
-  .meta({ id: 'AssetMetadataUpsertDto' });
 
 const AssetMetadataBulkUpsertItemSchema = z
   .object({
@@ -126,24 +103,12 @@ const AssetMetadataBulkUpsertItemSchema = z
   })
   .meta({ id: 'AssetMetadataBulkUpsertItemDto' });
 
-const AssetMetadataBulkUpsertSchema = z
-  .object({
-    items: z.array(AssetMetadataBulkUpsertItemSchema).describe('Metadata items to upsert'),
-  })
-  .meta({ id: 'AssetMetadataBulkUpsertDto' });
-
 const AssetMetadataBulkDeleteItemSchema = z
   .object({
     assetId: z.uuidv4().describe('Asset ID'),
     key: z.string().describe('Metadata key'),
   })
   .meta({ id: 'AssetMetadataBulkDeleteItemDto' });
-
-const AssetMetadataBulkDeleteSchema = z
-  .object({
-    items: z.array(AssetMetadataBulkDeleteItemSchema).describe('Metadata items to delete'),
-  })
-  .meta({ id: 'AssetMetadataBulkDeleteDto' });
 
 const AssetMetadataResponseSchema = z
   .object({
@@ -157,48 +122,6 @@ const AssetMetadataBulkResponseSchema = AssetMetadataResponseSchema.extend({
   assetId: z.uuidv4().describe('Asset ID'),
 }).meta({ id: 'AssetMetadataBulkResponseDto' });
 
-const AssetCopySchema = z
-  .object({
-    sourceId: z.uuidv4().describe('Source asset ID'),
-    targetId: z.uuidv4().describe('Target asset ID'),
-    sharedLinks: z.boolean().default(true).optional().describe('Copy shared links'),
-    albums: z.boolean().default(true).optional().describe('Copy album associations'),
-    sidecar: z.boolean().default(true).optional().describe('Copy sidecar file'),
-    stack: z.boolean().default(true).optional().describe('Copy stack association'),
-    favorite: z.boolean().default(true).optional().describe('Copy favorite status'),
-  })
-  .meta({ id: 'AssetCopyDto' });
-
-const AssetDownloadOriginalSchema = z
-  .object({
-    edited: stringToBool.default(false).optional().describe('Return edited asset if available'),
-    download: stringToBool.default(false).optional().describe('Return original asset as an attachment download'),
-  })
-  .meta({ id: 'AssetDownloadOriginalDto' });
-
-const AssetEditableSchema = z
-  .object({
-    assetIds: z.array(z.uuidv4()).describe('Asset IDs to resolve editability for'),
-  })
-  .meta({ id: 'AssetEditableDto' });
-
-const AssetEditableResponseSchema = z
-  .object({
-    editableAssetIds: z.array(z.string()).describe('Subset of the requested IDs the caller may edit'),
-  })
-  .meta({ id: 'AssetEditableResponseDto' });
-
-// #763: the canonical write surface for favorites. Gated on Permission.AssetRead (own assets,
-// shared-space assets at ANY role including viewer, shared-album, partner-shared) — see
-// specs/2026-07-20-per-user-favorites-design.md §5.1. `ids` is bounded (E28):
-// an explicit, documented limit rather than an unbounded statement.
-const AssetFavoriteUpdateSchema = z
-  .object({
-    ids: z.array(z.uuidv4()).min(1).max(1000).describe('Asset IDs'),
-    isFavorite: z.boolean().describe('Favorite state for the requesting user'),
-  })
-  .meta({ id: 'AssetFavoriteUpdateDto' });
-
 export const mapStats = (stats: AssetStats): AssetStatsResponseDto => {
   return {
     images: stats[AssetType.Image],
@@ -208,20 +131,61 @@ export const mapStats = (stats: AssetStats): AssetStatsResponseDto => {
 };
 
 export class AssetBulkUpdateDto extends createZodDto(AssetBulkUpdateSchema) {}
+
 export class UpdateAssetDto extends createZodDto(UpdateAssetSchema) {}
+
 export class AssetBulkDeleteDto extends createZodDto(AssetBulkDeleteSchema) {}
+
 export class AssetIdsDto extends createZodDto(AssetIdsSchema) {}
+
 export class AssetJobsDto extends createZodDto(AssetJobsSchema) {}
-export class AssetStatsDto extends createZodDto(AssetStatsSchema) {}
-export class AssetStatsResponseDto extends createZodDto(AssetStatsResponseSchema) {}
-export class AssetMetadataRouteParams extends createZodDto(AssetMetadataRouteParamsSchema) {}
-export class AssetMetadataUpsertDto extends createZodDto(AssetMetadataUpsertSchema) {}
-export class AssetMetadataBulkUpsertDto extends createZodDto(AssetMetadataBulkUpsertSchema) {}
-export class AssetMetadataBulkDeleteDto extends createZodDto(AssetMetadataBulkDeleteSchema) {}
+
+export class AssetStatsDto extends createZodDto({
+  visibility: AssetVisibilitySchema.optional(),
+  isFavorite: stringToBool.optional().describe('Filter by favorite status'),
+  isTrashed: stringToBool.optional().describe('Filter by trash status'),
+}) {}
+
+export class AssetStatsResponseDto extends createZodDto({
+  images: z.int().describe('Number of images'),
+  videos: z.int().describe('Number of videos'),
+  total: z.int().describe('Total number of assets'),
+}) {}
+
+export class AssetMetadataRouteParams extends createZodDto({
+  id: z.uuidv4().describe('Asset ID'),
+  key: z.string().describe('Metadata key'),
+}) {}
+
+export class AssetMetadataUpsertDto extends createZodDto({
+  items: z.array(AssetMetadataUpsertItemSchema).describe('Metadata items to upsert'),
+}) {}
+
+export class AssetMetadataBulkUpsertDto extends createZodDto({
+  items: z.array(AssetMetadataBulkUpsertItemSchema).describe('Metadata items to upsert'),
+}) {}
+
+export class AssetMetadataBulkDeleteDto extends createZodDto({
+  items: z.array(AssetMetadataBulkDeleteItemSchema).describe('Metadata items to delete'),
+}) {}
+
 export class AssetMetadataResponseDto extends createZodDto(AssetMetadataResponseSchema) {}
+
 export class AssetMetadataBulkResponseDto extends createZodDto(AssetMetadataBulkResponseSchema) {}
-export class AssetCopyDto extends createZodDto(AssetCopySchema) {}
-export class AssetDownloadOriginalDto extends createZodDto(AssetDownloadOriginalSchema) {}
-export class AssetEditableDto extends createZodDto(AssetEditableSchema) {}
-export class AssetEditableResponseDto extends createZodDto(AssetEditableResponseSchema) {}
-export class AssetFavoriteUpdateDto extends createZodDto(AssetFavoriteUpdateSchema) {}
+
+export class AssetCopyDto extends createZodDto({
+  sourceId: z.uuidv4().describe('Source asset ID'),
+  targetId: z.uuidv4().describe('Target asset ID'),
+  sharedLinks: z.boolean().default(true).optional().describe('Copy shared links'),
+  albums: z.boolean().default(true).optional().describe('Copy album associations'),
+  sidecar: z.boolean().default(true).optional().describe('Copy sidecar file'),
+  stack: z.boolean().default(true).optional().describe('Copy stack association'),
+  favorite: z.boolean().default(true).optional().describe('Copy favorite status'),
+}) {}
+
+export class AssetDownloadOriginalDto extends createZodDto({
+  edited: stringToBool.default(false).optional().describe('Return edited asset if available'),
+  ...GalleryAssetDownloadOriginalExtension,
+}) {}
+
+export * from 'src/gallery/dtos/asset.dto.js';

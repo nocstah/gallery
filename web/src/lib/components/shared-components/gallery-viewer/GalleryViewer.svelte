@@ -1,49 +1,53 @@
 <script lang="ts">
-  import { lazyComponent } from '$lib/utils/lazy-component.svelte';
-  import { goto } from '$app/navigation';
-  import { page } from '$app/state';
-  import { marqueeSelect } from '$lib/actions/marquee-select';
-  import { shortcuts, type ShortcutOptions } from '$lib/actions/shortcut';
-  import type { Action } from '$lib/components/asset-viewer/actions/action';
-  import type { AssetCursor } from '$lib/components/asset-viewer/AssetViewer.svelte';
-  import Thumbnail from '$lib/components/assets/thumbnail/Thumbnail.svelte';
-  import OnEvents from '$lib/components/OnEvents.svelte';
-  import TimelineBucketCard from '$lib/components/timeline/TimelineBucketCard.svelte';
-  import TimelineRouteGroupingBar from '$lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import { AssetAction } from '$lib/constants';
-  import Portal from '$lib/elements/Portal.svelte';
-  import type { AssetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { offeredSpecialAlbums, specialAlbumOf, type SpecialAlbumManager } from '$lib/managers/special-albums.svelte';
+  import { isMarqueeActive, marqueeSelect } from '#lib/actions/marquee-select.ts';
+  import OnEvents from '#lib/components/OnEvents.svelte';
+  import type { AssetCursor } from '#lib/components/asset-viewer/AssetViewer.svelte';
+  import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
+  import TimelineBucketCard from '#lib/components/timeline/TimelineBucketCard.svelte';
+  import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
+  import Portal from '#lib/elements/Portal.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
+  import { retryOnAnimationFrames } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import { openVillaMoveModal } from '#lib/gallery/villa-move.ts';
+  import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+  import {
+    isAnyVillaAlbum,
+    offeredSpecialAlbums,
+    specialOwnerOf,
+    villaManager,
+    type SpecialAlbumManager,
+  } from '#lib/managers/special-albums.svelte.ts';
   import type {
     TimelineAsset,
     TimelineGrouping,
     TimelineTemporalAnchor,
     Viewport,
-  } from '$lib/managers/timeline-manager/types';
-  import AssetDeleteConfirmModal from '$lib/modals/AssetDeleteConfirmModal.svelte';
-  import ShortcutsModal from '$lib/modals/ShortcutsModal.svelte';
-  import { Route } from '$lib/route';
-  import { keyboardManager } from '$lib/stores/keyboard-manager.svelte';
-  import { showDeleteModal } from '$lib/stores/preferences.store';
-  import { handlePromiseError } from '$lib/utils';
-  import { deleteAssets } from '$lib/utils/actions';
-  import { holdQuickTrash, quickTrash } from '$lib/utils/quick-trash';
-  import { archiveAssets, getNextAsset, getPreviousAsset, navigateToAsset } from '$lib/utils/asset-utils';
-  import { moveFocus } from '$lib/utils/focus-util';
-  import { buildGalleryViewerBuckets, getGalleryViewerAssetDate } from '$lib/utils/gallery-viewer-grouping';
-  import { handleError } from '$lib/utils/handle-error';
-  import { getJustifiedLayoutFromAssets } from '$lib/utils/layout-utils';
-  import { navigate } from '$lib/utils/navigation';
-  import { getTimelineBucketZoomTarget, type ActivatableTimelineBucket } from '$lib/utils/timeline-zoom-navigation';
-  import { isTimelineAsset, toTimelineAsset } from '$lib/utils/timeline-util';
-  import { TUNABLES } from '$lib/utils/tunables';
-  import { AssetVisibility, type AssetResponseDto } from '@immich/sdk';
-  import { isModalOpen, modalManager } from '@immich/ui';
+  } from '#lib/managers/timeline-manager/types.ts';
+  import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
+  import ShortcutsModal from '#lib/modals/ShortcutsModal.svelte';
+  import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
+  import { showDeleteModal } from '#lib/stores/preferences.store.ts';
+  import { handlePromiseError } from '#lib/utils.ts';
+  import { deleteAssets } from '#lib/utils/actions.ts';
+  import { getNextAsset, getPreviousAsset, navigateToAsset } from '#lib/utils/asset-utils.ts';
+  import { moveFocus } from '#lib/utils/focus-util.ts';
+  import { buildGalleryViewerBuckets, getGalleryViewerAssetDate } from '#lib/utils/gallery-viewer-grouping.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import { getJustifiedLayoutFromAssets } from '#lib/utils/layout-utils.ts';
+  import { lazyComponent } from '#lib/utils/lazy-component.svelte.ts';
+  import { navigate } from '#lib/utils/navigation.ts';
+  import { holdQuickTrash, quickTrash } from '#lib/utils/quick-trash.ts';
+  import { isTimelineAsset, toTimelineAsset } from '#lib/utils/timeline-util.ts';
+  import { getTimelineBucketZoomTarget, type ActivatableTimelineBucket } from '#lib/utils/timeline-zoom-navigation.ts';
+  import { TUNABLES } from '#lib/utils/tunables.ts';
+  import { type AssetResponseDto } from '@immich/sdk';
+  import { modalManager, shortcuts, type ShortcutOptions } from '@immich/ui';
   import { debounce } from 'lodash-es';
   import { t } from 'svelte-i18n';
+  import { page } from '$app/state';
 
   const {
     TIMELINE: { INTERSECTION_EXPAND_TOP, INTERSECTION_EXPAND_BOTTOM },
@@ -53,10 +57,11 @@
     assets: AssetResponseDto[];
     viewerAssets?: AssetResponseDto[];
     assetInteraction: AssetMultiSelectManager;
-    disableAssetSelect?: boolean;
     showArchiveIcon?: boolean;
     viewport: Viewport;
     onEndReached?: (() => void) | undefined;
+    onAssetChange?: (asset: AssetResponseDto) => void;
+    onAssetRemove?: (assetId: string) => void;
     showAssetName?: boolean;
     onReload?: (() => void) | undefined;
     pageHeaderOffset?: number;
@@ -65,31 +70,34 @@
     allowDeletion?: boolean;
     enableGrouping?: boolean;
     /**
-     * Element this gallery scrolls inside. Defaults to the document, which is what the
-     * full-page callers (search, folders, memory, shared link) use. Surfaces embedded in
-     * an inner `overflow-y-auto` pane — e.g. the smart search results inside
-     * `UserPageLayout` — must pass their scroll container, otherwise `document`'s
-     * scrollTop never moves and virtualization freezes on the first viewport.
-     */
+    Element this gallery scrolls inside. Defaults to the document, which is what the
+    full-page callers (search, folders, memory, shared link) use. Surfaces embedded in
+    an inner `overflow-y-auto` pane — e.g. the smart search results inside
+    `UserPageLayout` — must pass their scroll container, otherwise `document`'s
+    scrollTop never moves and virtualization freezes on the first viewport.
+    */
     scrollElement?: HTMLElement;
     /**
-     * Overrides click-to-open. Defaults to route navigation (`navigateToAsset`). Callers
-     * that own their own asset viewer (and so need extra context such as `spaceId`) pass
-     * their own opener together with `withAssetViewer={false}`.
-     */
+    Overrides click-to-open. Defaults to route navigation (`navigateToAsset`). Callers
+    that own their own asset viewer (and so need extra context such as `spaceId`) pass
+    their own opener together with `withAssetViewer={false}`.
+    */
     onAssetOpen?: (asset: AssetResponseDto) => void;
     /** Set to `false` when the caller mounts its own `AssetViewer`. */
     withAssetViewer?: boolean;
+    /** Local Omarchy layer: album id when showing one album's search results, so pinned tiles wear the pin badge. */
+    pinnedAlbumId?: string;
   };
 
   let {
     assets = $bindable(),
     viewerAssets,
     assetInteraction,
-    disableAssetSelect = false,
     showArchiveIcon = false,
     viewport,
     onEndReached = undefined,
+    onAssetChange,
+    onAssetRemove,
     showAssetName = false,
     onReload = undefined,
     slidingWindowOffset = 0,
@@ -100,6 +108,7 @@
     scrollElement = undefined,
     onAssetOpen = undefined,
     withAssetViewer = true,
+    pinnedAlbumId = undefined,
   }: Props = $props();
 
   let galleryGrouping = $state<TimelineGrouping>('day');
@@ -154,6 +163,7 @@
   const updateCurrentAsset = (asset: AssetResponseDto) => {
     const index = assets.findIndex((oldAsset) => oldAsset.id === asset.id);
     assets[index] = asset;
+    onAssetChange?.(asset);
   };
 
   const updateSlidingWindow = () => (scrollTop = (scrollElement ?? document.scrollingElement)?.scrollTop ?? 0);
@@ -233,7 +243,7 @@
   };
 
   const selectAssetCandidates = (endAsset: TimelineAsset) => {
-    if (!keyboardManager.shift) {
+    if (!keyboardManager.shift || isMarqueeActive()) {
       return;
     }
 
@@ -269,7 +279,7 @@
 
   // Local Omarchy layer: Shift + middle-click trashes the tile under the pointer (lib/utils/quick-trash.ts)
   const onQuickTrash = (event: MouseEvent) => {
-    if (assetViewerManager.isViewing || isModalOpen()) {
+    if (assetViewerManager.isViewing || modalManager.isOpen()) {
       return;
     }
     quickTrash(
@@ -309,17 +319,6 @@
     assetInteraction.clear();
   };
 
-  const toggleArchive = async () => {
-    const ids = await archiveAssets(
-      assetInteraction.assets,
-      assetInteraction.isAllArchived ? AssetVisibility.Timeline : AssetVisibility.Archive,
-    );
-    if (ids) {
-      assets = assets.filter((asset) => !ids.includes(asset.id));
-      assetInteraction.clear();
-    }
-  };
-
   // Local Omarchy layer: a special album's key (B To do, V Villa: managers/special-albums) moves the selection, or the
   // photo under the pointer (or keyboard focus), in, as on the timeline (TimelineKeyboardActions); searching inside that
   // album, it takes them out again. The photos it archives leave this grid, as after Shift+A.
@@ -344,8 +343,11 @@
     if (picked.length === 0) {
       return;
     }
-    if (specialAlbumOf(page.params.albumId) === special) {
-      if ((await special.done(picked)) && selected) {
+    if (specialOwnerOf(page.params.albumId) === special) {
+      const done = special.isAlbum(page.params.albumId)
+        ? special.done(picked)
+        : special.done(picked, { fromAlbumId: page.params.albumId });
+      if ((await done) && selected) {
         assetInteraction.clear();
       }
       return;
@@ -357,6 +359,32 @@
       if (selected) {
         assetInteraction.clear();
       }
+    }
+  };
+
+  // Local Omarchy layer: Shift+V opens the quick-mover to file photos into a Villa sub-album
+  const moveToVillaSubAlbum = async () => {
+    if (!villaManager.offered || !authManager.authenticated) {
+      return;
+    }
+    const selected = assetInteraction.selectionActive;
+    const pointed = selected ? undefined : pointedAsset();
+    const own = (asset: TimelineAsset) => asset.ownerId === authManager.user.id;
+    const picked = selected ? assetInteraction.getOwnedAssets() : pointed && own(pointed) ? [pointed] : [];
+    if (picked.length === 0) {
+      return;
+    }
+    const fromAlbumId = page.params.albumId && isAnyVillaAlbum(page.params.albumId) ? page.params.albumId : null;
+    const result = await openVillaMoveModal(picked, { fromAlbumId });
+    if (!result) {
+      return;
+    }
+    const gone = new Set([...result.archived, ...result.removed]);
+    if (gone.size > 0) {
+      assets = assets.filter((asset) => !gone.has(asset.id));
+    }
+    if (selected) {
+      assetInteraction.clear();
     }
   };
 
@@ -394,9 +422,12 @@
       ];
 
       // Local Omarchy layer: the special albums' keys, for the selection or the photo under the pointer
-      if (!disableAssetSelect && authManager.authenticated) {
+      if (authManager.authenticated) {
         for (const special of offeredSpecialAlbums()) {
           shortcuts.push({ shortcut: { key: special.shortcut }, onShortcut: () => toggleSpecial(special) });
+        }
+        if (villaManager.offered) {
+          shortcuts.push({ shortcut: { key: 'V', shift: true }, onShortcut: () => moveToVillaSubAlbum() });
         }
       }
 
@@ -409,7 +440,6 @@
           shortcuts.push(
             { shortcut: { key: 'Delete' }, onShortcut: onDelete },
             { shortcut: { key: 'Delete', shift: true }, onShortcut: () => trashOrDelete(true) },
-            { shortcut: { key: 'a', shift: true }, onShortcut: toggleArchive },
           );
         }
       }
@@ -434,26 +464,27 @@
     }
   };
 
-  const handleAction = async (action: Action) => {
-    switch (action.type) {
-      case AssetAction.ARCHIVE:
-      case AssetAction.DELETE:
-      case AssetAction.TRASH: {
-        const nextAsset = assetCursor.nextAsset ?? assetCursor.previousAsset;
-        assets.splice(
-          assets.findIndex((currentAsset) => currentAsset.id === action.asset.id),
-          1,
-        );
-        if (assets.length === 0) {
-          return await goto(Route.photos());
-        }
-        if (nextAsset) {
-          await navigateToAsset(nextAsset);
-        }
-        break;
-      }
-      // no default
+  const onAssetsRemove = async (assetIds: string[]) => {
+    if (assetIds.includes(assetCursor.current.id)) {
+      await removeViewedAsset();
     }
+  };
+
+  const onAssetUpdate = async ({ id, isArchived }: AssetResponseDto) => {
+    const listedAsset = assets.find((asset) => asset.id === id);
+    if (id === assetCursor.current.id && isArchived && listedAsset && !listedAsset.isArchived) {
+      await removeViewedAsset();
+    }
+  };
+
+  const removeViewedAsset = async () => {
+    const { current, nextAsset, previousAsset } =
+      listedCursor?.current.id === assetCursor.current.id ? listedCursor : assetCursor;
+    assets = assets.filter(({ id }) => id !== current.id);
+    await (assets.length === 0
+      ? navigate({ targetRoute: 'current', assetId: null })
+      : navigateToAsset(nextAsset ?? previousAsset));
+    onAssetRemove?.(current.id);
   };
 
   const assetMouseEventHandler = (asset: TimelineAsset | null) => {
@@ -522,36 +553,24 @@
       return;
     }
 
-    requestAnimationFrame(() => {
+    // A day anchor whose card is not rendered yet scrolls the virtual list to its first asset,
+    // then scrolls the card into view one frame later.
+    return retryOnAnimationFrames((frame) => {
       if (!isCurrentGalleryAnchor(anchor, grouping)) {
-        return;
+        return true;
       }
 
       const target = container.querySelector<HTMLElement>(selector);
-      if (target) {
-        target.scrollIntoView({ block: 'start', inline: 'nearest' });
-        galleryTemporalAnchor = undefined;
-        return;
+      const index = !target && frame === 0 && grouping === 'day' ? getFirstGalleryAssetIndexForAnchor(anchor) : -1;
+      if (index !== -1) {
+        scrollToGalleryAssetIndex(index);
+        return false;
       }
 
-      if (grouping === 'day' && anchor.month !== undefined) {
-        const targetIndex = getFirstGalleryAssetIndexForAnchor(anchor);
-        if (targetIndex !== -1) {
-          scrollToGalleryAssetIndex(targetIndex);
-          requestAnimationFrame(() => {
-            if (!isCurrentGalleryAnchor(anchor, grouping)) {
-              return;
-            }
-
-            container.querySelector<HTMLElement>(selector)?.scrollIntoView({ block: 'start', inline: 'nearest' });
-            galleryTemporalAnchor = undefined;
-          });
-          return;
-        }
-      }
-
+      target?.scrollIntoView({ block: 'start', inline: 'nearest' });
       galleryTemporalAnchor = undefined;
-    });
+      return true;
+    }, 1);
   });
 
   $effect(() => {
@@ -567,7 +586,7 @@
   });
 
   $effect(() => {
-    if (keyboardManager.shift && lastAssetMouseEvent) {
+    if (keyboardManager.shift && lastAssetMouseEvent && !isMarqueeActive()) {
       selectAssetCandidates(lastAssetMouseEvent);
     }
   });
@@ -580,12 +599,18 @@
 
   // Mounting the viewer through `{#await}` leaves it permanently unreactive on reopen.
   // See lazyComponent().
-  const LazyAssetViewer = lazyComponent(() => import('$lib/components/asset-viewer/AssetViewer.svelte'));
+  const LazyAssetViewer = lazyComponent(() => import('#lib/components/asset-viewer/AssetViewer.svelte'));
+  let listedCursor = $state<AssetCursor>();
+  $effect(() => {
+    if (navigationAssets.some(({ id }) => id === assetCursor.current?.id)) {
+      listedCursor = assetCursor;
+    }
+  });
 </script>
 
+<svelte:window {@attach shortcuts(shortcutList)} />
 <svelte:document
   onselectstart={onSelectStart}
-  use:shortcuts={shortcutList}
   onscroll={() => updateSlidingWindow()}
   onmousedowncapture={holdQuickTrash}
   onauxclickcapture={onQuickTrash}
@@ -610,7 +635,7 @@
   data-testid="gallery-viewer"
   use:marqueeSelect={{
     assetInteraction,
-    enabled: !disableAssetSelect && !assetViewerManager.isViewing && !showRepresentativeBuckets,
+    enabled: !assetViewerManager.isViewing && !showRepresentativeBuckets,
     assetFor: tileAsset,
     stacking: false,
     scroller: scrollElement ?? null,
@@ -658,8 +683,8 @@
     >
       {#each assets as asset, index (asset.id + '-' + index)}
         {#if isInOrNearViewport(index)}
-          {@const currentAsset = toTimelineAsset(asset)}
-          {@const assetDate = getGalleryViewerAssetDate(asset)}
+          {const currentAsset = $derived(toTimelineAsset(asset))}
+          {const assetDate = $derived(getGalleryViewerAssetDate(asset))}
           <div
             class="absolute"
             style:overflow="clip"
@@ -669,9 +694,8 @@
             data-gallery-asset-month={assetDate?.month ?? null}
           >
             <Thumbnail
-              readonly={disableAssetSelect}
               onClick={() => {
-                if (assetInteraction.selectionActive) {
+                if (assetInteraction.selectionActive || keyboardManager.shift) {
                   handleSelectAssets(currentAsset);
                   return;
                 }
@@ -682,6 +706,7 @@
               onMouseEvent={() => assetMouseEventHandler(currentAsset)}
               {showArchiveIcon}
               stackBadgeExpands={false}
+              pinned={!!pinnedAlbumId && albumPins.has(pinnedAlbumId, currentAsset.id)}
               asset={currentAsset}
               selected={assetInteraction.hasSelectedAsset(currentAsset.id)}
               selectionCandidate={assetInteraction.hasSelectionCandidate(currentAsset.id)}
@@ -706,10 +731,10 @@
 {#if withAssetViewer && assetViewerManager.isViewing}
   <Portal target="body">
     {#if LazyAssetViewer.current}
-      {@const AssetViewer = LazyAssetViewer.current}
+      {const AssetViewer = $derived(LazyAssetViewer.current)}
+      <OnEvents onAssetsDelete={onAssetsRemove} onAssetsArchive={onAssetsRemove} {onAssetUpdate} />
       <AssetViewer
         cursor={assetCursor}
-        onAction={handleAction}
         onRandom={handleRandom}
         onAssetChange={updateCurrentAsset}
         onClose={() => {

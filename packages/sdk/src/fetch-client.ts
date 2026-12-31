@@ -1,6 +1,6 @@
 /**
  * Immich
- * 3.3.5
+ * 4.0.1
  * DO NOT MODIFY - This file has been generated using oazapfts.
  * See https://www.npmjs.com/package/oazapfts
  */
@@ -21,11 +21,11 @@ export type UserResponseDto = {
     /** User ID */
     id: string;
     /** User name */
-    name: string;
+    name: string | null;
     /** Profile change date */
     profileChangedAt: string;
     /** Profile image path */
-    profileImagePath: string;
+    profileImagePath: string | null;
 };
 export type ActivityResponseDto = {
     /** Asset ID (if activity is for an asset) */
@@ -54,6 +54,10 @@ export type ActivityStatisticsResponseDto = {
     /** Number of likes */
     likes: number;
 };
+export type AdminConfigDatabaseBackupS3Dto = {
+    /** Upload scheduled database backups to S3 */
+    enabled: boolean;
+};
 export type AdminConfigDatabaseBackupDto = {
     /** Cron expression */
     cronExpression: string;
@@ -61,6 +65,7 @@ export type AdminConfigDatabaseBackupDto = {
     enabled: boolean;
     /** Keep last amount */
     keepLastAmount: number;
+    s3: AdminConfigDatabaseBackupS3Dto;
 };
 export type AdminConfigBackupsDto = {
     database: AdminConfigDatabaseBackupDto;
@@ -82,7 +87,15 @@ export type AdminConfigClassificationDto = {
     /** Classification categories */
     categories: AdminConfigClassificationCategoryDto[];
     /** Enable classification globally */
-    enabled?: boolean;
+    enabled: boolean;
+};
+export type AdminConfigFFmpegDataSaverDto = {
+    /** Store a small extra copy of each video for the mobile app on mobile data */
+    enabled: boolean;
+    /** Bitrate cap of the Data Saver copy, in ffmpeg notation (for example 1500k) */
+    maxBitrate: string;
+    targetResolution: DataSaverVideoResolution;
+    targetVideoCodec: DataSaverVideoCodec;
 };
 export type AdminConfigFFmpegRealtimeDto = {
     /** Enable real-time HLS transcoding (alpha) */
@@ -107,6 +120,7 @@ export type AdminConfigFFmpegDto = {
     cqMode: CQMode;
     /** CRF */
     crf: number;
+    dataSaver: AdminConfigFFmpegDataSaverDto;
     /** GOP size */
     gopSize: number;
     /** Max bitrate */
@@ -132,6 +146,7 @@ export type AdminConfigFFmpegDto = {
     twoPass: boolean;
 };
 export type AdminConfigGeneratedFullsizeImageDto = {
+    effort: ImageEffort;
     /** Enabled */
     enabled: boolean;
     format: ImageFormat;
@@ -141,6 +156,7 @@ export type AdminConfigGeneratedFullsizeImageDto = {
     quality: number;
 };
 export type AdminConfigGeneratedImageDto = {
+    effort: ImageEffort;
     format: ImageFormat;
     /** Progressive */
     progressive?: boolean;
@@ -194,10 +210,13 @@ export type AdminConfigJobDto = {
     notifications: AdminConfigJobSettingsDto;
     ocr: AdminConfigJobSettingsDto;
     peopleBackfill: AdminConfigJobSettingsDto;
+    personCover: AdminConfigJobSettingsDto;
     petDetection: AdminConfigJobSettingsDto;
+    qualityAnalysis: AdminConfigJobSettingsDto;
     search: AdminConfigJobSettingsDto;
     sidecar: AdminConfigJobSettingsDto;
     smartSearch: AdminConfigJobSettingsDto;
+    spatialScene: AdminConfigJobSettingsDto;
     thumbnailGeneration: AdminConfigJobSettingsDto;
     videoConversion: AdminConfigJobSettingsDto;
     workflow: AdminConfigJobSettingsDto;
@@ -241,13 +260,40 @@ export type AdminConfigDuplicateDetectionDto = {
     /** Maximum distance threshold for duplicate detection */
     maxDistance: number;
 };
+export type AdminConfigPersonCoverDto = {
+    /** Choose person thumbnails automatically: a sharp, well-lit, recent face for new people, kept up to date. Never replaces a thumbnail chosen by hand. */
+    enabled: boolean;
+};
 export type AdminConfigFaceSuggestionDto = {
     /** Whether face suggestions are enabled */
     enabled: boolean;
     /** Maximum embedding distance for a face to be surfaced as a suggestion on a named person */
     maxDistance: number;
 };
+export type AdminConfigVideoFacesDto = {
+    /** Let video faces start new people. When off, a video face only joins a person already found elsewhere. */
+    createPeople: boolean;
+    /** Detect video faces in frames sampled across the whole video */
+    enabled: boolean;
+    /** Largest embedding distance at which two views of a face in one video count as the same person. Separate from recognition, so recognition can stay strict without splitting people inside a video. */
+    maxDistance: number;
+    /** Frame budget per video. Past it the interval is stretched, so the whole video is still covered. */
+    maxFrames: number;
+    /** A person whose largest face in the video is narrower than this, in pixels of the sampled frame, is not kept */
+    minFaceSize: number;
+    /** A video face whose best detection score in the video is below this neither joins nor starts a person, and stays unassigned for naming by hand. 0 turns the check off. */
+    minRecognitionScore: number;
+    /** Sampled frames a person must be seen in to be kept */
+    minSightings: number;
+    /** Seconds between sampled frames */
+    sampleInterval: number;
+    /** Also sample a frame just after every scene cut */
+    sceneDetection: boolean;
+    /** Also search each high-resolution frame as four overlapping quarters, to find small faces such as a crowd. Costs about five times the detection work. */
+    tiledDetection: boolean;
+};
 export type AdminConfigFacialRecognitionDto = {
+    covers: AdminConfigPersonCoverDto;
     /** Whether the task is enabled */
     enabled: boolean;
     /** Maximum distance threshold for face recognition */
@@ -259,6 +305,7 @@ export type AdminConfigFacialRecognitionDto = {
     /** Name of the model to use */
     modelName: string;
     suggestions: AdminConfigFaceSuggestionDto;
+    video: AdminConfigVideoFacesDto;
 };
 export type AdminConfigOcrDto = {
     /** Whether the task is enabled */
@@ -272,6 +319,20 @@ export type AdminConfigOcrDto = {
     /** Name of the model to use */
     modelName: string;
 };
+export type AdminConfigVideoPetsDto = {
+    /** Detect pets in frames sampled across the whole video */
+    enabled: boolean;
+    /** Largest pet embedding distance at which two views of a pet in one video count as the same pet */
+    maxDistance: number;
+    /** Frame budget per video. Past it the interval is stretched, so the whole video is still covered. */
+    maxFrames: number;
+    /** Sampled frames a pet must be seen in to be kept */
+    minSightings: number;
+    /** Seconds between sampled frames */
+    sampleInterval: number;
+    /** Also sample a frame just after every scene cut */
+    sceneDetection: boolean;
+};
 export type AdminConfigPetDetectionDto = {
     /** Whether the task is enabled */
     enabled: boolean;
@@ -279,6 +340,7 @@ export type AdminConfigPetDetectionDto = {
     minScore: number;
     /** Name of the model to use */
     modelName: string;
+    video: AdminConfigVideoPetsDto;
 };
 export type AdminConfigPetRecognitionDto = {
     /** Whether the task is enabled */
@@ -290,6 +352,23 @@ export type AdminConfigPetRecognitionDto = {
     /** Name of the model to use */
     modelName: string;
 };
+export type AdminConfigSpatialSceneDto = {
+    /** Whether the task is enabled */
+    enabled: boolean;
+    /** Largest share of the photo the subject may cover */
+    maxForegroundRatio: number;
+    /** Minimum depth sharpness along the subject outline for a photo to count as suitable */
+    minBoundarySharpness: number;
+    /** Alternatively, the minimum share of the photo made of sharp depth edges */
+    minEdgeDensity: number;
+    /** Alternatively, the smallest person or pet face, as a share of the photo height. 0 ignores faces. */
+    minFaceHeight: number;
+    /** Smallest share of the photo the subject may cover */
+    minForegroundRatio: number;
+    /** Name of the depth model to use */
+    modelName: string;
+    offer: SpatialSceneOffer;
+};
 export type AdminConfigMachineLearningDto = {
     availabilityChecks: AdminConfigMachineLearningAvailabilityChecksDto;
     clip: AdminConfigClipDto;
@@ -300,6 +379,7 @@ export type AdminConfigMachineLearningDto = {
     ocr: AdminConfigOcrDto;
     petDetection: AdminConfigPetDetectionDto;
     petRecognition: AdminConfigPetRecognitionDto;
+    spatialScene: AdminConfigSpatialSceneDto;
     /** ML service URLs */
     urls: string[];
 };
@@ -313,11 +393,11 @@ export type AdminConfigMapDto = {
 };
 export type AdminConfigMemoriesDto = {
     /** Birthday memories */
-    birthday?: boolean;
+    birthday: boolean;
     /** Months a person must be absent from photos before person_throwback resurfaces them */
     personThrowbackDormancyMonths?: number;
     /** Recent trip memories */
-    recentTrips?: boolean;
+    recentTrips: boolean;
     /** Retention days */
     retentionDays: number;
     /** Max CLIP cosine distance for themed memories */
@@ -350,10 +430,26 @@ export type AdminConfigNightlyTasksDto = {
     generateMemories: boolean;
     /** Missing thumbnails */
     missingThumbnails: boolean;
+    /** Remove stale uploads */
+    removeStaleUploads: boolean;
     /** Start time (HH:MM) */
     startTime: string;
     /** Sync quota usage */
     syncQuotaUsage: boolean;
+};
+export type AdminConfigAppriseDto = {
+    /** Apprise configuration ID the username and password belong to */
+    configId: string;
+    /** Whether Apprise notifications are enabled */
+    enabled: boolean;
+    /** Apprise API password */
+    password: string;
+    /** Request timeout in seconds */
+    timeout: number;
+    /** Apprise API server URL */
+    url: string;
+    /** Apprise API username */
+    username: string;
 };
 export type AdminConfigSmtpTransportDto = {
     /** SMTP server hostname */
@@ -379,6 +475,7 @@ export type AdminConfigSmtpDto = {
     transport: AdminConfigSmtpTransportDto;
 };
 export type AdminConfigNotificationsDto = {
+    apprise: AdminConfigAppriseDto;
     smtp: AdminConfigSmtpDto;
 };
 export type AdminConfigOAuthDto = {
@@ -426,6 +523,14 @@ export type AdminConfigOAuthDto = {
     timeout: number;
     tokenEndpointAuthMethod: OAuthTokenEndpointAuthMethod;
 };
+export type AdminConfigPasskeyDto = {
+    /** Additional domains */
+    additionalDomains: string[];
+    /** Passkey domain */
+    domain: string | null;
+    /** Enabled */
+    enabled: boolean;
+};
 export type AdminConfigPasswordLoginDto = {
     /** Enabled */
     enabled: boolean;
@@ -440,9 +545,13 @@ export type AdminConfigServerDto = {
     /** Login page message */
     loginPageMessage: string;
     /** Allow a people merge to combine two of another user's people, or two people in a shared space the actor cannot edit, into one (a destructive collapse). Re-points that only move a single person to another identity are always allowed. When off, such combining merges are blocked; when on, each still requires an explicit confirmation. */
-    mergePeopleAcrossOwners?: boolean;
+    mergePeopleAcrossOwners: boolean;
     /** Public users */
     publicUsers: boolean;
+    /** Let editors of a shared space add members (as viewers). A space owner can override this per space. */
+    spaceEditorsCanAddMembers: boolean;
+    /** Let editors of a shared space switch members between viewer and editor. A space owner can override this per space. */
+    spaceEditorsCanChangeRoles: boolean;
 };
 export type AdminConfigStorageTemplateDto = {
     /** Enabled */
@@ -454,7 +563,7 @@ export type AdminConfigStorageTemplateDto = {
 };
 export type AdminConfigStorageUsageDto = {
     /** Include thumbnails and transcoded videos in storage usage */
-    includeDerivatives?: boolean;
+    includeDerivatives: boolean;
 };
 export type AdminConfigTemplateEmailsDto = {
     /** Album invite template */
@@ -477,6 +586,18 @@ export type AdminConfigTrashDto = {
     /** Enabled */
     enabled: boolean;
 };
+export type AdminConfigUploadDto = {
+    /** Lifetime of an incomplete upload in seconds */
+    maxAge: number;
+    /** Maximum content size of a single upload request in bytes */
+    maxAppendSize: number | null;
+    /** Maximum upload size in bytes */
+    maxSize: number | null;
+    /** Minimum content size of a single upload request in bytes */
+    minAppendSize: number | null;
+    /** Minimum size in bytes of an upload that is not sent in one request */
+    minSize: number;
+};
 export type AdminConfigUserDto = {
     /** Delete delay */
     deleteDelay: number;
@@ -498,6 +619,7 @@ export type AdminConfigDto = {
     nightlyTasks: AdminConfigNightlyTasksDto;
     notifications: AdminConfigNotificationsDto;
     oauth: AdminConfigOAuthDto;
+    passkey: AdminConfigPasskeyDto;
     passwordLogin: AdminConfigPasswordLoginDto;
     reverseGeocoding: AdminConfigReverseGeocodingDto;
     server: AdminConfigServerDto;
@@ -506,7 +628,57 @@ export type AdminConfigDto = {
     templates: AdminConfigTemplatesDto;
     theme: AdminConfigThemeDto;
     trash: AdminConfigTrashDto;
+    upload: AdminConfigUploadDto;
     user: AdminConfigUserDto;
+};
+export type AdminConfigFieldSourceDto = {
+    source: ConfigSource;
+    /** Value defined by this source */
+    value: any;
+};
+export type AdminConfigFieldDto = {
+    /** Environment variable that overrides the property */
+    envName: string;
+    /** Whether the value can be changed, which is false when the config file or an environment variable sets it */
+    isEditable: boolean;
+    /** Dotted path of the property, for example "ffmpeg.crf" */
+    key: string;
+    /** Every source that defines the property, lowest priority first */
+    sources: AdminConfigFieldSourceDto[];
+    /** Effective value */
+    value: any;
+};
+export type StorageTemplatePresetDto = {
+    /** Example path rendered from the preset */
+    preview: string;
+    /** Preset storage template */
+    template: string;
+};
+export type StorageTemplateOptionsResponseDto = {
+    /** Available day format options for storage template */
+    dayOptions: string[];
+    /** Available hour format options for storage template */
+    hourOptions: string[];
+    /** Available minute format options for storage template */
+    minuteOptions: string[];
+    /** Available month format options for storage template */
+    monthOptions: string[];
+    /** Preset storage templates with an example path */
+    presets: StorageTemplatePresetDto[];
+    /** Available second format options for storage template */
+    secondOptions: string[];
+    /** Available week format options for storage template */
+    weekOptions: string[];
+    /** Available year format options for storage template */
+    yearOptions: string[];
+};
+export type StorageTemplatePreviewDto = {
+    /** Storage template */
+    template: string;
+};
+export type StorageTemplatePreviewResponseDto = {
+    /** Example path rendered from the template */
+    preview: string;
 };
 export type DatabaseBackupDeleteDto = {
     /** Backup filenames to delete */
@@ -801,6 +973,10 @@ export type SetMaintenanceModeDto = {
     action: MaintenanceAction;
     /** Restore backup filename */
     restoreBackupFilename?: string;
+    /** Rollback repository ID */
+    rollbackRepositoryId?: string;
+    /** Rollback snapshot ID */
+    rollbackSnapshotId?: string;
 };
 export type MaintenanceDetectInstallStorageFolderDto = {
     /** Number of files in the folder */
@@ -826,6 +1002,8 @@ export type MaintenanceStatusResponseDto = {
     action: MaintenanceAction;
     active: boolean;
     error?: string;
+    /** FUTO Backups job ID */
+    futoBackupsJobId?: string;
     progress?: number;
     task?: string;
 };
@@ -877,6 +1055,10 @@ export type TestEmailResponseDto = {
     /** Email message ID */
     messageId: string;
 };
+export type SpatialSceneChoicesResponseDto = {
+    /** Number of photos with a per-photo choice (for DELETE, the number removed) */
+    count: number;
+};
 export type UserLicense = {
     /** Activation date */
     activatedAt: string;
@@ -899,15 +1081,15 @@ export type UserAdminResponseDto = {
     id: string;
     /** Is admin user */
     isAdmin: boolean;
-    license: (UserLicense) | null;
+    license: UserLicense | null;
     /** User name */
-    name: string;
+    name: string | null;
     /** OAuth ID */
-    oauthId: string;
+    oauthId: string | null;
     /** Profile change date */
     profileChangedAt: string;
     /** Profile image path */
-    profileImagePath: string;
+    profileImagePath: string | null;
     /** Storage quota in bytes */
     quotaSizeInBytes: number | null;
     /** Storage usage in bytes */
@@ -921,17 +1103,17 @@ export type UserAdminResponseDto = {
     updatedAt: string;
 };
 export type UserAdminCreateDto = {
-    avatarColor?: (UserAvatarColor) | null;
+    avatarColor?: UserAvatarColor | null;
     /** User email */
     email: string;
     /** Grant admin privileges */
     isAdmin?: boolean;
     /** User name */
-    name: string;
+    name: string | null;
     /** Send notification email */
     notify?: boolean;
-    /** User password */
-    password: string;
+    /** User password (required unless OAuth is enabled) */
+    password?: string;
     /** PIN code */
     pinCode?: string | null;
     /** Storage quota in bytes */
@@ -946,13 +1128,13 @@ export type UserAdminDeleteDto = {
     force?: boolean;
 };
 export type UserAdminUpdateDto = {
-    avatarColor?: (UserAvatarColor) | null;
+    avatarColor?: UserAvatarColor | null;
     /** User email */
     email?: string;
     /** Grant admin privileges */
     isAdmin?: boolean;
     /** User name */
-    name?: string;
+    name?: string | null;
     /** User password */
     password?: string;
     /** PIN code */
@@ -1025,6 +1207,20 @@ export type LibraryManifestResponseDto = {
 };
 export type AlbumsResponse = {
     defaultAssetOrder: AssetOrder;
+};
+export type AppriseNotificationsResponse = {
+    /** Whether to receive Apprise notifications for album invites */
+    albumInvite: boolean;
+    /** Whether to receive Apprise notifications for album updates */
+    albumUpdate: boolean;
+    /** Whether Apprise notifications are enabled */
+    enabled: boolean;
+    /** Tag to notify in that configuration */
+    tag: string;
+    /** Apprise URLs to notify */
+    urls: string[];
+    /** Whether to notify through the Apprise configuration set by the administrator instead of the URLs */
+    useServerConfig: boolean;
 };
 export type CastResponse = {
     /** Whether Google Cast is enabled */
@@ -1099,6 +1295,7 @@ export type TagsResponse = {
 };
 export type UserPreferencesResponseDto = {
     albums: AlbumsResponse;
+    appriseNotifications: AppriseNotificationsResponse;
     cast: CastResponse;
     download: DownloadResponse;
     emailNotifications: EmailNotificationsResponse;
@@ -1113,6 +1310,20 @@ export type UserPreferencesResponseDto = {
 };
 export type AlbumsUpdate = {
     defaultAssetOrder?: AssetOrder;
+};
+export type AppriseNotificationsUpdate = {
+    /** Whether to receive Apprise notifications for album invites */
+    albumInvite?: boolean;
+    /** Whether to receive Apprise notifications for album updates */
+    albumUpdate?: boolean;
+    /** Whether Apprise notifications are enabled */
+    enabled?: boolean;
+    /** Tag to notify in that configuration */
+    tag?: string;
+    /** Apprise URLs to notify */
+    urls?: string[];
+    /** Whether to notify through the Apprise configuration set by the administrator instead of the URLs */
+    useServerConfig?: boolean;
 };
 export type AvatarUpdate = {
     color?: UserAvatarColor;
@@ -1190,6 +1401,7 @@ export type TagsUpdate = {
 };
 export type UserPreferencesUpdateDto = {
     albums?: AlbumsUpdate;
+    appriseNotifications?: AppriseNotificationsUpdate;
     avatar?: AvatarUpdate;
     cast?: CastUpdate;
     download?: DownloadUpdate;
@@ -1211,9 +1423,9 @@ export type SessionResponseDto = {
     /** Is current session */
     current: boolean;
     /** Device OS */
-    deviceOS: string;
+    deviceOS: string | null;
     /** Device type */
-    deviceType: string;
+    deviceType: string | null;
     /** Expiration date */
     expiresAt?: string;
     /** Session ID */
@@ -1260,11 +1472,12 @@ export type AlbumResponseDto = {
     albumUsers: AlbumUserResponseDto[];
     /** Number of assets */
     assetCount: number;
+    /** Only returned when retrieving a single album. Use the album contributions endpoint instead. */
     contributorCounts?: ContributorCountResponseDto[];
     /** Creation date */
     createdAt: string;
     /** Album description */
-    description: string;
+    description: string | null;
     /** UTC representation of (local) end date (latest asset) */
     endDate?: string;
     /** Has shared link */
@@ -1273,6 +1486,8 @@ export type AlbumResponseDto = {
     id: string;
     /** Activity feed enabled */
     isActivityEnabled: boolean;
+    /** Is album pinned */
+    isPinned: boolean;
     /** Last modified asset timestamp */
     lastModifiedAssetTimestamp?: string;
     order?: AssetOrder;
@@ -1356,6 +1571,8 @@ export type UpdateAlbumDto = {
     description?: string | null;
     /** Enable activity feed */
     isActivityEnabled?: boolean;
+    /** Is album pinned */
+    isPinned?: boolean;
     order?: AssetOrder;
 };
 export type BulkIdsDto = {
@@ -1370,6 +1587,12 @@ export type BulkIdResponseDto = {
     /** Whether operation succeeded */
     success: boolean;
 };
+export type AlbumContributionResponseDto = {
+    /** Number of assets the user added to the album */
+    assetCount: number;
+    /** User ID */
+    userId: string;
+};
 export type MapMarkerResponseDto = {
     /** City name */
     city: string | null;
@@ -1383,6 +1606,213 @@ export type MapMarkerResponseDto = {
     lon: number;
     /** State/Province name */
     state: string | null;
+};
+export type ExifResponseDto = {
+    /** City name */
+    city?: string | null;
+    /** Country name */
+    country?: string | null;
+    /** Original date/time */
+    dateTimeOriginal?: string | null;
+    /** Image description */
+    description?: string | null;
+    /** Image height in pixels */
+    exifImageHeight?: number | null;
+    /** Image width in pixels */
+    exifImageWidth?: number | null;
+    /** Exposure time */
+    exposureTime?: string | null;
+    /** F-number (aperture) */
+    fNumber?: number | null;
+    /** File size in bytes */
+    fileSizeInByte?: number | null;
+    /** Focal length in mm */
+    focalLength?: number | null;
+    /** ISO sensitivity */
+    iso?: number | null;
+    /** GPS latitude */
+    latitude?: number | null;
+    /** Lens model */
+    lensModel?: string | null;
+    /** GPS longitude */
+    longitude?: number | null;
+    /** Camera make */
+    make?: string | null;
+    /** Camera model */
+    model?: string | null;
+    /** Modification date/time */
+    modifyDate?: string | null;
+    /** Image orientation */
+    orientation?: string | null;
+    /** Projection type */
+    projectionType?: string | null;
+    /** Rating */
+    rating?: number | null;
+    /** State/province name */
+    state?: string | null;
+    /** Time zone */
+    timeZone?: string | null;
+};
+export type PersonOtherResponseDto = {
+    birthDate: string | null;
+    name: string | null;
+    role: PersonUserRole;
+    sharedById: string;
+};
+export type ScopedPrimaryProfile = {
+    id: string;
+    spaceId?: string;
+    "type": Type;
+};
+export type PeopleUserResponseDto = {
+    avatarColor: UserAvatarColor;
+    /** User email */
+    email: string;
+    /** User ID */
+    id: string;
+    /** User name */
+    name: string | null;
+    /** Profile change date */
+    profileChangedAt: string;
+    /** Profile image path */
+    profileImagePath: string | null;
+    /** Access role */
+    role: PersonUserRole;
+};
+export type PersonResponseDto = {
+    /** Person date of birth */
+    birthDate: string | null;
+    /** Person color (hex) */
+    color?: string;
+    /** Scoped identity filter token */
+    filterId?: string;
+    /** Person ID */
+    id: string;
+    /** Is favorite */
+    isFavorite?: boolean;
+    /** Is hidden */
+    isHidden: boolean;
+    /** Person name */
+    name: string | null;
+    /** Accessible asset count for this grouped person */
+    numberOfAssets?: number;
+    otherPeople: PersonOtherResponseDto[];
+    /** Accessible profile used for navigation */
+    primaryProfile?: ScopedPrimaryProfile;
+    /** Users that gave the current user access to this person */
+    sharedBy: PeopleUserResponseDto[];
+    /** Users the current user gave access to this person */
+    sharedWith: PeopleUserResponseDto[];
+    /** Space person ID when viewed through a shared space */
+    spacePersonId?: string;
+    /** Pet species (e.g. dog, cat) */
+    species?: string | null;
+    /** Thumbnail path */
+    thumbnailPath: string | null;
+    /** Entity type (person or pet) */
+    "type"?: string;
+    /** Last update date */
+    updatedAt?: string;
+};
+export type AssetStackResponseDto = {
+    /** Number of assets in stack */
+    assetCount: number;
+    /** Stack ID */
+    id: string;
+    /** Primary asset ID */
+    primaryAssetId: string;
+};
+export type TagResponseDto = {
+    /** Tag color (hex) */
+    color?: string;
+    /** Creation date */
+    createdAt: string;
+    /** Tag ID */
+    id: string;
+    /** Tag name */
+    name: string;
+    /** ID of the user who owns the tag. Set by GET /tags, which also lists tags on assets shared with the caller through a space, so two tags can share a name (#915). Absent on other endpoints and on older servers. */
+    ownerId?: string;
+    /** Parent tag ID */
+    parentId?: string;
+    /** Last update date */
+    updatedAt: string;
+    /** Tag value (full path) */
+    value: string;
+};
+export type AssetResponseDto = {
+    /** Whether the caller may edit this asset (owner, or Owner/Editor of a space whose member owns it). Present only on single-asset reads; absent from list responses, where resolving it per asset would be an N+1 access check. */
+    canEdit?: boolean;
+    /** Base64 encoded SHA1 hash */
+    checksum: string;
+    /** The UTC timestamp when the asset was originally uploaded to Immich. */
+    createdAt: string;
+    /** Duplicate group ID */
+    duplicateId?: string | null;
+    /** Video/gif duration in milliseconds (null for static images) */
+    duration: number | null;
+    exifInfo?: ExifResponseDto;
+    /** The actual UTC timestamp when the file was created/captured, preserving timezone information. This is the authoritative timestamp for chronological sorting within timeline groups. Combined with timezone data, this can be used to determine the exact moment the photo was taken. */
+    fileCreatedAt: string;
+    /** The UTC timestamp when the file was last modified on the filesystem. This reflects the last time the physical file was changed, which may be different from when the photo was originally taken. */
+    fileModifiedAt: string;
+    /** Whether asset has metadata */
+    hasMetadata: boolean;
+    /** Asset height */
+    height: number | null;
+    /** Asset ID */
+    id: string;
+    /** Is archived */
+    isArchived: boolean;
+    /** Is edited */
+    isEdited: boolean;
+    /** Is favorite */
+    isFavorite: boolean;
+    /** Is offline */
+    isOffline: boolean;
+    /** Is trashed */
+    isTrashed: boolean;
+    /** Library ID */
+    libraryId?: string | null;
+    /** Live photo video ID */
+    livePhotoVideoId?: string | null;
+    /** The local date and time when the photo/video was taken, derived from EXIF metadata. This represents the photographer's local time regardless of timezone, stored as a timezone-agnostic timestamp. Used for timeline grouping by "local" days and months. */
+    localDateTime: string;
+    /** Original file name */
+    originalFileName: string;
+    /** Original MIME type */
+    originalMimeType?: string;
+    /** Original file path */
+    originalPath: string;
+    owner?: UserResponseDto;
+    /** Owner user ID */
+    ownerId: string;
+    people?: PersonResponseDto[];
+    /** Resolved space ID (when server auto-detects space context) */
+    resolvedSpaceId?: string;
+    /** Whether the viewer offers Spatial Scene for this photo: it has a depth map and the admin offers it on every photo, or the photo counts as suitable. Present only on single-asset reads. */
+    spatialScene?: boolean;
+    /** The per-photo choice behind spatialScene: true offered and false not offered whatever the automatic choice says, null for the automatic choice. Present only on single-asset reads while Spatial Scene is enabled. */
+    spatialSceneChoice?: boolean | null;
+    /** When the depth map was made. A client adds it to the depth map URL, so a map made again (another model, a refresh) is not served from its cache. Present only on single-asset reads of a photo with a depth map while Spatial Scene is enabled. */
+    spatialSceneDepthMapCreatedAt?: string;
+    stack?: AssetStackResponseDto | null;
+    tags?: TagResponseDto[];
+    /** Thumbhash for thumbnail generation (base64) also used as the c query param for thumbnail cache busting. */
+    thumbhash: string | null;
+    "type": AssetTypeEnum;
+    /** The UTC timestamp when the asset record was last updated in the database. This is automatically maintained by the database and reflects when any field in the asset was last modified. */
+    updatedAt: string;
+    visibility: AssetVisibility;
+    /** Asset width */
+    width: number | null;
+};
+export type StackResponseDto = {
+    assets: AssetResponseDto[];
+    /** Stack ID */
+    id: string;
+    /** Primary asset ID */
+    primaryAssetId: string;
 };
 export type UpdateAlbumUserDto = {
     role: AlbumUserRole;
@@ -1459,6 +1889,29 @@ export type AssetBulkDeleteDto = {
     /** IDs to process */
     ids: string[];
 };
+export type AssetBulkUpdateDto = {
+    /** Original date and time */
+    dateTimeOriginal?: string;
+    /** Relative time offset in minutes */
+    dateTimeRelative?: number;
+    /** Asset description */
+    description?: string | null;
+    /** Duplicate ID */
+    duplicateId?: string | null;
+    /** Asset IDs to update */
+    ids: string[];
+    /** Mark as favorite. Deprecated: use PUT /assets/favorites instead (favorites are per-user). */
+    isFavorite?: boolean;
+    /** Latitude coordinate */
+    latitude?: number;
+    /** Longitude coordinate */
+    longitude?: number;
+    /** Rating in range [1-5] (starred), -1 (rejected), or null (unrated) */
+    rating?: number | null;
+    /** Time zone (IANA timezone) */
+    timeZone?: string;
+    visibility?: AssetVisibility;
+};
 export type AssetMetadataUpsertItemDto = {
     /** Metadata key */
     key: string;
@@ -1492,29 +1945,6 @@ export type AssetMediaResponseDto = {
     /** Asset media ID */
     id: string;
     status: AssetMediaStatus;
-};
-export type AssetBulkUpdateDto = {
-    /** Original date and time */
-    dateTimeOriginal?: string;
-    /** Relative time offset in minutes */
-    dateTimeRelative?: number;
-    /** Asset description */
-    description?: string;
-    /** Duplicate ID */
-    duplicateId?: string | null;
-    /** Asset IDs to update */
-    ids: string[];
-    /** Mark as favorite. Deprecated: use PUT /assets/favorites instead (favorites are per-user). */
-    isFavorite?: boolean;
-    /** Latitude coordinate */
-    latitude?: number;
-    /** Longitude coordinate */
-    longitude?: number;
-    /** Rating in range [1-5] (starred), -1 (rejected), or null (unrated) */
-    rating?: number | null;
-    /** Time zone (IANA timezone) */
-    timeZone?: string;
-    visibility?: AssetVisibility;
 };
 export type AssetBulkUploadCheckItem = {
     /** Base64 or hex encoded SHA1 hash */
@@ -1611,205 +2041,25 @@ export type AssetMetadataBulkResponseDto = {
         [key: string]: any;
     };
 };
-export type ExifResponseDto = {
-    /** City name */
-    city?: string | null;
-    /** Country name */
-    country?: string | null;
-    /** Original date/time */
-    dateTimeOriginal?: string | null;
-    /** Image description */
-    description?: string | null;
-    /** Image height in pixels */
-    exifImageHeight?: number | null;
-    /** Image width in pixels */
-    exifImageWidth?: number | null;
-    /** Exposure time */
-    exposureTime?: string | null;
-    /** F-number (aperture) */
-    fNumber?: number | null;
-    /** File size in bytes */
-    fileSizeInByte?: number | null;
-    /** Focal length in mm */
-    focalLength?: number | null;
-    /** ISO sensitivity */
-    iso?: number | null;
-    /** GPS latitude */
-    latitude?: number | null;
-    /** Lens model */
-    lensModel?: string | null;
-    /** GPS longitude */
-    longitude?: number | null;
-    /** Camera make */
-    make?: string | null;
-    /** Camera model */
-    model?: string | null;
-    /** Modification date/time */
-    modifyDate?: string | null;
-    /** Image orientation */
-    orientation?: string | null;
-    /** Projection type */
-    projectionType?: string | null;
-    /** Rating */
-    rating?: number | null;
-    /** State/province name */
-    state?: string | null;
-    /** Time zone */
-    timeZone?: string | null;
+export type AssetSpacesDto = {
+    /** Asset IDs */
+    assetIds: string[];
 };
-export type PersonOtherResponseDto = {
-    birthDate: string | null;
-    name: string;
-    role: PersonUserRole;
-    sharedById: string;
-};
-export type ScopedPrimaryProfile = {
-    id: string;
-    spaceId?: string;
-    "type": Type;
-};
-export type PeopleUserResponseDto = {
-    avatarColor: UserAvatarColor;
-    /** User email */
-    email: string;
-    /** User ID */
-    id: string;
-    /** User name */
-    name: string;
-    /** Profile change date */
-    profileChangedAt: string;
-    /** Profile image path */
-    profileImagePath: string;
-    /** Access role */
-    role: PersonUserRole;
-};
-export type PersonResponseDto = {
-    /** Person date of birth */
-    birthDate: string | null;
-    /** Person color (hex) */
-    color?: string;
-    /** Scoped identity filter token */
-    filterId?: string;
-    /** Person ID */
-    id: string;
-    /** Is favorite */
-    isFavorite?: boolean;
-    /** Is hidden */
-    isHidden: boolean;
-    /** Person name */
-    name: string;
-    /** Accessible asset count for this grouped person */
-    numberOfAssets?: number;
-    otherPeople: PersonOtherResponseDto[];
-    /** Accessible profile used for navigation */
-    primaryProfile?: ScopedPrimaryProfile;
-    /** Users that gave the current user access to this person */
-    sharedBy: PeopleUserResponseDto[];
-    /** Users the current user gave access to this person */
-    sharedWith: PeopleUserResponseDto[];
-    /** Space person ID when viewed through a shared space */
-    spacePersonId?: string;
-    /** Pet species (e.g. dog, cat) */
-    species?: string | null;
-    /** Thumbnail path */
-    thumbnailPath: string;
-    /** Entity type (person or pet) */
-    "type"?: string;
-    /** Last update date */
-    updatedAt?: string;
-};
-export type AssetStackResponseDto = {
-    /** Number of assets in stack */
-    assetCount: number;
-    /** Stack ID */
-    id: string;
-    /** Primary asset ID */
-    primaryAssetId: string;
-};
-export type TagResponseDto = {
-    /** Tag color (hex) */
-    color?: string;
-    /** Creation date */
-    createdAt: string;
-    /** Tag ID */
-    id: string;
-    /** Tag name */
-    name: string;
-    /** Parent tag ID */
-    parentId?: string;
-    /** Last update date */
-    updatedAt: string;
-    /** Tag value (full path) */
-    value: string;
-};
-export type AssetResponseDto = {
-    /** Whether the caller may edit this asset (owner, or Owner/Editor of a space whose member owns it). Present only on single-asset reads; absent from list responses, where resolving it per asset would be an N+1 access check. */
-    canEdit?: boolean;
-    /** Base64 encoded SHA1 hash */
-    checksum: string;
-    /** The UTC timestamp when the asset was originally uploaded to Immich. */
-    createdAt: string;
-    /** Duplicate group ID */
-    duplicateId?: string | null;
-    /** Video/gif duration in milliseconds (null for static images) */
-    duration: number | null;
-    exifInfo?: ExifResponseDto;
-    /** The actual UTC timestamp when the file was created/captured, preserving timezone information. This is the authoritative timestamp for chronological sorting within timeline groups. Combined with timezone data, this can be used to determine the exact moment the photo was taken. */
-    fileCreatedAt: string;
-    /** The UTC timestamp when the file was last modified on the filesystem. This reflects the last time the physical file was changed, which may be different from when the photo was originally taken. */
-    fileModifiedAt: string;
-    /** Whether asset has metadata */
-    hasMetadata: boolean;
-    /** Asset height */
-    height: number | null;
+export type AssetSpacesItemDto = {
     /** Asset ID */
-    id: string;
-    /** Is archived */
-    isArchived: boolean;
-    /** Is edited */
-    isEdited: boolean;
-    /** Is favorite */
-    isFavorite: boolean;
-    /** Is offline */
-    isOffline: boolean;
-    /** Is trashed */
-    isTrashed: boolean;
-    /** Library ID */
-    libraryId?: string | null;
-    /** Live photo video ID */
-    livePhotoVideoId?: string | null;
-    /** The local date and time when the photo/video was taken, derived from EXIF metadata. This represents the photographer's local time regardless of timezone, stored as a timezone-agnostic timestamp. Used for timeline grouping by "local" days and months. */
-    localDateTime: string;
-    /** Original file name */
-    originalFileName: string;
-    /** Original MIME type */
-    originalMimeType?: string;
-    /** Original file path */
-    originalPath: string;
-    owner?: UserResponseDto;
-    /** Owner user ID */
-    ownerId: string;
-    people?: PersonResponseDto[];
-    /** Is resized */
-    resized?: boolean;
-    /** Resolved space ID (when server auto-detects space context) */
-    resolvedSpaceId?: string;
-    stack?: (AssetStackResponseDto) | null;
-    tags?: TagResponseDto[];
-    /** Thumbhash for thumbnail generation (base64) also used as the c query param for thumbnail cache busting. */
-    thumbhash: string | null;
-    "type": AssetTypeEnum;
-    /** The UTC timestamp when the asset record was last updated in the database. This is automatically maintained by the database and reflects when any field in the asset was last modified. */
-    updatedAt: string;
-    visibility: AssetVisibility;
-    /** Asset width */
-    width: number | null;
+    assetId: string;
+    /** IDs of the caller's spaces that show the asset */
+    spaceIds: string[];
+};
+export type AssetSpacesResponseDto = {
+    /** The requested assets that at least one of the caller's spaces shows */
+    assets: AssetSpacesItemDto[];
 };
 export type UpdateAssetDto = {
     /** Original date and time */
     dateTimeOriginal?: string;
     /** Asset description */
-    description?: string;
+    description?: string | null;
     /** Mark as favorite. Deprecated: use PUT /assets/favorites instead (favorites are per-user). */
     isFavorite?: boolean;
     /** Latitude coordinate */
@@ -1921,6 +2171,10 @@ export type AssetOcrResponseDto = {
     /** Normalized y coordinate of box corner 4 (0-1) */
     y4: number;
 };
+export type SpatialSceneOfferDto = {
+    /** true offers Spatial Scene on this photo and false stops offering it, whatever the automatic choice says; null returns the photo to the automatic choice */
+    offered: boolean | null;
+};
 export type AssetVideoTrimResponseDto = {
     /** End of the kept part, in seconds from the start of the original video */
     endTime: number;
@@ -1939,7 +2193,7 @@ export type SignUpDto = {
     /** User email */
     email: string;
     /** User name */
-    name: string;
+    name: string | null;
     /** User password */
     password: string;
 };
@@ -1951,11 +2205,19 @@ export type ChangePasswordDto = {
     /** Current password */
     password: string;
 };
-export type LoginCredentialDto = {
-    /** User email */
-    email: string;
-    /** User password */
-    password: string;
+export type AuthCodeCreateDto = {
+    /** PKCE code challenge (S256, base64url) */
+    codeChallenge: string;
+};
+export type AuthCodeResponseDto = {
+    /** One-time code */
+    code: string;
+};
+export type AuthCodeExchangeDto = {
+    /** One-time code */
+    code: string;
+    /** PKCE code verifier (base64url) */
+    codeVerifier: string;
 };
 export type LoginResponseDto = {
     /** Access token */
@@ -1965,15 +2227,21 @@ export type LoginResponseDto = {
     /** Is onboarded */
     isOnboarded: boolean;
     /** User name */
-    name: string;
+    name: string | null;
     /** Profile image path */
-    profileImagePath: string;
+    profileImagePath: string | null;
     /** Should change password */
     shouldChangePassword: boolean;
     /** User email */
     userEmail: string;
     /** User ID */
     userId: string;
+};
+export type LoginCredentialDto = {
+    /** User email */
+    email: string;
+    /** User password */
+    password: string;
 };
 export type LogoutResponseDto = {
     /** Redirect URI */
@@ -1984,25 +2252,25 @@ export type LogoutResponseDto = {
 export type PinCodeResetDto = {
     /** User password (required if PIN code is not provided) */
     password?: string;
-    /** New PIN code (4-6 digits) */
+    /** New PIN code (6 digits) */
     pinCode?: string;
 };
 export type PinCodeSetupDto = {
-    /** PIN code (4-6 digits) */
+    /** PIN code (6 digits) */
     pinCode: string;
 };
 export type PinCodeChangeDto = {
-    /** New PIN code (4-6 digits) */
+    /** New PIN code (6 digits) */
     newPinCode: string;
     /** User password (required if PIN code is not provided) */
     password?: string;
-    /** New PIN code (4-6 digits) */
+    /** New PIN code (6 digits) */
     pinCode?: string;
 };
 export type SessionUnlockDto = {
     /** User password (required if PIN code is not provided) */
     password?: string;
-    /** New PIN code (4-6 digits) */
+    /** New PIN code (6 digits) */
     pinCode?: string;
 };
 export type AuthStatusResponseDto = {
@@ -2020,6 +2288,92 @@ export type AuthStatusResponseDto = {
 export type ValidateAccessTokenResponseDto = {
     /** Authentication status */
     authStatus: boolean;
+};
+export type CleanupCalendarDayDto = {
+    assetCount: number;
+    monthDay: number;
+    reviewedAt: string | null;
+};
+export type CleanupCalendarResponseDto = {
+    days: CleanupCalendarDayDto[];
+    daysReviewed: number;
+    streak: number;
+};
+export type CleanupCommitDto = {
+    /** Calendar date as month*100+day, e.g. 923 */
+    completeMonthDay?: number;
+    favoriteIds?: string[];
+    keepIds?: string[];
+    queue: CleanupQueue;
+    trashIds?: string[];
+};
+export type CleanupSkippedDto = {
+    id: string;
+    reason: CleanupSkipReason;
+};
+export type CleanupCommitResponseDto = {
+    favorited: number;
+    kept: number;
+    skipped: CleanupSkippedDto[];
+    trashed: string[];
+};
+export type CleanupDecisionDeleteDto = {
+    assetIds: string[];
+    queue: CleanupQueue;
+};
+export type CleanupInSpacesDto = {
+    assetIds: string[];
+};
+export type CleanupInSpacesResponseDto = {
+    assetIds: string[];
+    externalAssetIds: string[];
+};
+export type CleanupAssetDto = {
+    city: string | null;
+    duration: number | null;
+    fileSize: number;
+    height: number | null;
+    id: string;
+    inAlbum: boolean;
+    isFavorite: boolean;
+    kept: boolean;
+    localDateTime: string;
+    originalFileName: string;
+    reason?: CleanupBlurReason;
+    sharpness?: number | null;
+    thumbhash: string | null;
+    "type": AssetTypeEnum;
+    width: number | null;
+};
+export type CleanupBurstGroupDto = {
+    assets: CleanupAssetDto[];
+    groupId: string;
+    source: CleanupBurstSource;
+    suggestedKeepId: string;
+};
+export type CleanupQueuePageDto = {
+    groups: CleanupBurstGroupDto[];
+    items: CleanupAssetDto[];
+    nextCursor: string | null;
+};
+export type CleanupCountResponseDto = {
+    analysedPercent?: number;
+    bytes: number;
+    count: number;
+};
+export type CleanupRewindYearDto = {
+    count: number;
+    year: number;
+};
+export type CleanupRewindYearsResponseDto = {
+    years: CleanupRewindYearDto[];
+};
+export type CleanupRewindAssetsResponseDto = {
+    assets: CleanupAssetDto[];
+};
+export type CleanupTrashResponseDto = {
+    bytes: number;
+    count: number;
 };
 export type UserConfigFFmpegRealtimeDto = {
     /** Enable real-time HLS transcoding (alpha) */
@@ -2079,11 +2433,29 @@ export type UserConfigMapDto = {
     /** Light map style URL */
     lightStyle: string;
 };
+export type UserConfigAppriseDto = {
+    /** Whether Apprise notifications are enabled */
+    enabled: boolean;
+};
+export type UserConfigSmtpDto = {
+    /** Whether SMTP email notifications are enabled */
+    enabled: boolean;
+};
+export type UserConfigNotificationsDto = {
+    apprise: UserConfigAppriseDto;
+    smtp: UserConfigSmtpDto;
+};
 export type UserConfigOAuthDto = {
+    /** Account management URL */
+    accountManagementUrl?: string;
     /** Auto launch */
     autoLaunch: boolean;
     /** Button text */
     buttonText: string;
+    /** Enabled */
+    enabled: boolean;
+};
+export type UserConfigPasskeyDto = {
     /** Enabled */
     enabled: boolean;
 };
@@ -2103,10 +2475,6 @@ export type UserConfigServerDto = {
     /** Public users */
     publicUsers: boolean;
 };
-export type UserConfigThemeDto = {
-    /** Custom CSS for theming */
-    customCss: string;
-};
 export type UserConfigTrashDto = {
     /** Days */
     days: number;
@@ -2122,11 +2490,12 @@ export type UserConfigDto = {
     image: UserConfigImageDto;
     machineLearning: UserConfigMachineLearningDto;
     map: UserConfigMapDto;
+    notifications: UserConfigNotificationsDto;
     oauth: UserConfigOAuthDto;
+    passkey: UserConfigPasskeyDto;
     passwordLogin: UserConfigPasswordLoginDto;
     reverseGeocoding: UserConfigReverseGeocodingDto;
     server: UserConfigServerDto;
-    theme: UserConfigThemeDto;
     trash: UserConfigTrashDto;
     user: UserConfigUserDto;
 };
@@ -2196,7 +2565,7 @@ export type AssetFaceResponseDto = {
     imageHeight: number;
     /** Image width in pixels */
     imageWidth: number;
-    person: (PersonResponseDto) | null;
+    person: PersonResponseDto | null;
     sourceType?: SourceType;
 };
 export type AssetFaceCreateDto = {
@@ -2219,6 +2588,36 @@ export type AssetFaceCreateDto = {
     /** Face bounding box Y coordinate */
     y: number;
 };
+export type VideoFaceMergeDto = {
+    /** Faces of one video to combine into one; faces not sampled from the video are left as they are */
+    faceIds: string[];
+};
+export type VideoFaceSightingBoxDto = {
+    /** Left edge, as a fraction of the frame width */
+    x1: number;
+    /** Right edge, as a fraction of the frame width */
+    x2: number;
+    /** Top edge, as a fraction of the frame height */
+    y1: number;
+    /** Bottom edge, as a fraction of the frame height */
+    y2: number;
+};
+export type VideoFaceSightingDto = {
+    /** Where the face was in the frame at that moment */
+    box: VideoFaceSightingBoxDto;
+    /** Whether this is the best view, the one the face crop is cut from */
+    isBest: boolean;
+    /** Detector confidence for this sighting */
+    score: number;
+    /** When the face was seen, in seconds on the player's timeline: from the trim start for a trimmed video */
+    time: number;
+};
+export type VideoFaceMergeResponseDto = {
+    /** The face that was kept: the one with the most sightings */
+    faceId: string;
+    /** Its sightings, now including those of the merged faces */
+    sightings: VideoFaceSightingDto[];
+};
 export type AssetFaceDeleteDto = {
     /** Force delete even if person has other faces */
     force: boolean;
@@ -2226,6 +2625,22 @@ export type AssetFaceDeleteDto = {
 export type FaceDto = {
     /** Face ID */
     id: string;
+};
+export type VideoFaceSightingsResponseDto = {
+    /** Every sighting inside the current trim, in time order; empty for a face not sampled from a video */
+    sightings: VideoFaceSightingDto[];
+};
+export type VideoFaceSightingMoveResponseDto = {
+    /** The sightings the face has left; empty when its last one moved and the face was deleted */
+    sightings: VideoFaceSightingDto[];
+    /** The sightings of the face the sighting moved into */
+    targetSightings: VideoFaceSightingDto[];
+};
+export type VideoFaceSightingSplitResponseDto = {
+    /** The new face the sighting moved to: unassigned, made by hand */
+    faceId: string;
+    /** The sightings the original face has left, as GET /faces/{id}/sightings lists them */
+    sightings: VideoFaceSightingDto[];
 };
 export type QueueStatisticsDto = {
     /** Number of active jobs */
@@ -2266,11 +2681,14 @@ export type QueuesResponseLegacyDto = {
     notifications: QueueResponseLegacyDto;
     ocr: QueueResponseLegacyDto;
     peopleBackfill: QueueResponseLegacyDto;
+    personCover: QueueResponseLegacyDto;
     petDetection: QueueResponseLegacyDto;
     petRecognition: QueueResponseLegacyDto;
+    qualityAnalysis: QueueResponseLegacyDto;
     search: QueueResponseLegacyDto;
     sidecar: QueueResponseLegacyDto;
     smartSearch: QueueResponseLegacyDto;
+    spatialScene: QueueResponseLegacyDto;
     storageBackendMigration: QueueResponseLegacyDto;
     storageTemplateMigration: QueueResponseLegacyDto;
     thumbnailGeneration: QueueResponseLegacyDto;
@@ -2432,6 +2850,12 @@ export type NotificationUpdateAllDto = {
     /** Date when notifications were read */
     readAt?: string | null;
 };
+export type AppriseTagsResponseDto = {
+    /** Whether the Apprise configuration set by the administrator can be used */
+    enabled: boolean;
+    /** Tags in that configuration */
+    tags: string[];
+};
 export type NotificationUpdateDto = {
     /** Date when notification was read */
     readAt?: string | null;
@@ -2469,11 +2893,11 @@ export type PartnerResponseDto = {
     /** Show in timeline */
     inTimeline?: boolean;
     /** User name */
-    name: string;
+    name: string | null;
     /** Profile change date */
     profileChangedAt: string;
     /** Profile image path */
-    profileImagePath: string;
+    profileImagePath: string | null;
 };
 export type PartnerCreateDto = {
     /** User ID to share with */
@@ -2482,6 +2906,47 @@ export type PartnerCreateDto = {
 export type PartnerUpdateDto = {
     /** Show partner assets in timeline */
     inTimeline: boolean;
+};
+export type PasskeyResponseDto = {
+    /** Creation date */
+    createdAt: string;
+    /** Passkey ID */
+    id: string;
+    /** Passkey name */
+    name: string | null;
+    /** Last update date */
+    updatedAt: string;
+    /** Last used date */
+    usedAt: string | null;
+};
+export type PasskeyAuthenticationFinishDto = {
+    /** Response returned by @simplewebauthn/browser's `startAuthentication()` */
+    response: {
+        /** Credential ID */
+        id: string;
+        response: {
+            /** User handle */
+            userHandle?: string;
+            [key: string]: any;
+        };
+        [key: string]: any;
+    };
+};
+export type PasskeyAuthenticationOptionsDto = {
+    [key: string]: any;
+};
+export type PasskeyRegistrationFinishDto = {
+    /** Passkey name */
+    name?: string;
+    /** Response returned by @simplewebauthn/browser's `startAuthentication()` */
+    response: any;
+};
+export type PasskeyRegistrationOptionsDto = {
+    [key: string]: any;
+};
+export type PasskeyUpdateDto = {
+    /** Passkey name */
+    name: string | null;
 };
 export type PeopleDeleteDto = {
     /** IDs to process */
@@ -2507,7 +2972,7 @@ export type PersonCreateDto = {
     /** Person visibility (hidden) */
     isHidden?: boolean;
     /** Person name */
-    name?: string;
+    name?: string | null;
 };
 export type PeopleUpdateItem = {
     /** Person date of birth */
@@ -2523,7 +2988,8 @@ export type PeopleUpdateItem = {
     /** Person visibility (hidden) */
     isHidden?: boolean;
     /** Person name */
-    name?: string;
+    name?: string | null;
+    "type"?: PersonType;
     /** Restrict the update to the person record of this User ID */
     userId?: string;
 };
@@ -2536,8 +3002,7 @@ export type ScopedPersonProfileRefDto = {
     id: string;
     /** Space ID for Space Person refs */
     spaceId?: string;
-    /** Scoped profile type */
-    "type": Type2;
+    "type": ScopedPersonProfileType;
 };
 export type DetachScopedPersonDto = {
     /** Scoped profile to detach */
@@ -2623,7 +3088,8 @@ export type PersonUpdateDto = {
     /** Person visibility (hidden) */
     isHidden?: boolean;
     /** Person name */
-    name?: string;
+    name?: string | null;
+    "type"?: PersonType;
     /** Restrict the update to the person record of this User ID */
     userId?: string;
 };
@@ -2648,6 +3114,8 @@ export type PersonFaceSuggestionResponseDto = {
     imageHeight: number;
     /** Image width in pixels */
     imageWidth: number;
+    /** When the frame the bounding box refers to was seen, in seconds on the player's timeline, for a face found by sampling a video; GET /faces/{id}/frame serves it. Null when that moment is outside the current trim; absent for a face whose bounding box refers to the asset's preview */
+    videoFrameTime?: number | null;
 };
 export type PersonFaceSuggestionPageResponseDto = {
     items: PersonFaceSuggestionResponseDto[];
@@ -2767,11 +3235,30 @@ export type PluginTemplateResponseDto = {
     /** Ui hints, for example "smart-album" */
     uiHints: string[];
 };
+export type PublicConfigFFmpegRealtimeDto = {
+    /** Enable real-time HLS transcoding (alpha) */
+    enabled: boolean;
+};
+export type PublicConfigFFmpegDto = {
+    realtime: PublicConfigFFmpegRealtimeDto;
+};
+export type PublicConfigMapDto = {
+    /** Dark map style URL */
+    darkStyle: string;
+    /** Enabled */
+    enabled: boolean;
+    /** Light map style URL */
+    lightStyle: string;
+};
 export type PublicConfigOAuthDto = {
     /** Auto launch */
     autoLaunch: boolean;
     /** Button text */
     buttonText: string;
+    /** Enabled */
+    enabled: boolean;
+};
+export type PublicConfigPasskeyDto = {
     /** Enabled */
     enabled: boolean;
 };
@@ -2783,15 +3270,13 @@ export type PublicConfigServerDto = {
     /** Login page message */
     loginPageMessage: string;
 };
-export type PublicConfigThemeDto = {
-    /** Custom CSS for theming */
-    customCss: string;
-};
 export type PublicConfigDto = {
+    ffmpeg: PublicConfigFFmpegDto;
+    map: PublicConfigMapDto;
     oauth: PublicConfigOAuthDto;
+    passkey: PublicConfigPasskeyDto;
     passwordLogin: PublicConfigPasswordLoginDto;
     server: PublicConfigServerDto;
-    theme: PublicConfigThemeDto;
 };
 export type QueueJobTypeCountsDto = {
     /** Number of sampled active jobs with this name */
@@ -3006,6 +3491,8 @@ export type SearchOrder = {
 export type MetadataSearchDto = {
     /** Filter by album IDs */
     albumIds?: string[];
+    /** Filter by aspect class: an asset matches when it is in any of them */
+    aspectClasses?: AssetAspectClass[];
     /** Filter by file checksum */
     checksum?: string;
     /** Filter by city name */
@@ -3041,6 +3528,7 @@ export type MetadataSearchDto = {
     lensModel?: string | null;
     /** Library ID to filter by */
     libraryId?: string | null;
+    libraryView?: LibraryView;
     /** Filter by camera make */
     make?: string | null;
     /** Filter by camera model */
@@ -3125,8 +3613,8 @@ export type SearchAssetResponseDto = {
     count: number;
     facets: SearchFacetResponseDto[];
     items: AssetResponseDto[];
-    /** Opaque cursor for the next page */
-    nextCursor?: string | null;
+    /** Cursor for the next page of results */
+    nextCursor: string | null;
     /** Next page token */
     nextPage: string | null;
     /** Total number of matching assets */
@@ -3135,6 +3623,188 @@ export type SearchAssetResponseDto = {
 export type SearchResponseDto = {
     albums: SearchAlbumResponseDto;
     assets: SearchAssetResponseDto;
+};
+export type SearchOptionsRequestDto = {
+    /** Scope to these albums (browse mode: at most one) */
+    albumIds?: string[];
+    /** Filter by city */
+    city?: string | null;
+    /** Filter by country */
+    country?: string | null;
+    /** Filter by description text */
+    description?: string;
+    /** What to compute: availability (the default, LIMIT 1 probes for the chip row) and/or option lists with counts. Ask for availability first, then fetch the lists in parallel */
+    dimensions?: SearchOptionsDimension[];
+    /** Filter by the caller's favorites */
+    isFavorite?: boolean;
+    /** Filter assets in at least one album */
+    isInAlbum?: boolean;
+    /** Filter assets not in any album */
+    isNotInAlbum?: boolean;
+    /** Search language code for `query` */
+    language?: string;
+    /** Filter by lens model */
+    lensModel?: string | null;
+    libraryView?: LibraryView;
+    /** Filter by camera make */
+    make?: string | null;
+    /** Filter by camera model */
+    model?: string | null;
+    /** Filter by OCR text content */
+    ocr?: string;
+    /** Filter by original file name */
+    originalFileName?: string;
+    /** Filter by asset owner (contributor). Narrows within the current scope; never widens it. */
+    ownerId?: string;
+    /** Filter by people: all of them (AND), both modes */
+    personIds?: string[];
+    /** Query mode: count over the smart-search results for this text */
+    query?: string;
+    /** Query mode: count over the smart-search results similar to this asset */
+    queryAssetId?: string;
+    /** Minimum star rating (>=), both modes; null for unrated */
+    rating?: number | null;
+    /** Scope to a shared space */
+    spaceId?: string;
+    /** Filter by shared space people: all of them (AND) */
+    spacePersonIds?: string[];
+    /** Filter by state/province */
+    state?: string | null;
+    /** Filter by tags: any of them in browse mode, all of them in query mode; null for untagged assets */
+    tagIds?: string[] | null;
+    /** Filter by taken date: on or after this local date and time (inclusive) */
+    takenAfter?: string;
+    /** Filter by taken date: before this local date and time (exclusive) */
+    takenBefore?: string;
+    /** Filter by asset type */
+    "type"?: AssetTypeEnum;
+    /** Filter by visibility. Unset: timeline + archive in browse mode, everything but locked in query mode */
+    visibility?: AssetVisibility;
+    /** Browse mode: include the partners shown in the timeline, as on /timeline/buckets */
+    withPartners?: boolean;
+    /** Include the shared spaces shown in the timeline */
+    withSharedSpaces?: boolean;
+    /** Browse mode: count only the primary asset of each stack, as on /timeline/buckets */
+    withStacked?: boolean;
+};
+export type SearchOptionsAvailabilityDto = {
+    /** Whether any asset matches every active filter */
+    hasAssets: boolean;
+    /** Whether any matching asset belongs to an album, ignoring the album filters */
+    hasAssetsInAlbum: boolean;
+    /** Whether any matching asset belongs to no album, ignoring the album filters */
+    hasAssetsNotInAlbum: boolean;
+    /** Whether the camera list would have a make, ignoring the camera filter */
+    hasCameras: boolean;
+    /** Whether any of the caller's favourites match, ignoring isFavorite */
+    hasFavorites: boolean;
+    /** Whether any image matches, ignoring the type filter */
+    hasImages: boolean;
+    /** Whether the people list would have a named person */
+    hasPeople: boolean;
+    /** Whether the place list would have a country, ignoring the place filter */
+    hasPlaces: boolean;
+    /** Whether any rated asset matches, ignoring the rating filter */
+    hasRatings: boolean;
+    /** Whether the tag list would have a tag */
+    hasTags: boolean;
+    /** Whether any video matches, ignoring the type filter */
+    hasVideos: boolean;
+};
+export type SearchOptionsModelDto = {
+    /** Matching assets taken with this model */
+    count: number;
+    /** Camera model */
+    model: string;
+};
+export type SearchOptionsMakeDto = {
+    /** Matching assets taken with this make */
+    count: number;
+    /** Camera make */
+    make: string;
+    /** Models of this make, most assets first */
+    models: SearchOptionsModelDto[];
+};
+export type SearchOptionsCityDto = {
+    /** City name */
+    city: string;
+    /** Matching assets in this city */
+    count: number;
+};
+export type SearchOptionsCountryDto = {
+    /** Cities of this country, most assets first */
+    cities: SearchOptionsCityDto[];
+    /** Matching assets in this country */
+    count: number;
+    /** Country name */
+    country: string;
+};
+export type SearchOptionsMediaTypeDto = {
+    /** Matching assets of this type */
+    count: number;
+    "type": AssetTypeEnum;
+};
+export type SearchOptionsPersonDto = {
+    /** Matching assets that show this person, with every active filter applied */
+    count: number;
+    /** The value to send in personIds (or spacePersonIds in a space scope): a person:/space-person: token when the scope shares people, else a bare id */
+    filterId: string;
+    /** Person ID, the same value as filterId */
+    id: string;
+    /** Whether this is a pet rather than a person (the People / Pets toggle); absent from older servers */
+    isPet?: boolean;
+    /** Whether this person is one of the active people filters */
+    isSelected: boolean;
+    /** Person name */
+    name: string;
+    /** Accessible profile used for thumbnails */
+    primaryProfile?: ScopedPrimaryProfile;
+};
+export type SearchOptionsRatingDto = {
+    /** Matching assets with exactly this rating */
+    count: number;
+    /** Star rating */
+    rating: number;
+};
+export type SearchOptionsTagDto = {
+    /** Matching assets with this tag (or a child tag), with the other filters applied (see tags) */
+    count: number;
+    /** Tag ID */
+    id: string;
+    /** Whether this tag is one of the active tag filters */
+    isSelected: boolean;
+    /** Tag value/name */
+    value: string;
+};
+export type TimeBucketsResponseDto = {
+    /** Number of assets in this time bucket */
+    count: number;
+    /** Time bucket identifier in YYYY-MM-DD format representing the start of the time period */
+    timeBucket: string;
+};
+export type SearchOptionsResponseDto = {
+    /** The chip row: whether each list has any option (as the list itself, ignoring its own filter) and the #910 flags */
+    availability?: SearchOptionsAvailabilityDto;
+    /** Camera makes and their models, ignoring the camera filter; most assets first */
+    cameraMakes?: SearchOptionsMakeDto[];
+    /** Countries and their cities, ignoring the place filter; most assets first */
+    countries?: SearchOptionsCountryDto[];
+    /** With people: whether unnamed people appear in the matching assets */
+    hasUnnamedPeople?: boolean;
+    /** Media types present, ignoring the type filter */
+    mediaTypes?: SearchOptionsMediaTypeDto[];
+    /** Named people in the matching assets, active people filters included; most assets first */
+    people?: SearchOptionsPersonDto[];
+    /** Ratings present, ignoring the rating filter */
+    ratings?: SearchOptionsRatingDto[];
+    /** True when served from the unfiltered cache after the library changed, while a refresh runs (at most 10 minutes old); a client may show it as is */
+    stale?: boolean;
+    /** Tags with the photos each would match. Browse (tags ANY): computed without the tag filter. Query (tags ALL): with it, so they co-occur with the selection. Untagged is ignored; most assets first */
+    tags?: SearchOptionsTagDto[];
+    /** Monthly buckets (local taken time), ignoring the taken-date filter; newest first */
+    timeBuckets?: TimeBucketsResponseDto[];
+    /** Matching assets with every active filter applied */
+    total?: number;
 };
 export type PlacesResponseDto = {
     /** Administrative level 1 name (state/province) */
@@ -3176,6 +3846,7 @@ export type RandomSearchDto = {
     lensModel?: string | null;
     /** Library ID to filter by */
     libraryId?: string | null;
+    libraryView?: LibraryView;
     /** Filter by camera make */
     make?: string | null;
     /** Filter by camera model */
@@ -3226,6 +3897,8 @@ export type RandomSearchDto = {
 export type SmartSearchDto = {
     /** Filter by album IDs */
     albumIds?: string[];
+    /** Filter by aspect class: an asset matches when it is in any of them */
+    aspectClasses?: AssetAspectClass[];
     /** Filter by city name */
     city?: string | null;
     /** Filter by country name */
@@ -3234,6 +3907,8 @@ export type SmartSearchDto = {
     createdAfter?: string;
     /** Filter by creation date (before) */
     createdBefore?: string;
+    /** Cursor for the next page of results */
+    cursor?: string;
     filter?: SearchFilter;
     /** Filter by encoded status */
     isEncoded?: boolean;
@@ -3253,6 +3928,7 @@ export type SmartSearchDto = {
     lensModel?: string | null;
     /** Library ID to filter by */
     libraryId?: string | null;
+    libraryView?: LibraryView;
     /** Filter by camera make */
     make?: string | null;
     /** Filter by camera model */
@@ -3307,6 +3983,8 @@ export type SmartSearchDto = {
 export type SmartSearchFacetsDto = {
     /** Filter by album IDs */
     albumIds?: string[];
+    /** Filter by aspect class: an asset matches when it is in any of them */
+    aspectClasses?: AssetAspectClass[];
     /** Filter by city name */
     city?: string | null;
     /** Filter by country name */
@@ -3359,13 +4037,9 @@ export type FilterSuggestionsTagDto = {
     /** Tag value/name */
     value: string;
 };
-export type TimeBucketsResponseDto = {
-    /** Number of assets in this time bucket */
-    count: number;
-    /** Time bucket identifier in YYYY-MM-DD format representing the start of the time period */
-    timeBucket: string;
-};
 export type SmartSearchFacetsResponseDto = {
+    /** Aspect classes present in the filtered set, ignoring aspectClasses */
+    aspectClasses?: AssetAspectClass[];
     /** Available camera makes */
     cameraMakes: string[];
     /** Available camera models for the current smart-search make scope */
@@ -3425,6 +4099,7 @@ export type StatisticsSearchDto = {
     lensModel?: string | null;
     /** Library ID to filter by */
     libraryId?: string | null;
+    libraryView?: LibraryView;
     /** Filter by camera make */
     make?: string | null;
     /** Filter by camera model */
@@ -3467,6 +4142,8 @@ export type SearchStatisticsResponseDto = {
     total: number;
 };
 export type FilterSuggestionsResponseDto = {
+    /** Aspect classes present in the filtered set, ignoring aspectClasses */
+    aspectClasses?: AssetAspectClass[];
     /** Available camera makes */
     cameraMakes: string[];
     /** Available countries */
@@ -3581,6 +4258,8 @@ export type ServerConfigDto = {
 export type ServerFeaturesDto = {
     /** Whether config file is available */
     configFile: boolean;
+    /** Whether videos may have a Data Saver copy at /assets/{id}/video/data-saver. Absent on older servers. */
+    dataSaverVideo?: boolean;
     /** Whether duplicate detection is enabled */
     duplicateDetection: boolean;
     /** Whether email notifications are enabled */
@@ -3603,18 +4282,28 @@ export type ServerFeaturesDto = {
     passwordLogin: boolean;
     /** Whether the people face statistics UI is enabled */
     peopleStatistics: boolean;
+    /** Whether POST /assets/raw exists, which takes the bare file as the request body. Absent on older servers. */
+    rawUpload?: boolean;
     /** Whether real-time transcoding is enabled */
     realtimeTranscoding: boolean;
     /** Whether reverse geocoding is enabled */
     reverseGeocoding: boolean;
+    /** Whether the server is running on the S3 storage backend */
+    s3Storage: boolean;
     /** Whether search is enabled */
     search: boolean;
+    /** Whether a favourites browse (isFavorite=true) may combine withSharedSpaces/withPartners with an unset visibility: own favourites incl. archived, plus partners and member spaces in timeline visibility. Absent on older servers. */
+    searchFavoritesAcrossSpaces?: boolean;
+    /** Whether POST /search/options exists. Absent on older servers. */
+    searchOptions?: boolean;
     /** Whether sidecar files are supported */
     sidecar: boolean;
     /** Whether smart search is enabled */
     smartSearch: boolean;
     /** Whether smart search has an active relevance cutoff (clip.maxDistance) */
     smartSearchHasCutoff: boolean;
+    /** Whether Spatial Scene is enabled, so single-asset reads may set spatialScene. Absent on older servers. */
+    spatialScene?: boolean;
     /** Sync stream request types this server accepts. Absent on servers that predate capability signalling; clients fall back to version-based gating. */
     syncRequestTypes?: string[];
     /** Whether trash feature is enabled */
@@ -3690,6 +4379,8 @@ export type ServerStorageResponseDto = {
     diskUseRaw: number;
 };
 export type ServerVersionResponseDto = {
+    /** Highest feature level supported by the server, which increments independently of the release version */
+    featureLevel: number;
     /** Major version number */
     major: number;
     /** Minor version number */
@@ -3715,9 +4406,9 @@ export type ServerVersionHistoryResponseDto = {
 };
 export type SessionCreateDto = {
     /** Device OS */
-    deviceOS?: string;
+    deviceOS?: string | null;
     /** Device type */
-    deviceType?: string;
+    deviceType?: string | null;
     /** Session duration in seconds */
     duration?: number;
 };
@@ -3729,9 +4420,9 @@ export type SessionCreateResponseDto = {
     /** Is current session */
     current: boolean;
     /** Device OS */
-    deviceOS: string;
+    deviceOS: string | null;
     /** Device type */
-    deviceType: string;
+    deviceType: string | null;
     /** Expiration date */
     expiresAt?: string;
     /** Session ID */
@@ -3835,6 +4526,20 @@ export type SharedSpaceLinkedLibraryDto = {
     libraryId: string;
     libraryName: string;
 };
+export type SharedSpaceMemberManagementDto = {
+    /** Whether the current user can add members */
+    canAddMembers: boolean;
+    /** Whether the current user can change member roles */
+    canChangeRoles: boolean;
+    /** Space setting for editors adding members (null follows the server) */
+    editorsCanAddMembers: boolean | null;
+    /** Space setting for editors changing roles (null follows the server) */
+    editorsCanChangeRoles: boolean | null;
+    /** Server default for editors adding members */
+    serverEditorsCanAddMembers: boolean;
+    /** Server default for editors changing roles */
+    serverEditorsCanChangeRoles: boolean;
+};
 export type SharedSpaceMemberResponseDto = {
     /** Avatar color */
     avatarColor?: string;
@@ -3869,7 +4574,7 @@ export type SharedSpaceResponseDto = {
     /** Number of assets */
     assetCount?: number;
     /** Space color */
-    color?: (UserAvatarColor) | null;
+    color?: UserAvatarColor | null;
     /** Creation date */
     createdAt: string;
     /** Creator user ID */
@@ -3894,6 +4599,8 @@ export type SharedSpaceResponseDto = {
     linkedLibraries?: SharedSpaceLinkedLibraryDto[];
     /** Number of members */
     memberCount?: number;
+    /** Member management permissions for the current user */
+    memberManagement?: SharedSpaceMemberManagementDto;
     /** Space members (summary) */
     members?: SharedSpaceMemberResponseDto[];
     /** Space name */
@@ -3926,6 +4633,10 @@ export type SharedSpaceUpdateDto = {
     color?: UserAvatarColor;
     /** Space description */
     description?: string;
+    /** Let editors add members (null follows the server setting) */
+    editorsCanAddMembers?: boolean | null;
+    /** Let editors change viewer and editor roles (null follows the server setting) */
+    editorsCanChangeRoles?: boolean | null;
     /** Enable face recognition for this space */
     faceRecognitionEnabled?: boolean;
     /** Space name */
@@ -3994,11 +4705,12 @@ export type SharedSpaceLinkedAlbumDto = {
     albumThumbnailAssetId: string | null;
     /** Number of assets */
     assetCount: number;
+    /** Only returned when retrieving a single album. Use the album contributions endpoint instead. */
     contributorCounts?: ContributorCountResponseDto[];
     /** Creation date */
     createdAt: string;
     /** Album description */
-    description: string;
+    description: string | null;
     /** UTC representation of (local) end date (latest asset) */
     endDate?: string;
     /** Folder this album sits in within the space, or null for the root */
@@ -4011,6 +4723,8 @@ export type SharedSpaceLinkedAlbumDto = {
     id: string;
     /** Activity feed enabled */
     isActivityEnabled: boolean;
+    /** Is album pinned */
+    isPinned: boolean;
     /** Last modified asset timestamp */
     lastModifiedAssetTimestamp?: string;
     /** Link creation timestamp */
@@ -4139,6 +4853,8 @@ export type SharedSpacePersonResponseDto = {
     faceCount: number;
     /** Person ID */
     id: string;
+    /** Whether the current user favorited this person */
+    isFavorite?: boolean;
     /** Is hidden */
     isHidden: boolean;
     /** Person name */
@@ -4193,13 +4909,6 @@ export type SharedSpacePersonMergeDto = {
 export type SpaceRepresentativeFaceUpdateDto = {
     /** Asset face ID used as the space representative face */
     assetFaceId: string | null;
-};
-export type StackResponseDto = {
-    assets: AssetResponseDto[];
-    /** Stack ID */
-    id: string;
-    /** Primary asset ID */
-    primaryAssetId: string;
 };
 export type StackCreateDto = {
     /** Asset IDs (first becomes primary, min 2) */
@@ -4303,8 +5012,24 @@ export type TagBulkAssetsDto = {
     tagIds: string[];
 };
 export type TagBulkAssetsResponseDto = {
-    /** Number of assets tagged */
+    /** Number of assets tagged/untagged */
     count: number;
+    /** Requested assets the caller may not tag; nothing was written for them. Absent on older servers. */
+    skippedAssetIds?: string[];
+    /** Requested tag IDs the caller may not use; nothing was written for them. Absent on older servers. */
+    skippedTagIds?: string[];
+    /** Requested assets the caller may tag that carry every permitted requested tag after the call, whether the link is new or already existed. Empty when no requested tag is permitted. Absent on older servers. */
+    taggedAssetIds?: string[];
+};
+export type TagsForAssetsDto = {
+    /** Asset IDs to retrieve tags for */
+    assetIds: string[];
+};
+export type TagsForAssetsResponseDto = {
+    /** Asset IDs associated with the tag */
+    assetIds?: string[];
+    /** Tag ID */
+    tagId: string;
 };
 export type TagUpdateDto = {
     /** Tag color (hex) */
@@ -4379,7 +5104,7 @@ export type UserGroupMemberResponseDto = {
 };
 export type UserGroupResponseDto = {
     /** Group color */
-    color?: (UserAvatarColor) | null;
+    color?: UserAvatarColor | null;
     /** Creation date */
     createdAt: string;
     /** Group ID */
@@ -4399,7 +5124,7 @@ export type UserGroupCreateDto = {
 };
 export type UserGroupUpdateDto = {
     /** Group color */
-    color?: (UserAvatarColor) | null;
+    color?: UserAvatarColor | null;
     /** Group name */
     name?: string;
 };
@@ -4408,11 +5133,11 @@ export type UserGroupMemberSetDto = {
     userIds: string[];
 };
 export type UserUpdateMeDto = {
-    avatarColor?: (UserAvatarColor) | null;
+    avatarColor?: UserAvatarColor | null;
     /** User email */
     email?: string;
     /** User name */
-    name?: string;
+    name?: string | null;
     /** User password (deprecated, use change password endpoint) */
     password?: string;
 };
@@ -4543,7 +5268,7 @@ export type ReleaseEventV1 = {
     releaseVersion: ServerVersionResponseDto;
     serverVersion: ServerVersionResponseDto;
     /** Release type */
-    "type": ReleaseType;
+    "type": ReleaseType | null;
 };
 export type SyncAckV1 = {};
 export type SyncAlbumDeleteV1 = {
@@ -4603,6 +5328,25 @@ export type SyncAlbumV2 = {
     id: string;
     /** Is activity enabled */
     isActivityEnabled: boolean;
+    /** Album name */
+    name: string;
+    order: AssetOrder;
+    /** Thumbnail asset ID */
+    thumbnailAssetId: string | null;
+    /** Updated at */
+    updatedAt: string;
+};
+export type SyncAlbumV3 = {
+    /** Created at */
+    createdAt: string;
+    /** Album description */
+    description: string;
+    /** Album ID */
+    id: string;
+    /** Is activity enabled */
+    isActivityEnabled: boolean;
+    /** Is album pinned */
+    isPinned: boolean;
     /** Album name */
     name: string;
     order: AssetOrder;
@@ -4879,7 +5623,7 @@ export type SyncAssetV2 = {
     width: number | null;
 };
 export type SyncAuthUserV1 = {
-    avatarColor?: (UserAvatarColor) | null;
+    avatarColor?: UserAvatarColor | null;
     /** User deleted at */
     deletedAt: string | null;
     /** User email */
@@ -4906,7 +5650,7 @@ export type SyncAuthUserV1 = {
     storageLabel: string | null;
 };
 export type SyncAuthUserV2 = {
-    avatarColor?: (UserAvatarColor) | null;
+    avatarColor?: UserAvatarColor | null;
     /** User deleted at */
     deletedAt: string | null;
     /** User email */
@@ -4933,6 +5677,10 @@ export type SyncAuthUserV2 = {
     storageLabel: string | null;
 };
 export type SyncCompleteV1 = {};
+export type SyncFaceIdentityFavoriteV1 = {
+    /** Face identity ID the syncing user favorited */
+    identityId: string;
+};
 export type SyncLibraryAssetDeleteV1 = {
     /** Asset ID */
     assetId: string;
@@ -5037,8 +5785,18 @@ export type SyncPartnerV1 = {
     /** Shared with ID */
     sharedWithId: string;
 };
+export type SyncPendingResetV1 = {
+    /** Sync request type to reset */
+    "type": SyncRequestType;
+};
 export type SyncPersonDeleteV1 = {
     /** Person ID */
+    personId: string;
+};
+export type SyncPersonIdentityV1 = {
+    /** Face identity ID the person is linked to */
+    identityId: string;
+    /** The PersonV1 ID of a person the syncing user owns */
     personId: string;
 };
 export type SyncPersonV1 = {
@@ -5160,6 +5918,64 @@ export type SyncSharedSpaceMemberV1 = {
     /** User ID */
     userId: string;
 };
+export type SyncSharedSpacePersonAliasDeleteV1 = {
+    /** Space person ID */
+    personId: string;
+};
+export type SyncSharedSpacePersonAliasV1 = {
+    /** The user's own name for the person */
+    alias: string;
+    /** Space person ID */
+    personId: string;
+    /** User ID (always the syncing user) */
+    userId: string;
+};
+export type SyncSharedSpacePersonDeleteV1 = {
+    /** Space person ID */
+    personId: string;
+    /** Shared space ID */
+    spaceId: string;
+};
+export type SyncSharedSpacePersonFaceDeleteV1 = {
+    /** Asset face ID */
+    assetFaceId: string;
+    /** Space person ID */
+    personId: string;
+};
+export type SyncSharedSpacePersonFaceV1 = {
+    /** Asset face ID */
+    assetFaceId: string;
+    /** Space person ID */
+    personId: string;
+    /** Shared space ID */
+    spaceId: string;
+};
+export type SyncSharedSpacePersonV1 = {
+    /** Stored photo count: the server list uses it for minFaces and the order */
+    assetCount: number;
+    /** Birth date (YYYY-MM-DD) */
+    birthDate: string | null;
+    /** Created at */
+    createdAt: string;
+    /** Stored face count */
+    faceCount: number;
+    /** Space person ID */
+    id: string;
+    /** Face identity ID, for the viewer favorite rule */
+    identityId: string | null;
+    /** Hidden in the space */
+    isHidden: boolean;
+    /** Name shared with the space (empty when unnamed) */
+    name: string;
+    /** Cover face ID */
+    representativeFaceId: string | null;
+    /** Shared space ID */
+    spaceId: string;
+    /** person or pet */
+    "type": string;
+    /** Updated at */
+    updatedAt: string;
+};
 export type SyncSharedSpaceToAssetDeleteV1 = {
     /** Asset ID */
     assetId: string;
@@ -5233,7 +6049,7 @@ export type SyncUserMetadataV1 = {
     };
 };
 export type SyncUserV1 = {
-    avatarColor?: (UserAvatarColor) | null;
+    avatarColor?: UserAvatarColor | null;
     /** User deleted at */
     deletedAt: string | null;
     /** User email */
@@ -5246,6 +6062,43 @@ export type SyncUserV1 = {
     name: string;
     /** User profile changed at */
     profileChangedAt: string;
+};
+export type UploadAssetData = {
+    /** File creation date */
+    "file-created-at": string;
+    /** File modification date */
+    "file-modified-at": string;
+    /** iCloud identifier for assets from iOS devices */
+    "i-cloud-id"?: string;
+    /** Favorite status */
+    "is-favorite"?: boolean;
+    /** Live photo ID for assets from iOS devices */
+    "live-photo-video-id"?: string;
+    /** Original filename; non-ASCII names must be sent as a display string */
+    "original-file-name": string;
+    visibility?: AssetVisibility;
+};
+export type ValidationIssueDto = {
+    code: ValidationIssueCode;
+    /** Whether the value must equal the minimum/maximum (fixed length) */
+    exact?: boolean;
+    format?: ValidationFormat;
+    /** Whether the minimum or maximum is allowed itself */
+    inclusive?: boolean;
+    /** Maximum, for too_big */
+    maximum?: number;
+    /** English error message */
+    message: string;
+    /** Minimum, for too_small */
+    minimum?: number;
+    /** Path to the failed field, array indices as strings */
+    path: string[];
+};
+export type ValidationErrorResponseDto = {
+    /** Validation issues */
+    errors: ValidationIssueDto[];
+    /** Error message */
+    message: string;
 };
 /**
  * List all activities
@@ -5358,6 +6211,43 @@ export function getAdminConfigDefaults(opts?: Oazapfts.RequestOpts) {
     }>("/admin/config/defaults", {
         ...opts
     }));
+}
+/**
+ * Get the admin configuration fields
+ */
+export function getAdminConfigFields(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AdminConfigFieldDto[];
+    }>("/admin/config/fields", {
+        ...opts
+    }));
+}
+/**
+ * Get storage template options
+ */
+export function getAdminStorageTemplateOptions(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: StorageTemplateOptionsResponseDto;
+    }>("/admin/config/storage-template", {
+        ...opts
+    }));
+}
+/**
+ * Preview a storage template
+ */
+export function previewStorageTemplate({ storageTemplatePreviewDto }: {
+    storageTemplatePreviewDto: StorageTemplatePreviewDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: StorageTemplatePreviewResponseDto;
+    }>("/admin/config/storage-template/preview", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: storageTemplatePreviewDto
+    })));
 }
 /**
  * Delete database backup
@@ -5823,6 +6713,31 @@ export function getNotificationTemplateAdmin({ name, templateDto }: {
     })));
 }
 /**
+ * Preview email template
+ */
+export function previewNotificationTemplateAdmin({ name, templateDto }: {
+    name: EmailTemplate;
+    templateDto: TemplateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/admin/notifications/templates/${encodeURIComponent(name)}/preview`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: templateDto
+    })));
+}
+/**
+ * Test Apprise connection
+ */
+export function sendTestAppriseAdmin({ adminConfigAppriseDto }: {
+    adminConfigAppriseDto: AdminConfigAppriseDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText("/admin/notifications/test-apprise", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: adminConfigAppriseDto
+    })));
+}
+/**
  * Send test email
  */
 export function sendTestEmailAdmin({ adminConfigSmtpDto }: {
@@ -5836,6 +6751,29 @@ export function sendTestEmailAdmin({ adminConfigSmtpDto }: {
         method: "POST",
         body: adminConfigSmtpDto
     })));
+}
+/**
+ * Clear Spatial Scene per-photo choices
+ */
+export function clearSpatialSceneChoices(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SpatialSceneChoicesResponseDto;
+    }>("/admin/spatial-scene/choices", {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Count Spatial Scene per-photo choices
+ */
+export function getSpatialSceneChoices(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SpatialSceneChoicesResponseDto;
+    }>("/admin/spatial-scene/choices", {
+        ...opts
+    }));
 }
 /**
  * Search users
@@ -5910,7 +6848,7 @@ export function updateUserAdmin({ id, userAdminUpdateDto }: {
         data: UserAdminResponseDto;
     }>(`/admin/users/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: userAdminUpdateDto
     })));
 }
@@ -5975,7 +6913,7 @@ export function updateUserPreferencesAdmin({ id, userPreferencesUpdateDto }: {
         data: UserPreferencesResponseDto;
     }>(`/admin/users/${encodeURIComponent(id)}/preferences`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: userPreferencesUpdateDto
     })));
 }
@@ -6194,6 +7132,19 @@ export function addAssetsToAlbum({ id, bulkIdsDto }: {
     })));
 }
 /**
+ * Retrieve album contributions
+ */
+export function getAlbumContributions({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AlbumContributionResponseDto[];
+    }>(`/albums/${encodeURIComponent(id)}/contributions`, {
+        ...opts
+    }));
+}
+/**
  * Retrieve album map markers
  */
 export function getAlbumMapMarkers({ id, key, slug }: {
@@ -6208,6 +7159,20 @@ export function getAlbumMapMarkers({ id, key, slug }: {
         key,
         slug
     }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Retrieve a stack as an album holds it
+ */
+export function getAlbumStack({ id, stackId }: {
+    id: string;
+    stackId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: StackResponseDto;
+    }>(`/albums/${encodeURIComponent(id)}/stacks/${encodeURIComponent(stackId)}`, {
         ...opts
     }));
 }
@@ -6326,7 +7291,7 @@ export function updateApiKey({ id, apiKeyUpdateDto }: {
         data: ApiKeyResponseDto;
     }>(`/api-keys/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: apiKeyUpdateDto
     })));
 }
@@ -6417,6 +7382,18 @@ export function deleteAssets({ assetBulkDeleteDto }: {
     })));
 }
 /**
+ * Update assets
+ */
+export function updateAssets({ assetBulkUpdateDto }: {
+    assetBulkUpdateDto: AssetBulkUpdateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText("/assets", oazapfts.json({
+        ...opts,
+        method: "PATCH",
+        body: assetBulkUpdateDto
+    })));
+}
+/**
  * Upload asset
  */
 export function uploadAsset({ key, slug, xImmichChecksum, assetMediaCreateDto }: {
@@ -6441,18 +7418,6 @@ export function uploadAsset({ key, slug, xImmichChecksum, assetMediaCreateDto }:
         headers: oazapfts.mergeHeaders(opts?.headers, {
             "x-immich-checksum": xImmichChecksum
         })
-    })));
-}
-/**
- * Update assets
- */
-export function updateAssets({ assetBulkUpdateDto }: {
-    assetBulkUpdateDto: AssetBulkUpdateDto;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchText("/assets", oazapfts.json({
-        ...opts,
-        method: "PUT",
-        body: assetBulkUpdateDto
     })));
 }
 /**
@@ -6549,6 +7514,64 @@ export function updateBulkAssetMetadata({ assetMetadataBulkUpsertDto }: {
     })));
 }
 /**
+ * Upload an asset as the request body
+ */
+export function uploadRawAsset({ duration, fileCreatedAt, fileModifiedAt, filename, isFavorite, key, livePhotoVideoId, metadata, slug, visibility, xImmichChecksum, body }: {
+    duration?: number;
+    fileCreatedAt: string;
+    fileModifiedAt: string;
+    filename: string;
+    isFavorite?: boolean;
+    key?: string;
+    livePhotoVideoId?: string;
+    metadata?: AssetMetadataUpsertItemDto[];
+    slug?: string;
+    visibility?: AssetVisibility;
+    xImmichChecksum?: string;
+    body: Blob;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AssetMediaResponseDto;
+    } | {
+        status: 201;
+        data: AssetMediaResponseDto;
+    }>(`/assets/raw${QS.query(QS.explode({
+        duration,
+        fileCreatedAt,
+        fileModifiedAt,
+        filename,
+        isFavorite,
+        key,
+        livePhotoVideoId,
+        metadata,
+        slug,
+        visibility
+    }))}`, {
+        ...opts,
+        method: "POST",
+        body,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "x-immich-checksum": xImmichChecksum
+        })
+    }));
+}
+/**
+ * Resolve which of the caller's spaces show the given assets
+ */
+export function getAssetSpaces({ assetSpacesDto }: {
+    assetSpacesDto: AssetSpacesDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AssetSpacesResponseDto;
+    }>("/assets/spaces", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: assetSpacesDto
+    })));
+}
+/**
  * Get asset statistics
  */
 export function getAssetStatistics({ isFavorite, isTrashed, visibility }: {
@@ -6599,7 +7622,7 @@ export function updateAsset({ id, updateAssetDto }: {
         data: AssetResponseDto;
     }>(`/assets/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: updateAssetDto
     })));
 }
@@ -6642,6 +7665,35 @@ export function updateAssetAdjust({ id, assetImageAdjustDto }: {
         method: "PUT",
         body: assetImageAdjustDto
     })));
+}
+/**
+ * View the depth map of a photo
+ */
+export function viewAssetDepth({ id, key, slug }: {
+    id: string;
+    key?: string;
+    slug?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/assets/${encodeURIComponent(id)}/depth${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Refresh the depth map of a photo
+ */
+export function refreshAssetDepth({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/assets/${encodeURIComponent(id)}/depth`, {
+        ...opts,
+        method: "POST"
+    }));
 }
 /**
  * Remove edits from an existing asset
@@ -6774,6 +7826,19 @@ export function downloadAsset({ download, edited, id, key, slug }: {
     }));
 }
 /**
+ * Choose whether Spatial Scene is offered on a photo
+ */
+export function updateAssetSpatialScene({ id, spatialSceneOfferDto }: {
+    id: string;
+    spatialSceneOfferDto: SpatialSceneOfferDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/assets/${encodeURIComponent(id)}/spatial-scene`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: spatialSceneOfferDto
+    })));
+}
+/**
  * View asset thumbnail
  */
 export function viewAsset({ edited, id, key, size, slug }: {
@@ -6834,6 +7899,24 @@ export function updateAssetTrim({ id, assetVideoTrimDto }: {
         method: "PUT",
         body: assetVideoTrimDto
     })));
+}
+/**
+ * Play the Data Saver copy of a video
+ */
+export function playAssetVideoDataSaver({ id, key, slug }: {
+    id: string;
+    key?: string;
+    slug?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/assets/${encodeURIComponent(id)}/video/data-saver${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts
+    }));
 }
 /**
  * Play asset video
@@ -6968,6 +8051,36 @@ export function changePassword({ changePasswordDto }: {
     })));
 }
 /**
+ * Create app login code
+ */
+export function createAuthCode({ authCodeCreateDto }: {
+    authCodeCreateDto: AuthCodeCreateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: AuthCodeResponseDto;
+    }>("/auth/code", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: authCodeCreateDto
+    })));
+}
+/**
+ * Exchange app login code
+ */
+export function exchangeAuthCode({ authCodeExchangeDto }: {
+    authCodeExchangeDto: AuthCodeExchangeDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: LoginResponseDto;
+    }>("/auth/exchange", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: authCodeExchangeDto
+    })));
+}
+/**
  * Login
  */
 export function login({ loginCredentialDto }: {
@@ -7081,6 +8194,170 @@ export function scanClassification(opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchText("/classification/scan", {
         ...opts,
         method: "POST"
+    }));
+}
+/**
+ * Get the cleanup calendar
+ */
+export function getCleanupCalendar({ tz }: {
+    tz: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupCalendarResponseDto;
+    }>(`/cleanup/calendar${QS.query(QS.explode({
+        tz
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Commit cleanup decisions
+ */
+export function commitCleanup({ cleanupCommitDto }: {
+    cleanupCommitDto: CleanupCommitDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupCommitResponseDto;
+    }>("/cleanup/commit", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: cleanupCommitDto
+    })));
+}
+/**
+ * Delete cleanup decisions
+ */
+export function deleteCleanupDecisions({ cleanupDecisionDeleteDto }: {
+    cleanupDecisionDeleteDto: CleanupDecisionDeleteDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText("/cleanup/decisions", oazapfts.json({
+        ...opts,
+        method: "DELETE",
+        body: cleanupDecisionDeleteDto
+    })));
+}
+/**
+ * Get which cleanup assets are in a shared space
+ */
+export function getCleanupAssetsInSpaces({ cleanupInSpacesDto }: {
+    cleanupInSpacesDto: CleanupInSpacesDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupInSpacesResponseDto;
+    }>("/cleanup/in-spaces", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: cleanupInSpacesDto
+    })));
+}
+/**
+ * Get a cleanup queue page
+ */
+export function getCleanupQueue({ cursor, hideFaces, limit, minSize, queue, reason, strictness, $type }: {
+    cursor?: string;
+    hideFaces?: boolean;
+    limit?: number;
+    minSize?: number;
+    queue: CleanupListQueue;
+    reason?: CleanupBlurReason;
+    strictness?: CleanupStrictness;
+    $type?: CleanupAssetTypeFilter;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupQueuePageDto;
+    }>(`/cleanup/queues/${encodeURIComponent(queue)}${QS.query(QS.explode({
+        cursor,
+        hideFaces,
+        limit,
+        minSize,
+        reason,
+        strictness,
+        "type": $type
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Get a cleanup queue count
+ */
+export function getCleanupQueueCount({ cursor, hideFaces, limit, minSize, queue, reason, strictness, $type }: {
+    cursor?: string;
+    hideFaces?: boolean;
+    limit?: number;
+    minSize?: number;
+    queue: CleanupCountQueue;
+    reason?: CleanupBlurReason;
+    strictness?: CleanupStrictness;
+    $type?: CleanupAssetTypeFilter;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupCountResponseDto;
+    }>(`/cleanup/queues/${encodeURIComponent(queue)}/count${QS.query(QS.explode({
+        cursor,
+        hideFaces,
+        limit,
+        minSize,
+        reason,
+        strictness,
+        "type": $type
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Get rewind years for a date
+ */
+export function getCleanupRewindYears({ monthDay }: {
+    monthDay: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupRewindYearsResponseDto;
+    }>(`/cleanup/rewind/${encodeURIComponent(monthDay)}`, {
+        ...opts
+    }));
+}
+/**
+ * Get rewind assets for a date and year
+ */
+export function getCleanupRewindAssets({ monthDay, year }: {
+    monthDay: number;
+    year: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupRewindAssetsResponseDto;
+    }>(`/cleanup/rewind/${encodeURIComponent(monthDay)}/${encodeURIComponent(year)}`, {
+        ...opts
+    }));
+}
+/**
+ * Get cleanup trash totals
+ */
+export function getCleanupTrash(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: CleanupTrashResponseDto;
+    }>("/cleanup/trash", {
+        ...opts
+    }));
+}
+/**
+ * Retrieve the users of a cluster group
+ */
+export function getClusterGroupUsers({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: UserResponseDto[];
+    }>(`/cluster-groups/${encodeURIComponent(id)}/users`, {
+        ...opts
     }));
 }
 /**
@@ -7222,6 +8499,21 @@ export function createFace({ assetFaceCreateDto }: {
     })));
 }
 /**
+ * Combine video faces
+ */
+export function mergeVideoFaces({ videoFaceMergeDto }: {
+    videoFaceMergeDto: VideoFaceMergeDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: VideoFaceMergeResponseDto;
+    }>("/faces/sightings/merge", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: videoFaceMergeDto
+    })));
+}
+/**
  * Delete a face
  */
 export function deleteFace({ id, assetFaceDeleteDto }: {
@@ -7251,10 +8543,136 @@ export function reassignFacesById({ id, faceDto }: {
     })));
 }
 /**
+ * Get face video frame
+ */
+export function getAssetFaceFrame({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/faces/${encodeURIComponent(id)}/frame`, {
+        ...opts
+    }));
+}
+/**
+ * Remove a face sighting
+ */
+export function removeAssetFaceSighting({ id, time }: {
+    id: string;
+    time: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: VideoFaceSightingsResponseDto;
+    }>(`/faces/${encodeURIComponent(id)}/sightings${QS.query(QS.explode({
+        time
+    }))}`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Get face sightings
+ */
+export function getAssetFaceSightings({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: VideoFaceSightingsResponseDto;
+    }>(`/faces/${encodeURIComponent(id)}/sightings`, {
+        ...opts
+    }));
+}
+/**
+ * Move a face sighting into another face
+ */
+export function moveAssetFaceSighting({ id, time, toFaceId }: {
+    id: string;
+    time: number;
+    toFaceId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: VideoFaceSightingMoveResponseDto;
+    }>(`/faces/${encodeURIComponent(id)}/sightings/move${QS.query(QS.explode({
+        time,
+        toFaceId
+    }))}`, {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
+ * Restore a face sighting
+ */
+export function restoreAssetFaceSighting({ id, time }: {
+    id: string;
+    time: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: VideoFaceSightingsResponseDto;
+    }>(`/faces/${encodeURIComponent(id)}/sightings/restore${QS.query(QS.explode({
+        time
+    }))}`, {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
+ * Move a face sighting to a new face
+ */
+export function splitAssetFaceSighting({ id, time }: {
+    id: string;
+    time: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: VideoFaceSightingSplitResponseDto;
+    }>(`/faces/${encodeURIComponent(id)}/sightings/split${QS.query(QS.explode({
+        time
+    }))}`, {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
+ * Get face sighting thumbnail
+ */
+export function getAssetFaceSightingThumbnail({ id, time }: {
+    id: string;
+    time: number;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/faces/${encodeURIComponent(id)}/sightings/thumbnail${QS.query(QS.explode({
+        time
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Get face thumbnail
+ */
+export function getAssetFaceThumbnail({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchBlob<{
+        status: 200;
+        data: Blob;
+    }>(`/faces/${encodeURIComponent(id)}/thumbnail`, {
+        ...opts
+    }));
+}
+/**
  * Get filtered map markers
  */
-export function getFilteredMapMarkers({ albumId, city, country, description, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, model, ocr, originalFileName, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
+export function getFilteredMapMarkers({ albumId, aspectClasses, city, country, description, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, model, ocr, originalFileName, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     city?: string;
     country?: string;
     description?: string;
@@ -7282,6 +8700,7 @@ export function getFilteredMapMarkers({ albumId, city, country, description, isF
         data: MapMarkerResponseDto[];
     }>(`/gallery/map/markers${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         city,
         country,
         description,
@@ -7408,7 +8827,7 @@ export function updateLibrary({ id, updateLibraryDto }: {
         data: LibraryResponseDto;
     }>(`/libraries/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: updateLibraryDto
     })));
 }
@@ -7609,7 +9028,7 @@ export function updateMemory({ id, memoryUpdateDto }: {
         data: MemoryResponseDto;
     }>(`/memories/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: memoryUpdateDto
     })));
 }
@@ -7689,6 +9108,17 @@ export function updateNotifications({ notificationUpdateAllDto }: {
         method: "PUT",
         body: notificationUpdateAllDto
     })));
+}
+/**
+ * Retrieve Apprise tags
+ */
+export function getAppriseTags(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AppriseTagsResponseDto;
+    }>("/notifications/apprise/tags", {
+        ...opts
+    }));
 }
 /**
  * Delete a notification
@@ -7849,20 +9279,6 @@ export function removePartner({ id }: {
     }));
 }
 /**
- * Create a partner
- */
-export function createPartnerDeprecated({ id }: {
-    id: string;
-}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 201;
-        data: PartnerResponseDto;
-    }>(`/partners/${encodeURIComponent(id)}`, {
-        ...opts,
-        method: "POST"
-    }));
-}
-/**
  * Update a partner
  */
 export function updatePartner({ id, partnerUpdateDto }: {
@@ -7876,6 +9292,115 @@ export function updatePartner({ id, partnerUpdateDto }: {
         ...opts,
         method: "PUT",
         body: partnerUpdateDto
+    })));
+}
+/**
+ * Search passkeys
+ */
+export function searchPasskeys({ id }: {
+    id?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PasskeyResponseDto[];
+    }>(`/passkeys${QS.query(QS.explode({
+        id
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Finish passkey authentication
+ */
+export function finishAuthentication({ passkeyAuthenticationFinishDto }: {
+    passkeyAuthenticationFinishDto: PasskeyAuthenticationFinishDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: LoginResponseDto;
+    }>("/passkeys/authentication/finish", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: passkeyAuthenticationFinishDto
+    })));
+}
+/**
+ * Start passkey authentication
+ */
+export function startAuthentication(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PasskeyAuthenticationOptionsDto;
+    }>("/passkeys/authentication/start", {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
+ * Finish passkey registration
+ */
+export function finishRegistration({ passkeyRegistrationFinishDto }: {
+    passkeyRegistrationFinishDto: PasskeyRegistrationFinishDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: PasskeyResponseDto;
+    }>("/passkeys/registration/finish", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: passkeyRegistrationFinishDto
+    })));
+}
+/**
+ * Start passkey registration
+ */
+export function startRegistration(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PasskeyRegistrationOptionsDto;
+    }>("/passkeys/registration/start", {
+        ...opts,
+        method: "POST"
+    }));
+}
+/**
+ * Delete a passkey
+ */
+export function deletePasskey({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/passkeys/${encodeURIComponent(id)}`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Retrieve a passkey
+ */
+export function getPasskey({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PasskeyResponseDto;
+    }>(`/passkeys/${encodeURIComponent(id)}`, {
+        ...opts
+    }));
+}
+/**
+ * Update a passkey
+ */
+export function updatePasskey({ id, passkeyUpdateDto }: {
+    id: string;
+    passkeyUpdateDto: PasskeyUpdateDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PasskeyResponseDto;
+    }>(`/passkeys/${encodeURIComponent(id)}`, oazapfts.json({
+        ...opts,
+        method: "PATCH",
+        body: passkeyUpdateDto
     })));
 }
 /**
@@ -7893,15 +9418,17 @@ export function deletePeople({ peopleDeleteDto }: {
 /**
  * Get all people
  */
-export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, page, sharedById, sharedWithId, size, $type, withHidden, withSharedSpaces }: {
+export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, sortBy, $type, withHidden, withSharedSpaces }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
     isHidden?: boolean;
+    name?: string;
     page?: number;
     sharedById?: string;
     sharedWithId?: string;
     size?: number;
+    sortBy?: PeopleListSortBy;
     $type?: "person" | "pet";
     withHidden?: boolean;
     withSharedSpaces?: boolean;
@@ -7914,10 +9441,12 @@ export function getAllPeople({ closestAssetId, closestPersonId, isFavorite, isHi
         closestPersonId,
         isFavorite,
         isHidden,
+        name,
         page,
         sharedById,
         sharedWithId,
         size,
+        sortBy,
         "type": $type,
         withHidden,
         withSharedSpaces
@@ -7970,15 +9499,17 @@ export function detachScopedPerson({ detachScopedPersonDto }: {
 /**
  * Get people face statistics
  */
-export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, page, sharedById, sharedWithId, size, $type, withHidden, withSharedSpaces }: {
+export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, sortBy, $type, withHidden, withSharedSpaces }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
     isHidden?: boolean;
+    name?: string;
     page?: number;
     sharedById?: string;
     sharedWithId?: string;
     size?: number;
+    sortBy?: PeopleListSortBy;
     $type?: "person" | "pet";
     withHidden?: boolean;
     withSharedSpaces?: boolean;
@@ -7991,10 +9522,12 @@ export function getPeopleFaceStatistics({ closestAssetId, closestPersonId, isFav
         closestPersonId,
         isFavorite,
         isHidden,
+        name,
         page,
         sharedById,
         sharedWithId,
         size,
+        sortBy,
         "type": $type,
         withHidden,
         withSharedSpaces
@@ -8032,15 +9565,17 @@ export function mergeScopedPeople({ mergeScopedPeopleDto }: {
 /**
  * Get people statistics
  */
-export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, page, sharedById, sharedWithId, size, $type, withHidden, withSharedSpaces }: {
+export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorite, isHidden, name, page, sharedById, sharedWithId, size, sortBy, $type, withHidden, withSharedSpaces }: {
     closestAssetId?: string;
     closestPersonId?: string;
     isFavorite?: boolean;
     isHidden?: boolean;
+    name?: string;
     page?: number;
     sharedById?: string;
     sharedWithId?: string;
     size?: number;
+    sortBy?: PeopleListSortBy;
     $type?: "person" | "pet";
     withHidden?: boolean;
     withSharedSpaces?: boolean;
@@ -8053,10 +9588,12 @@ export function getPeopleStatistics({ closestAssetId, closestPersonId, isFavorit
         closestPersonId,
         isFavorite,
         isHidden,
+        name,
         page,
         sharedById,
         sharedWithId,
         size,
+        sortBy,
         "type": $type,
         withHidden,
         withSharedSpaces
@@ -8149,7 +9686,7 @@ export function updatePerson({ id, personUpdateDto }: {
         data: PersonResponseDto;
     }>(`/people/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: personUpdateDto
     })));
 }
@@ -8310,6 +9847,20 @@ export function updateRepresentativeFace({ id, representativeFaceUpdateDto }: {
         method: "PUT",
         body: representativeFaceUpdateDto
     })));
+}
+/**
+ * Choose representative face automatically
+ */
+export function chooseRepresentativeFaceAutomatically({ id }: {
+    id: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: PersonResponseDto;
+    }>(`/people/${encodeURIComponent(id)}/representative-face/auto`, {
+        ...opts,
+        method: "POST"
+    }));
 }
 /**
  * Get person statistics
@@ -8533,7 +10084,7 @@ export function getExploreData(opts?: Oazapfts.RequestOpts) {
 /**
  * Search large assets
  */
-export function searchLargeAssets({ albumIds, city, country, createdAfter, createdBefore, isEncoded, isFavorite, isInAlbum, isMotion, isNotInAlbum, isOffline, lensModel, libraryId, make, minFileSize, model, ocr, ownerId, personIds, rating, size, spaceId, spacePersonIds, state, tagIds, takenAfter, takenBefore, trashedAfter, trashedBefore, $type, updatedAfter, updatedBefore, visibility, withDeleted, withExif, withSharedSpaces }: {
+export function searchLargeAssets({ albumIds, city, country, createdAfter, createdBefore, isEncoded, isFavorite, isInAlbum, isMotion, isNotInAlbum, isOffline, lensModel, libraryId, libraryView, make, minFileSize, model, ocr, ownerId, personIds, rating, size, spaceId, spacePersonIds, state, tagIds, takenAfter, takenBefore, trashedAfter, trashedBefore, $type, updatedAfter, updatedBefore, visibility, withDeleted, withExif, withSharedSpaces }: {
     albumIds?: string[];
     city?: string | null;
     country?: string | null;
@@ -8547,6 +10098,7 @@ export function searchLargeAssets({ albumIds, city, country, createdAfter, creat
     isOffline?: boolean;
     lensModel?: string | null;
     libraryId?: string | null;
+    libraryView?: LibraryView;
     make?: string | null;
     minFileSize?: number;
     model?: string | null;
@@ -8588,6 +10140,7 @@ export function searchLargeAssets({ albumIds, city, country, createdAfter, creat
         isOffline,
         lensModel,
         libraryId,
+        libraryView,
         make,
         minFileSize,
         model,
@@ -8634,6 +10187,21 @@ export function searchAssets({ key, slug, metadataSearchDto }: {
         ...opts,
         method: "POST",
         body: metadataSearchDto
+    })));
+}
+/**
+ * Search filter options with counts
+ */
+export function getSearchOptions({ searchOptionsRequestDto }: {
+    searchOptionsRequestDto: SearchOptionsRequestDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SearchOptionsResponseDto;
+    }>("/search/options", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: searchOptionsRequestDto
     })));
 }
 /**
@@ -8733,8 +10301,9 @@ export function searchAssetStatistics({ statisticsSearchDto }: {
 /**
  * Retrieve search suggestions
  */
-export function getSearchSuggestions({ albumId, city, country, includeNull, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
+export function getSearchSuggestions({ albumId, aspectClasses, city, country, includeNull, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, $type, withSharedSpaces }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     city?: string;
     country?: string;
     includeNull?: boolean;
@@ -8761,6 +10330,7 @@ export function getSearchSuggestions({ albumId, city, country, includeNull, isFa
         data: string[];
     }>(`/search/suggestions${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         city,
         country,
         includeNull,
@@ -8788,8 +10358,9 @@ export function getSearchSuggestions({ albumId, city, country, includeNull, isFa
 /**
  * Retrieve dynamic filter suggestions
  */
-export function getFilterSuggestions({ albumId, city, country, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, withSharedSpaces }: {
+export function getFilterSuggestions({ albumId, aspectClasses, city, country, isFavorite, isInAlbum, isNotInAlbum, lensModel, make, mediaType, model, ownerId, personIds, rating, spaceId, state, tagIds, takenAfter, takenBefore, withSharedSpaces }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     city?: string;
     country?: string;
     isFavorite?: boolean;
@@ -8814,6 +10385,7 @@ export function getFilterSuggestions({ albumId, city, country, isFavorite, isInA
         data: FilterSuggestionsResponseDto;
     }>(`/search/suggestions/filters${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         city,
         country,
         isFavorite,
@@ -9084,7 +10656,7 @@ export function updateSession({ id, sessionUpdateDto }: {
         data: SessionResponseDto;
     }>(`/sessions/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: sessionUpdateDto
     })));
 }
@@ -10069,6 +11641,30 @@ export function getSpacePersonFaceThumbnail({ faceId, id, personId }: {
     }));
 }
 /**
+ * Unfavorite a person in a shared space
+ */
+export function unfavoriteSpacePerson({ id, personId }: {
+    id: string;
+    personId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/shared-spaces/${encodeURIComponent(id)}/people/${encodeURIComponent(personId)}/favorite`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Favorite a person in a shared space
+ */
+export function favoriteSpacePerson({ id, personId }: {
+    id: string;
+    personId: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/shared-spaces/${encodeURIComponent(id)}/people/${encodeURIComponent(personId)}/favorite`, {
+        ...opts,
+        method: "PUT"
+    }));
+}
+/**
  * Merge people in a shared space
  */
 export function mergeSpacePeople({ id, personId, sharedSpacePersonMergeDto }: {
@@ -10229,7 +11825,7 @@ export function updateStack({ id, stackUpdateDto }: {
         data: StackResponseDto;
     }>(`/stacks/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: stackUpdateDto
     })));
 }
@@ -10470,6 +12066,21 @@ export function upsertTags({ tagUpsertDto }: {
     })));
 }
 /**
+ * Untag assets
+ */
+export function bulkUntagAssets({ tagBulkAssetsDto }: {
+    tagBulkAssetsDto: TagBulkAssetsDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TagBulkAssetsResponseDto;
+    }>("/tags/assets", oazapfts.json({
+        ...opts,
+        method: "DELETE",
+        body: tagBulkAssetsDto
+    })));
+}
+/**
  * Tag assets
  */
 export function bulkTagAssets({ tagBulkAssetsDto }: {
@@ -10482,6 +12093,21 @@ export function bulkTagAssets({ tagBulkAssetsDto }: {
         ...opts,
         method: "PUT",
         body: tagBulkAssetsDto
+    })));
+}
+/**
+ * Retrieve tags for assets
+ */
+export function queryTagsForAssets({ tagsForAssetsDto }: {
+    tagsForAssetsDto: TagsForAssetsDto;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TagsForAssetsResponseDto[];
+    }>("/tags/assets/search", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: tagsForAssetsDto
     })));
 }
 /**
@@ -10520,7 +12146,7 @@ export function updateTag({ id, tagUpdateDto }: {
         data: TagResponseDto;
     }>(`/tags/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: tagUpdateDto
     })));
 }
@@ -10559,19 +12185,23 @@ export function tagAssets({ id, bulkIdsDto }: {
 /**
  * Get time bucket
  */
-export function getTimeBucket({ albumId, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, state, tagId, tagIds, takenAfter, takenBefore, timeBucket, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
+export function getTimeBucket({ albumId, aspectClasses, bbox, bucketSize, city, country, description, hasCoordinates, isFavorite, isInAlbum, isNotInAlbum, isPersonPage, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, timeBucket, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     bbox?: string;
     bucketSize?: TimeBucketSize;
     city?: string;
     country?: string;
     description?: string;
+    hasCoordinates?: boolean;
     isFavorite?: boolean;
     isInAlbum?: boolean;
     isNotInAlbum?: boolean;
+    isPersonPage?: boolean;
     isTrashed?: boolean;
     key?: string;
     lensModel?: string;
+    libraryView?: LibraryView;
     make?: string;
     model?: string;
     ocr?: string;
@@ -10586,6 +12216,7 @@ export function getTimeBucket({ albumId, bbox, bucketSize, city, country, descri
     spaceId?: string;
     spacePersonId?: string;
     spacePersonIds?: string[];
+    stackCountInAlbum?: boolean;
     state?: string;
     tagId?: string;
     tagIds?: string[];
@@ -10605,17 +12236,21 @@ export function getTimeBucket({ albumId, bbox, bucketSize, city, country, descri
         data: TimeBucketAssetResponseDto;
     }>(`/timeline/bucket${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         bbox,
         bucketSize,
         city,
         country,
         description,
+        hasCoordinates,
         isFavorite,
         isInAlbum,
         isNotInAlbum,
+        isPersonPage,
         isTrashed,
         key,
         lensModel,
+        libraryView,
         make,
         model,
         ocr,
@@ -10630,6 +12265,7 @@ export function getTimeBucket({ albumId, bbox, bucketSize, city, country, descri
         spaceId,
         spacePersonId,
         spacePersonIds,
+        stackCountInAlbum,
         state,
         tagId,
         tagIds,
@@ -10650,19 +12286,23 @@ export function getTimeBucket({ albumId, bbox, bucketSize, city, country, descri
 /**
  * Get time bucket covers
  */
-export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, state, tagId, tagIds, takenAfter, takenBefore, timeBuckets, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
+export function getTimeBucketCovers({ albumId, aspectClasses, bbox, bucketSize, city, country, description, hasCoordinates, isFavorite, isInAlbum, isNotInAlbum, isPersonPage, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, timeBuckets, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     bbox?: string;
     bucketSize?: TimeBucketSize;
     city?: string;
     country?: string;
     description?: string;
+    hasCoordinates?: boolean;
     isFavorite?: boolean;
     isInAlbum?: boolean;
     isNotInAlbum?: boolean;
+    isPersonPage?: boolean;
     isTrashed?: boolean;
     key?: string;
     lensModel?: string;
+    libraryView?: LibraryView;
     make?: string;
     model?: string;
     ocr?: string;
@@ -10677,12 +12317,13 @@ export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, 
     spaceId?: string;
     spacePersonId?: string;
     spacePersonIds?: string[];
+    stackCountInAlbum?: boolean;
     state?: string;
     tagId?: string;
     tagIds?: string[];
     takenAfter?: string;
     takenBefore?: string;
-    timeBuckets?: string[];
+    timeBuckets: string[];
     $type?: AssetTypeEnum;
     userId?: string;
     visibility?: AssetVisibility;
@@ -10696,17 +12337,21 @@ export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, 
         data: TimeBucketCoverResponseDto[];
     }>(`/timeline/bucket-covers${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         bbox,
         bucketSize,
         city,
         country,
         description,
+        hasCoordinates,
         isFavorite,
         isInAlbum,
         isNotInAlbum,
+        isPersonPage,
         isTrashed,
         key,
         lensModel,
+        libraryView,
         make,
         model,
         ocr,
@@ -10721,6 +12366,7 @@ export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, 
         spaceId,
         spacePersonId,
         spacePersonIds,
+        stackCountInAlbum,
         state,
         tagId,
         tagIds,
@@ -10741,19 +12387,23 @@ export function getTimeBucketCovers({ albumId, bbox, bucketSize, city, country, 
 /**
  * Get time buckets
  */
-export function getTimeBuckets({ albumId, bbox, bucketSize, city, country, description, isFavorite, isInAlbum, isNotInAlbum, isTrashed, key, lensModel, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, state, tagId, tagIds, takenAfter, takenBefore, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
+export function getTimeBuckets({ albumId, aspectClasses, bbox, bucketSize, city, country, description, hasCoordinates, isFavorite, isInAlbum, isNotInAlbum, isPersonPage, isTrashed, key, lensModel, libraryView, make, model, ocr, order, orderBy, originalFileName, ownerId, personId, personIds, rating, slug, spaceId, spacePersonId, spacePersonIds, stackCountInAlbum, state, tagId, tagIds, takenAfter, takenBefore, $type, userId, visibility, withCoordinates, withPartners, withSharedSpaces, withStacked }: {
     albumId?: string;
+    aspectClasses?: AssetAspectClass[];
     bbox?: string;
     bucketSize?: TimeBucketSize;
     city?: string;
     country?: string;
     description?: string;
+    hasCoordinates?: boolean;
     isFavorite?: boolean;
     isInAlbum?: boolean;
     isNotInAlbum?: boolean;
+    isPersonPage?: boolean;
     isTrashed?: boolean;
     key?: string;
     lensModel?: string;
+    libraryView?: LibraryView;
     make?: string;
     model?: string;
     ocr?: string;
@@ -10768,6 +12418,7 @@ export function getTimeBuckets({ albumId, bbox, bucketSize, city, country, descr
     spaceId?: string;
     spacePersonId?: string;
     spacePersonIds?: string[];
+    stackCountInAlbum?: boolean;
     state?: string;
     tagId?: string;
     tagIds?: string[];
@@ -10786,17 +12437,21 @@ export function getTimeBuckets({ albumId, bbox, bucketSize, city, country, descr
         data: TimeBucketsResponseDto[];
     }>(`/timeline/buckets${QS.query(QS.explode({
         albumId,
+        aspectClasses,
         bbox,
         bucketSize,
         city,
         country,
         description,
+        hasCoordinates,
         isFavorite,
         isInAlbum,
         isNotInAlbum,
+        isPersonPage,
         isTrashed,
         key,
         lensModel,
+        libraryView,
         make,
         model,
         ocr,
@@ -10811,6 +12466,7 @@ export function getTimeBuckets({ albumId, bbox, bucketSize, city, country, descr
         spaceId,
         spacePersonId,
         spacePersonIds,
+        stackCountInAlbum,
         state,
         tagId,
         tagIds,
@@ -10865,6 +12521,133 @@ export function restoreAssets({ bulkIdsDto }: {
         method: "POST",
         body: bulkIdsDto
     })));
+}
+/**
+ * Get upload options
+ */
+export function getUploadOptions(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText("/uploads", {
+        ...opts,
+        method: "OPTIONS"
+    }));
+}
+/**
+ * Start an upload
+ */
+export function startUpload({ key, reprDigest, slug, uploadComplete, uploadDraftInteropVersion, uploadLength, xImmichAssetData, body }: {
+    key?: string;
+    reprDigest: string;
+    slug?: string;
+    uploadComplete?: "?0" | "?1";
+    uploadDraftInteropVersion?: number;
+    uploadLength?: number;
+    xImmichAssetData: string;
+    body?: Blob;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 104;
+    } | {
+        status: 200;
+        data: AssetMediaResponseDto;
+    } | {
+        status: 201;
+    }>(`/uploads${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts,
+        method: "POST",
+        body,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "repr-digest": reprDigest,
+            "upload-complete": uploadComplete,
+            "upload-draft-interop-version": uploadDraftInteropVersion,
+            "upload-length": uploadLength,
+            "x-immich-asset-data": xImmichAssetData
+        })
+    }));
+}
+/**
+ * Cancel an upload
+ */
+export function cancelUpload({ id, key, slug }: {
+    id: string;
+    key?: string;
+    slug?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/uploads/${encodeURIComponent(id)}${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts,
+        method: "DELETE"
+    }));
+}
+/**
+ * Get upload status
+ */
+export function getUploadStatus({ id, key, slug }: {
+    id: string;
+    key?: string;
+    slug?: string;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/uploads/${encodeURIComponent(id)}${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts
+    }));
+}
+/**
+ * Resume an upload
+ */
+export function resumeUpload({ id, key, slug, uploadComplete, uploadLength, uploadOffset, body }: {
+    id: string;
+    key?: string;
+    slug?: string;
+    uploadComplete: "?0" | "?1";
+    uploadLength?: number;
+    uploadOffset: number;
+    body?: Blob;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AssetMediaResponseDto;
+    } | {
+        status: 204;
+    } | {
+        status: 409;
+    }>(`/uploads/${encodeURIComponent(id)}${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts,
+        method: "PATCH",
+        body,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            "upload-complete": uploadComplete,
+            "upload-length": uploadLength,
+            "upload-offset": uploadOffset
+        })
+    }));
+}
+/**
+ * Upload a sidecar
+ */
+export function uploadSidecar({ id, key, slug, body }: {
+    id: string;
+    key?: string;
+    slug?: string;
+    body: Blob;
+}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchText(`/uploads/${encodeURIComponent(id)}/sidecar${QS.query(QS.explode({
+        key,
+        slug
+    }))}`, {
+        ...opts,
+        method: "PUT",
+        body
+    }));
 }
 /**
  * Get all user groups
@@ -10981,7 +12764,7 @@ export function updateMyUser({ userUpdateMeDto }: {
         data: UserAdminResponseDto;
     }>("/users/me", oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: userUpdateMeDto
     })));
 }
@@ -11096,7 +12879,7 @@ export function updateMyPreferences({ userPreferencesUpdateDto }: {
         data: UserPreferencesResponseDto;
     }>("/users/me/preferences", oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: userPreferencesUpdateDto
     })));
 }
@@ -11263,7 +13046,7 @@ export function updateWorkflow({ id, workflowUpdateDto }: {
         data: WorkflowResponseDto;
     }>(`/workflows/${encodeURIComponent(id)}`, oazapfts.json({
         ...opts,
-        method: "PUT",
+        method: "PATCH",
         body: workflowUpdateDto
     })));
 }
@@ -11360,6 +13143,16 @@ export enum CQMode {
     Cqp = "cqp",
     Icq = "icq"
 }
+export enum DataSaverVideoResolution {
+    $480 = "480",
+    $720 = "720",
+    $1080 = "1080"
+}
+export enum DataSaverVideoCodec {
+    H264 = "h264",
+    Hevc = "hevc",
+    Av1 = "av1"
+}
 export enum HlsVideoResolution {
     $480 = 480,
     $720 = 720,
@@ -11384,8 +13177,15 @@ export enum Colorspace {
     Srgb = "srgb",
     P3 = "p3"
 }
+export enum ImageEffort {
+    Low = "low",
+    Medium = "medium",
+    High = "high",
+    Max = "max"
+}
 export enum ImageFormat {
     Jpeg = "jpeg",
+    Jxl = "jxl",
     Webp = "webp"
 }
 export enum LogLevel {
@@ -11396,6 +13196,10 @@ export enum LogLevel {
     Error = "error",
     Fatal = "fatal"
 }
+export enum SpatialSceneOffer {
+    Suitable = "suitable",
+    All = "all"
+}
 export enum ReleaseChannel {
     Stable = "stable",
     ReleaseCandidate = "releaseCandidate"
@@ -11403,6 +13207,12 @@ export enum ReleaseChannel {
 export enum OAuthTokenEndpointAuthMethod {
     ClientSecretPost = "client_secret_post",
     ClientSecretBasic = "client_secret_basic"
+}
+export enum ConfigSource {
+    Default = "default",
+    Database = "database",
+    File = "file",
+    Env = "env"
 }
 export enum Recommendation {
     Confident = "confident",
@@ -11423,7 +13233,8 @@ export enum MaintenanceAction {
     Start = "start",
     End = "end",
     SelectDatabaseRestore = "select_database_restore",
-    RestoreDatabase = "restore_database"
+    RestoreDatabase = "restore_database",
+    Rollback = "rollback"
 }
 export enum StorageFolder {
     EncodedVideo = "encoded-video",
@@ -11447,6 +13258,13 @@ export enum NotificationType {
     AlbumUpdate = "AlbumUpdate",
     ClusterGroupRequest = "ClusterGroupRequest",
     Custom = "Custom"
+}
+export enum EmailTemplate {
+    Test = "test",
+    Welcome = "welcome",
+    ResetPassword = "reset-password",
+    AlbumInvite = "album-invite",
+    AlbumUpdate = "album-update"
 }
 export enum UserStatus {
     Active = "active",
@@ -11492,6 +13310,15 @@ export enum BulkIdErrorReason {
     NotFound = "not_found",
     Unknown = "unknown",
     Validation = "validation"
+}
+export enum PersonUserRole {
+    Read = "read",
+    Write = "write",
+    Admin = "admin"
+}
+export enum Type {
+    UserPerson = "user-person",
+    SpacePerson = "space-person"
 }
 export enum Permission {
     All = "all",
@@ -11542,6 +13369,7 @@ export enum Permission {
     BackupDelete = "backup.delete",
     ClusterGroupRead = "clusterGroup.read",
     ClusterGroupLeave = "clusterGroup.leave",
+    ClusterGroupAdmin = "clusterGroup.admin",
     ClusterGroupRequestCreate = "clusterGroupRequest.create",
     ClusterGroupRequestRead = "clusterGroupRequest.read",
     ClusterGroupRequestDelete = "clusterGroupRequest.delete",
@@ -11550,6 +13378,8 @@ export enum Permission {
     UserConfigRead = "userConfig.read",
     DuplicateRead = "duplicate.read",
     DuplicateDelete = "duplicate.delete",
+    CleanupRead = "cleanup.read",
+    CleanupUpdate = "cleanup.update",
     FaceCreate = "face.create",
     FaceRead = "face.read",
     FaceUpdate = "face.update",
@@ -11582,6 +13412,9 @@ export enum Permission {
     PartnerRead = "partner.read",
     PartnerUpdate = "partner.update",
     PartnerDelete = "partner.delete",
+    PasskeyRead = "passkey.read",
+    PasskeyUpdate = "passkey.update",
+    PasskeyDelete = "passkey.delete",
     PersonCreate = "person.create",
     PersonRead = "person.read",
     PersonUpdate = "person.update",
@@ -11710,15 +13543,6 @@ export enum AssetJobName {
     RegenerateThumbnail = "regenerate-thumbnail",
     TranscodeVideo = "transcode-video"
 }
-export enum PersonUserRole {
-    Read = "read",
-    Write = "write",
-    Admin = "admin"
-}
-export enum Type {
-    UserPerson = "user-person",
-    SpacePerson = "space-person"
-}
 export enum AssetEditAction {
     Crop = "crop",
     Rotate = "rotate",
@@ -11729,15 +13553,66 @@ export enum MirrorAxis {
     Vertical = "vertical"
 }
 export enum AssetMediaSize {
-    Original = "original",
     Fullsize = "fullsize",
     Preview = "preview",
     Thumbnail = "thumbnail"
+}
+export enum CleanupQueue {
+    Rewind = "rewind",
+    SpaceHogs = "space_hogs",
+    Bursts = "bursts",
+    Screenshots = "screenshots",
+    Blurry = "blurry"
+}
+export enum CleanupSkipReason {
+    NotFound = "not_found",
+    OutOfScope = "out_of_scope",
+    AlreadyTrashed = "already_trashed"
+}
+export enum CleanupListQueue {
+    SpaceHogs = "space_hogs",
+    Bursts = "bursts",
+    Screenshots = "screenshots",
+    Blurry = "blurry"
+}
+export enum CleanupBlurReason {
+    All = "all",
+    Blurry = "blurry",
+    Dark = "dark",
+    Bright = "bright"
+}
+export enum CleanupStrictness {
+    Lenient = "lenient",
+    Balanced = "balanced",
+    Strict = "strict"
+}
+export enum CleanupAssetTypeFilter {
+    All = "all",
+    Image = "image",
+    Video = "video"
+}
+export enum CleanupBurstSource {
+    BurstId = "burstId",
+    TimeWindow = "timeWindow"
+}
+export enum CleanupCountQueue {
+    SpaceHogs = "space_hogs",
+    Bursts = "bursts",
+    Screenshots = "screenshots",
+    Blurry = "blurry",
+    Duplicates = "duplicates"
 }
 export enum SourceType {
     MachineLearning = "machine-learning",
     Exif = "exif",
     Manual = "manual"
+}
+export enum AssetAspectClass {
+    Landscape = "landscape",
+    Square = "square",
+    Portrait = "portrait",
+    PanoramaWide = "panorama-wide",
+    PanoramaTall = "panorama-tall"
 }
 export enum MapMediaType {
     Image = "IMAGE",
@@ -11787,7 +13662,10 @@ export enum QueueName {
     IntegrityCheck = "integrityCheck",
     Editor = "editor",
     StorageBackendMigration = "storageBackendMigration",
-    Classification = "classification"
+    Classification = "classification",
+    QualityAnalysis = "qualityAnalysis",
+    SpatialScene = "spatialScene",
+    PersonCover = "personCover"
 }
 export enum QueueCommand {
     Start = "start",
@@ -11810,7 +13688,15 @@ export enum PartnerDirection {
     SharedBy = "shared-by",
     SharedWith = "shared-with"
 }
-export enum Type2 {
+export enum PeopleListSortBy {
+    Name = "name",
+    PhotoCount = "photoCount"
+}
+export enum PersonType {
+    Person = "person",
+    Pet = "pet"
+}
+export enum ScopedPersonProfileType {
     Person = "person",
     SpacePerson = "space-person"
 }
@@ -11827,6 +13713,7 @@ export enum WorkflowType {
 export enum WorkflowTrigger {
     AssetCreate = "AssetCreate",
     AssetMetadataExtraction = "AssetMetadataExtraction",
+    AssetOcrExtraction = "AssetOcrExtraction",
     AssetTagged = "AssetTagged"
 }
 export enum JobName {
@@ -11845,12 +13732,16 @@ export enum JobName {
     AssetFileMigration = "AssetFileMigration",
     AssetGenerateThumbnailsQueueAll = "AssetGenerateThumbnailsQueueAll",
     AssetGenerateThumbnails = "AssetGenerateThumbnails",
+    AssetUploadCleanup = "AssetUploadCleanup",
+    AssetUploadCleanupQueueAll = "AssetUploadCleanupQueueAll",
     AuditTableCleanup = "AuditTableCleanup",
+    AuthChallengeCleanup = "AuthChallengeCleanup",
     DatabaseBackup = "DatabaseBackup",
     FacialRecognitionQueueAll = "FacialRecognitionQueueAll",
     FacialRecognition = "FacialRecognition",
     FaceIdentityBackfill = "FaceIdentityBackfill",
     FaceIdentityMaintenanceAfterRecognition = "FaceIdentityMaintenanceAfterRecognition",
+    FaceIdentityCrossOwnerRepair = "FaceIdentityCrossOwnerRepair",
     FaceRepairScan = "FaceRepairScan",
     FaceSuggestionMaintenance = "FaceSuggestionMaintenance",
     PersonSuggestionScanQueueAll = "PersonSuggestionScanQueueAll",
@@ -11862,8 +13753,6 @@ export enum JobName {
     LibraryDeleteCheck = "LibraryDeleteCheck",
     LibraryDelete = "LibraryDelete",
     LibraryRemoveAsset = "LibraryRemoveAsset",
-    LibraryScanAssetsQueueAll = "LibraryScanAssetsQueueAll",
-    LibrarySyncAssets = "LibrarySyncAssets",
     LibrarySyncFilesQueueAll = "LibrarySyncFilesQueueAll",
     LibrarySyncFiles = "LibrarySyncFiles",
     LibraryScanQueueAll = "LibraryScanQueueAll",
@@ -11882,6 +13771,7 @@ export enum JobName {
     PersonGenerateThumbnail = "PersonGenerateThumbnail",
     SessionCleanup = "SessionCleanup",
     SendMail = "SendMail",
+    SendApprise = "SendApprise",
     SidecarQueueAll = "SidecarQueueAll",
     SidecarCheck = "SidecarCheck",
     SidecarWrite = "SidecarWrite",
@@ -11897,6 +13787,13 @@ export enum JobName {
     PetDetection = "PetDetection",
     PetRecognitionQueueAll = "PetRecognitionQueueAll",
     PetRecognition = "PetRecognition",
+    SpatialSceneQueueAll = "SpatialSceneQueueAll",
+    SpatialScene = "SpatialScene",
+    PersonCoverQueueAll = "PersonCoverQueueAll",
+    PersonCover = "PersonCover",
+    SpacePersonCover = "SpacePersonCover",
+    AssetEncodeDataSaverVideoQueueAll = "AssetEncodeDataSaverVideoQueueAll",
+    AssetEncodeDataSaverVideo = "AssetEncodeDataSaverVideo",
     WorkflowAssetTrigger = "WorkflowAssetTrigger",
     IntegrityUntrackedFilesQueueAll = "IntegrityUntrackedFilesQueueAll",
     IntegrityUntrackedFiles = "IntegrityUntrackedFiles",
@@ -11924,21 +13821,39 @@ export enum JobName {
     SharedSpaceAlbumGrantReconcileSweep = "SharedSpaceAlbumGrantReconcileSweep",
     SharedSpaceIdentityReconciliationSweep = "SharedSpaceIdentityReconciliationSweep",
     AssetClassifyQueueAll = "AssetClassifyQueueAll",
-    AssetClassify = "AssetClassify"
+    AssetClassify = "AssetClassify",
+    AssetAnalyzeQualityQueueAll = "AssetAnalyzeQualityQueueAll",
+    AssetAnalyzeQuality = "AssetAnalyzeQuality",
+    MemoryRuleGenerate = "MemoryRuleGenerate",
+    AssetVideoTrimGenerate = "AssetVideoTrimGenerate"
 }
 export enum QueueJobStatus {
     Active = "active",
     Failed = "failed",
     Completed = "completed",
     Delayed = "delayed",
-    Waiting = "waiting",
-    Paused = "paused"
+    Waiting = "waiting"
+}
+export enum LibraryView {
+    Personal = "personal",
+    Spaces = "spaces"
 }
 export enum SearchOrderField {
     FileCreatedAt = "fileCreatedAt",
     LocalDateTime = "localDateTime",
     FileSizeInBytes = "fileSizeInBytes",
     Rating = "rating"
+}
+export enum SearchOptionsDimension {
+    Availability = "availability",
+    Total = "total",
+    Time = "time",
+    People = "people",
+    Tags = "tags",
+    Places = "places",
+    Cameras = "cameras",
+    Ratings = "ratings",
+    MediaTypes = "mediaTypes"
 }
 export enum SearchSuggestionType {
     Country = "country",
@@ -12001,6 +13916,7 @@ export enum SyncEntityType {
     PartnerStackV1 = "PartnerStackV1",
     AlbumV1 = "AlbumV1",
     AlbumV2 = "AlbumV2",
+    AlbumV3 = "AlbumV3",
     AlbumDeleteV1 = "AlbumDeleteV1",
     AlbumUserV1 = "AlbumUserV1",
     AlbumUserBackfillV1 = "AlbumUserBackfillV1",
@@ -12047,6 +13963,11 @@ export enum SyncEntityType {
     SharedSpaceToAssetV1 = "SharedSpaceToAssetV1",
     SharedSpaceToAssetDeleteV1 = "SharedSpaceToAssetDeleteV1",
     SharedSpaceToAssetBackfillV1 = "SharedSpaceToAssetBackfillV1",
+    SharedSpaceStackV1 = "SharedSpaceStackV1",
+    SharedSpaceStackBackfillV1 = "SharedSpaceStackBackfillV1",
+    SharedSpaceStackAlbumBackfillV1 = "SharedSpaceStackAlbumBackfillV1",
+    SharedSpaceStackLibraryBackfillV1 = "SharedSpaceStackLibraryBackfillV1",
+    SharedSpaceStackDeleteV1 = "SharedSpaceStackDeleteV1",
     LibraryV1 = "LibraryV1",
     LibraryDeleteV1 = "LibraryDeleteV1",
     LibraryAssetCreateV1 = "LibraryAssetCreateV1",
@@ -12078,19 +13999,33 @@ export enum SyncEntityType {
     SharedSpaceAlbumAssetExifCreateV1 = "SharedSpaceAlbumAssetExifCreateV1",
     SharedSpaceAlbumAssetExifUpdateV1 = "SharedSpaceAlbumAssetExifUpdateV1",
     SharedSpaceAlbumAssetExifBackfillV1 = "SharedSpaceAlbumAssetExifBackfillV1",
+    SharedSpacePersonV1 = "SharedSpacePersonV1",
+    SharedSpacePersonBackfillV1 = "SharedSpacePersonBackfillV1",
+    SharedSpacePersonDeleteV1 = "SharedSpacePersonDeleteV1",
+    SharedSpaceAssetFaceCreateV1 = "SharedSpaceAssetFaceCreateV1",
+    SharedSpaceAssetFaceUpdateV1 = "SharedSpaceAssetFaceUpdateV1",
+    SharedSpaceAssetFaceBackfillV1 = "SharedSpaceAssetFaceBackfillV1",
+    SharedSpacePersonFaceV1 = "SharedSpacePersonFaceV1",
+    SharedSpacePersonFaceBackfillV1 = "SharedSpacePersonFaceBackfillV1",
+    SharedSpacePersonFaceDeleteV1 = "SharedSpacePersonFaceDeleteV1",
+    SharedSpacePersonAliasV1 = "SharedSpacePersonAliasV1",
+    SharedSpacePersonAliasDeleteV1 = "SharedSpacePersonAliasDeleteV1",
+    FaceIdentityFavoriteV1 = "FaceIdentityFavoriteV1",
+    FaceIdentityFavoriteDeleteV1 = "FaceIdentityFavoriteDeleteV1",
+    PersonIdentityV1 = "PersonIdentityV1",
+    PersonIdentityDeleteV1 = "PersonIdentityDeleteV1",
     SyncAckV1 = "SyncAckV1",
     SyncResetV1 = "SyncResetV1",
-    SyncCompleteV1 = "SyncCompleteV1"
+    SyncCompleteV1 = "SyncCompleteV1",
+    SyncPendingResetV1 = "SyncPendingResetV1"
 }
 export enum SyncRequestType {
-    AlbumsV1 = "AlbumsV1",
     AlbumsV2 = "AlbumsV2",
+    AlbumsV3 = "AlbumsV3",
     AlbumUsersV1 = "AlbumUsersV1",
     AlbumToAssetsV1 = "AlbumToAssetsV1",
-    AlbumAssetsV1 = "AlbumAssetsV1",
     AlbumAssetsV2 = "AlbumAssetsV2",
     AlbumAssetExifsV1 = "AlbumAssetExifsV1",
-    AssetsV1 = "AssetsV1",
     AssetsV2 = "AssetsV2",
     AssetExifsV1 = "AssetExifsV1",
     AssetEditsV1 = "AssetEditsV1",
@@ -12104,22 +14039,22 @@ export enum SyncRequestType {
     MemoryToAssetsV1 = "MemoryToAssetsV1",
     MemoryToAssetsV2 = "MemoryToAssetsV2",
     PartnersV1 = "PartnersV1",
-    PartnerAssetsV1 = "PartnerAssetsV1",
     PartnerAssetsV2 = "PartnerAssetsV2",
     PartnerAssetExifsV1 = "PartnerAssetExifsV1",
     PartnerStacksV1 = "PartnerStacksV1",
     StacksV1 = "StacksV1",
     UsersV1 = "UsersV1",
     PeopleV1 = "PeopleV1",
-    AssetFacesV1 = "AssetFacesV1",
     AssetFacesV2 = "AssetFacesV2",
     AssetFacesV3 = "AssetFacesV3",
     UserMetadataV1 = "UserMetadataV1",
+    PendingResetV1 = "PendingResetV1",
     SharedSpacesV1 = "SharedSpacesV1",
     SharedSpaceMembersV1 = "SharedSpaceMembersV1",
     SharedSpaceAssetsV1 = "SharedSpaceAssetsV1",
     SharedSpaceAssetExifsV1 = "SharedSpaceAssetExifsV1",
     SharedSpaceToAssetsV1 = "SharedSpaceToAssetsV1",
+    SharedSpaceStacksV1 = "SharedSpaceStacksV1",
     LibrariesV1 = "LibrariesV1",
     LibraryAssetsV1 = "LibraryAssetsV1",
     LibraryAssetExifsV1 = "LibraryAssetExifsV1",
@@ -12130,7 +14065,12 @@ export enum SyncRequestType {
     SharedSpaceAlbumToAssetsV1 = "SharedSpaceAlbumToAssetsV1",
     SharedSpaceAlbumAssetsV1 = "SharedSpaceAlbumAssetsV1",
     SharedSpaceAlbumAssetExifsV1 = "SharedSpaceAlbumAssetExifsV1",
-    SharedSpaceAlbumHiddensV1 = "SharedSpaceAlbumHiddensV1"
+    SharedSpaceAlbumHiddensV1 = "SharedSpaceAlbumHiddensV1",
+    SharedSpacePeopleV1 = "SharedSpacePeopleV1",
+    SharedSpaceAssetFacesV1 = "SharedSpaceAssetFacesV1",
+    SharedSpacePersonFacesV1 = "SharedSpacePersonFacesV1",
+    SharedSpacePersonAliasesV1 = "SharedSpacePersonAliasesV1",
+    SpacePersonFavoritesV1 = "SpacePersonFavoritesV1"
 }
 export enum TimeBucketSize {
     Year = "year",
@@ -12159,8 +14099,36 @@ export enum ReleaseType {
     Prepatch = "prepatch",
     Prerelease = "prerelease"
 }
+export enum ServerFeatureLevel {
+    FeatureLevel = 1,
+    Passkeys = 2,
+    SyncPendingReset = 3,
+    AlbumPinning = 4,
+    ResumableUploads = 5
+}
 export enum UserMetadataKey {
     Preferences = "preferences",
     License = "license",
     Onboarding = "onboarding"
+}
+export enum ValidationIssueCode {
+    InvalidType = "invalid_type",
+    InvalidValue = "invalid_value",
+    InvalidUnion = "invalid_union",
+    InvalidElement = "invalid_element",
+    InvalidKey = "invalid_key",
+    InvalidFormat = "invalid_format",
+    TooSmall = "too_small",
+    TooBig = "too_big",
+    NotMultipleOf = "not_multiple_of",
+    UnrecognizedKeys = "unrecognized_keys",
+    Custom = "custom"
+}
+export enum ValidationFormat {
+    Email = "email",
+    Url = "url",
+    Uuid = "uuid",
+    Date = "date",
+    Datetime = "datetime",
+    Regex = "regex"
 }

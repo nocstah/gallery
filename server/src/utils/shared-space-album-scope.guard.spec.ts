@@ -60,7 +60,7 @@ const EXTRA_FILES = ['src/utils/database.ts'];
 // encode the direct/library/album access path). Detected as bare identifiers so a
 // call, spread, or import all count.
 const SPACE_HELPER =
-  /\b(spaceAssetPathBranches|spaceAlbumAssetExists|spaceAlbumAssetExistsSql|spaceContributedAssetExists|spaceDirectAssetExists|spaceLibraryAssetExists|accessibleSpaces|accessibleSpaceAlbums|accessibleLibraries|sharedWithViewer|ownedOrSharedWithViewer|albumConfinedToViewer|albumMembership|spaceLinkedAlbumIds)\b/;
+  /\b(spaceAssetPathBranches|spaceAssetIdIn|spaceAssetReached|spaceAssetIdSource|spaceAlbumAssetExists|spaceAlbumAssetExistsSql|spaceContributedAssetExists|spaceDirectAssetExists|spaceLibraryAssetExists|accessibleSpaces|accessibleSpaceAlbums|accessibleLibraries|sharedWithViewer|ownedOrSharedWithViewer|albumConfinedToViewer|albumMembership|spaceLinkedAlbumIds)\b/;
 
 // The raw join tables. A reference to any of these is also a space read.
 const SPACE_TABLE = /\bshared_space_(asset|library|album)\b/;
@@ -113,6 +113,8 @@ const NON_DECL = new Set([
   // misattributing the enclosing membership/retention fn and defeating its VIS_ALLOWLIST entry.
   'spaceAlbumAssetExists',
   'spaceContributedAssetExists',
+  // Same reason: `inSharedAlbum(viewerId, 'asset.id'),` as the first element of `eb.or([...])` (viewer-albums.ts).
+  'inSharedAlbum',
   // SQL keywords that appear as the first token in raw sql`` template literal lines
   // and would otherwise be misidentified as TypeScript function names by DECL.
   'AND',
@@ -198,15 +200,34 @@ const ALBUM_ALLOWLIST: Record<string, string> = {
     'library-path EXIF restore write-infra; no album arm applies (mirrors emitLibraryAssetVisibilityPurge)',
 };
 
+// Comment lines, by block: since eslint-plugin-unicorn v78 (no-asterisk-prefix-in-documentation-comments)
+// a doc comment's body lines no longer start with `*`, so a prefix test would read them as code.
+const commentLines = (lines: string[]): boolean[] => {
+  let inBlock = false;
+  return lines.map((raw) => {
+    const trimmed = raw.trim();
+    if (inBlock) {
+      inBlock = !trimmed.includes('*/');
+      return true;
+    }
+    if (trimmed.startsWith('/*')) {
+      inBlock = !trimmed.includes('*/', 2);
+      return true;
+    }
+    return trimmed.startsWith('//') || trimmed.startsWith('*');
+  });
+};
+
 describe('space-album scope guard: every library scoping arm has album coverage', () => {
   it.each(SCOPING_FILES)('%s', (file) => {
     const lines = readFileSync(join(SERVER_ROOT, file), 'utf8').split('\n');
+    const isComment = commentLines(lines);
     const orphans: string[] = [];
 
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
       const trimmed = raw.trim();
-      if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+      if (isComment[i]) {
         continue;
       }
       if (!LIBRARY_REF.test(raw)) {
@@ -283,6 +304,10 @@ const VIS_ALLOWLIST: Record<string, string> = {
   //   metadata row — never asset rows. No asset content is served, so no gate applies.
   'shared-space.repository.ts::findSpaceForAssetAndUser':
     'membership lookup; returns spaceId, not asset data (on album-leg allowlist too)',
+  // #917: ungated like findSpaceForAssetAndUser and album access, on purpose. A gate would drop the uploader's opt-out,
+  // and so show their names, on a photo that is no longer shareable but still in the viewer's album.
+  'shared-space.repository.ts::isUploaderWithholdingNames':
+    "boolean check of the uploader's Share person names setting; no asset data",
   'shared-space.repository.ts::getLinkedLibraries': 'returns library metadata rows, not asset rows',
   'shared-space.repository.ts::hasLibraryLink': 'boolean link-existence check; no asset data',
   'shared-space.repository.ts::hasAlbumLink': 'boolean link-existence check; no asset data',
@@ -290,6 +315,10 @@ const VIS_ALLOWLIST: Record<string, string> = {
   'shared-space.repository.ts::getLinkedAlbumsContainingAssets':
     "resolves linked-album id/name for the caller's OWN selected assetIds (remove-from-space message); returns album metadata only, no asset content",
   'shared-space.repository.ts::getSpacesLinkedToAlbum': 'returns space-album link metadata (ids/flags), not asset rows',
+  // Space people sync (specs/2026-12-04-space-people-sync-design.md): person rows and person-face links carry ids and
+  // person fields only; the faces themselves go through SharedSpaceAssetFaceSync, which is gated.
+  'space-people-sync.repository.ts::getUpserts':
+    'space person rows and { spaceId, personId, assetFaceId } links; no asset data',
   // #1041: resolves WHICH spaces/albums/libraries the caller has hidden from their own timeline.
   // Returns id lists used to build a subtraction predicate; it never selects from `asset`, so
   // there is no asset content for a visibility gate to protect. The gate belongs on the timeline
@@ -373,6 +402,10 @@ const VIS_ALLOWLIST: Record<string, string> = {
   // — Sync scope helper: accessibleLibraries builds a UNION of library ids (owned +
   //   space-linked) used as a subquery scope. It returns library ids, never asset rows;
   //   the asset streams that USE it (LibraryAssetSync/ExifSync) carry the visibility gate.
+  // #1162: an album-membership test on an asset row the caller has already scoped and gated; it narrows the
+  // caller's set and returns no rows of its own.
+  'viewer-albums.ts::inViewerAlbum':
+    'membership predicate on the caller\'s already-gated asset row ("Has no album"); returns no asset rows',
   'gallery-sync.repository.ts::accessibleLibraries':
     'returns library ids only (UNION of owned + space-linked), not asset rows',
 
@@ -395,6 +428,11 @@ const VIS_ALLOWLIST: Record<string, string> = {
   // rows. The library asset streams (LibraryAssetSync/ExifSync) carry the gate.
   'gallery-sync.repository.ts::getCreatedAfter':
     'streams library_user access-grant metadata (accessibleLibraries-scoped), not asset rows',
+
+  // Library Cleanup (specs/2026-09-23-library-cleanup-design.md): POST /cleanup/in-spaces warns
+  // the caller before trashing an asset that also lives in a shared space.
+  'cleanup.repository.ts::getAssetIdsInSpaces':
+    'returns asset ids only (Library Cleanup Space-warning); caller already scoped to own assets',
 };
 
 const VIS_WINDOW = 50;
@@ -402,13 +440,14 @@ const VIS_WINDOW = 50;
 describe('space-visibility gate guard: every space asset read has a visibility gate', () => {
   it.each(SCOPING_FILES)('%s', (file) => {
     const lines = readFileSync(join(SERVER_ROOT, file), 'utf8').split('\n');
+    const isComment = commentLines(lines);
     const orphans: string[] = [];
 
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i];
       const trimmed = raw.trim();
 
-      if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+      if (isComment[i]) {
         continue;
       }
       if (!SPACE_READ_MARKER.test(raw)) {

@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { InjectKysely } from 'nestjs-kysely';
 import type {
   ExpressionBuilder,
   InsertQueryBuilder,
@@ -9,13 +8,22 @@ import type {
   Selectable,
   Updateable,
 } from 'kysely';
+import { InjectKysely } from 'nestjs-kysely';
 import { columns } from 'src/database.js';
-import { Chunked, ChunkedSet, DummyValue, GenerateSql } from 'src/decorators.js';
+import {
+  Chunked,
+  ChunkedArray,
+  ChunkedSet,
+  DATABASE_PARAMETER_CHUNK_SIZE,
+  DummyValue,
+  GenerateSql,
+} from 'src/decorators.js';
+import { assetOwnerTagIds } from 'src/gallery/utils/asset-owner-tags.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
 import { TagAssetTable } from 'src/schema/tables/tag-asset.table.js';
 import { TagTable } from 'src/schema/tables/tag.table.js';
-import { asUuid } from 'src/utils/database.js';
+import { anyUuid, asUuid } from 'src/utils/database.js';
 import { sharedWithViewer } from 'src/utils/shared-space-album-scope.js';
 
 @Injectable()
@@ -71,7 +79,7 @@ export class TagRepository {
   getAll(userId: string) {
     return this.db
       .selectFrom('tag')
-      .select(columns.tag)
+      .select([...columns.tag, 'tag.userId'])
       .where((eb) => this.ownedOrSpaceAccessible(eb, userId))
       .orderBy('value')
       .execute();
@@ -90,6 +98,17 @@ export class TagRepository {
           .where((eb) => sharedWithViewer(eb, { scope: { memberUserId: userId }, albumTimelineGate: 'none' })),
       ),
     ]);
+  }
+
+  @GenerateSql({ params: [[DummyValue.UUID]] })
+  getIdsForAssets(assetIds: string[]) {
+    return this.db
+      .selectFrom('tag_asset')
+      .select('tagId')
+      .select((eb) => eb.fn.agg<string[]>('array_agg', ['assetId']).as('assetIds'))
+      .where('assetId', 'in', assetIds)
+      .groupBy('tagId')
+      .execute();
   }
 
   @GenerateSql({ params: [{ userId: DummyValue.UUID, color: DummyValue.STRING, value: DummyValue.STRING }] })
@@ -206,8 +225,8 @@ export class TagRepository {
     await this.db.deleteFrom('tag_asset').where('tagId', '=', tagId).where('assetId', 'in', assetIds).execute();
   }
 
-  @GenerateSql({ params: [[{ assetId: DummyValue.UUID, tagIds: DummyValue.UUID }]] })
-  @Chunked()
+  @GenerateSql({ params: [[{ assetId: DummyValue.UUID, tagId: DummyValue.UUID }]] })
+  @ChunkedArray({ chunkSize: DATABASE_PARAMETER_CHUNK_SIZE / 2 })
   upsertAssetIds(items: Insertable<TagAssetTable>[]) {
     if (items.length === 0) {
       return Promise.resolve([]);
@@ -221,11 +240,30 @@ export class TagRepository {
       .execute();
   }
 
+  @GenerateSql({ params: [[DummyValue.UUID], [DummyValue.UUID]] })
+  deleteAssetIds(tagIds: string[], assetIds: string[]) {
+    if (tagIds.length === 0 || assetIds.length === 0) {
+      return Promise.resolve([]);
+    }
+
+    return this.db
+      .deleteFrom('tag_asset')
+      .where('tagId', '=', anyUuid(tagIds))
+      .where('assetId', '=', anyUuid(assetIds))
+      .returningAll()
+      .execute();
+  }
+
   @GenerateSql({ params: [DummyValue.UUID, [DummyValue.UUID]] })
   @Chunked({ paramIndex: 1 })
   replaceAssetTags(assetId: string, tagIds: string[]) {
     return this.db.transaction().execute(async (tx) => {
-      await tx.deleteFrom('tag_asset').where('assetId', '=', assetId).execute();
+      // gallery-fork (#992): replace only the owner's tags; a space editor's tag on the asset stays
+      await tx
+        .deleteFrom('tag_asset')
+        .where('assetId', '=', assetId)
+        .where('tagId', 'in', assetOwnerTagIds(assetId))
+        .execute();
 
       if (tagIds.length === 0) {
         return;

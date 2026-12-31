@@ -1,4 +1,5 @@
 import string
+from functools import lru_cache
 from io import BytesIO
 from typing import Any
 
@@ -6,10 +7,15 @@ import cv2
 import numpy as np
 import orjson
 from numpy.typing import NDArray
-from PIL import Image
+from PIL import Image, ImageCms
+from pillow_jxl import JpegXLImagePlugin
 
 _PIL_RESAMPLING_METHODS = {resampling.name.lower(): resampling for resampling in Image.Resampling}
 _PUNCTUATION_TRANS = str.maketrans("", "", string.punctuation)
+_SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+
+# Requests are already decoded in parallel, so don't start a thread per core for each one
+JpegXLImagePlugin.DECODE_THREADS = 0
 
 
 def resize_pil(img: Image.Image, size: int, resample: Image.Resampling = Image.Resampling.BICUBIC) -> Image.Image:
@@ -54,9 +60,19 @@ def decode_pil(image_bytes: bytes | Image.Image | NDArray[np.uint8]) -> Image.Im
         case bytes():
             image = Image.open(BytesIO(image_bytes))
     image.load()
+    icc = image.info.get("icc_profile")
     if not image.mode == "RGB":
         image = image.convert("RGB")
+    if icc:
+        image = _srgb_transform(icc).apply_in_place(image)
+        del image.info["icc_profile"]
     return image
+
+
+@lru_cache
+def _srgb_transform(icc: bytes) -> ImageCms.ImageCmsTransform:
+    profile = ImageCms.ImageCmsProfile(BytesIO(icc))
+    return ImageCms.buildTransform(profile, _SRGB, "RGB", "RGB")
 
 
 def clean_text(text: str, canonicalize: bool = False) -> str:
@@ -87,6 +103,8 @@ def letterbox(image: NDArray[np.uint8] | Image.Image, size: int) -> tuple[NDArra
         new_height, new_width = size, int(size * width / height)
     else:
         new_width, new_height = size, int(size * height / width)
+    # Gallery (#1278): past size:1 the short side truncates to 0 and cv2.resize raises; keep it 1 pixel.
+    new_width, new_height = max(1, new_width), max(1, new_height)
 
     canvas = np.zeros((size, size, 3), dtype=np.uint8)
     cv2.resize(image, (new_width, new_height), dst=canvas[:new_height, :new_width])

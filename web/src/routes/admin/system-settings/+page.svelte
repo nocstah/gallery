@@ -1,33 +1,13 @@
 <script lang="ts">
-  import ClassificationSettings from './ClassificationSettings.svelte';
-  import AuthSettings from './AuthSettings.svelte';
-  import BackupSettings from './BackupSettings.svelte';
-  import FFmpegSettings from './FFmpegSettings.svelte';
-  import ImageSettings from './ImageSettings.svelte';
-  import JobSettings from './JobSettings.svelte';
-  import LibrarySettings from './LibrarySettings.svelte';
-  import LoggingSettings from './LoggingSettings.svelte';
-  import MachineLearningSettings from './MachineLearningSettings.svelte';
-  import MapSettings from './MapSettings.svelte';
-  import MemoriesSettings from './MemoriesSettings.svelte';
-  import MetadataSettings from './MetadataSettings.svelte';
-  import NewVersionCheckSettings from './NewVersionCheckSettings.svelte';
-  import NightlyTasksSettings from './NightlyTasksSettings.svelte';
-  import NotificationSettings from './NotificationSettings.svelte';
-  import ServerSettings from './ServerSettings.svelte';
-  import StorageTemplateSettings from '$lib/components/admin-settings/StorageTemplateSettings.svelte';
-  import StorageUsageSettings from './StorageUsageSettings.svelte';
-  import ThemeSettings from './ThemeSettings.svelte';
-  import TrashSettings from './TrashSettings.svelte';
-  import UserSettings from './UserSettings.svelte';
-  import AdminPageLayout from '$lib/components/layouts/AdminPageLayout.svelte';
-  import SettingAccordion from '$lib/components/shared-components/settings/SettingAccordion.svelte';
-  import SearchBar from '$lib/elements/SearchBar.svelte';
-  import { adminSettingsSearch } from '$lib/gallery/admin-settings-search.svelte';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { systemConfigManager } from '$lib/managers/system-config-manager.svelte';
-  import { getSystemConfigActions } from '$lib/services/system-config.service';
-  import { Alert, CommandPaletteDefaultProvider, Container } from '@immich/ui';
+  import StorageTemplateSettings from '#lib/components/admin-settings/StorageTemplateSettings.svelte';
+  import AdminPageLayout from '#lib/components/layouts/AdminPageLayout.svelte';
+  import SettingAccordion from '#lib/components/shared-components/settings/SettingAccordion.svelte';
+  import SearchBar from '#lib/elements/SearchBar.svelte';
+  import { adminSettingsSearch } from '#lib/gallery/admin-settings-search.svelte.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getAdminConfigQuery } from '#lib/queries/config-admin.query.ts';
+  import { getSystemConfigActions } from '#lib/services/system-config.service.ts';
+  import { CommandPaletteDefaultProvider, Container } from '@immich/ui';
   import {
     mdiAccountOutline,
     mdiBackupRestore,
@@ -55,13 +35,36 @@
   import type { Component } from 'svelte';
   import { t } from 'svelte-i18n';
   import type { PageData } from './$types';
+  import AuthSettings from './AuthSettings.svelte';
+  import BackupSettings from './BackupSettings.svelte';
+  import ClassificationSettings from './ClassificationSettings.svelte';
+  import FFmpegSettings from './FFmpegSettings.svelte';
+  import ImageSettings from './ImageSettings.svelte';
   import IntegrityChecksSettings from './IntegrityChecksSettings.svelte';
+  import JobSettings from './JobSettings.svelte';
+  import LibrarySettings from './LibrarySettings.svelte';
+  import LoggingSettings from './LoggingSettings.svelte';
+  import MachineLearningSettings from './MachineLearningSettings.svelte';
+  import MapSettings from './MapSettings.svelte';
+  import MemoriesSettings from './MemoriesSettings.svelte';
+  import MetadataSettings from './MetadataSettings.svelte';
+  import NewVersionCheckSettings from './NewVersionCheckSettings.svelte';
+  import NightlyTasksSettings from './NightlyTasksSettings.svelte';
+  import NotificationSettings from './NotificationSettings.svelte';
+  import ServerSettings from './ServerSettings.svelte';
+  import StorageUsageSettings from './StorageUsageSettings.svelte';
+  import ThemeSettings from './ThemeSettings.svelte';
+  import TrashSettings from './TrashSettings.svelte';
+  import UserSettings from './UserSettings.svelte';
 
   type Props = {
     data: PageData;
   };
 
   const { data }: Props = $props();
+
+  const query = createPreloadedQuery(getAdminConfigQuery);
+  const config = $derived(query.data);
 
   const settings: Array<{
     component: Component;
@@ -231,18 +234,13 @@
 
   let filteredSettings = $derived(settings.filter((setting) => adminSettingsSearch.matches(setting, searchQuery, $t)));
 
-  const { CopyToClipboard, Upload, Download } = $derived(
-    getSystemConfigActions($t, featureFlagsManager.value, systemConfigManager.value),
-  );
+  const { CopyToClipboard, Upload, Download } = $derived(getSystemConfigActions($t, config));
 </script>
 
 <CommandPaletteDefaultProvider name={$t('admin.system_settings')} actions={[CopyToClipboard, Upload, Download]} />
 
 <AdminPageLayout breadcrumbs={[{ title: data.meta.title }]} actions={[CopyToClipboard, Download, Upload]}>
   <Container size="large" center>
-    {#if featureFlagsManager.value.configFile}
-      <Alert color="warning" class="my-4 text-dark" title={$t('admin.config_set_by_file')} />
-    {/if}
     <div>
       <SearchBar placeholder={$t('search_settings')} bind:name={searchQuery} showLoadingSpinner={false} />
     </div>

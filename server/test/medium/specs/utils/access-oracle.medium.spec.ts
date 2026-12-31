@@ -1,11 +1,13 @@
 /**
- * Access oracle: runs checkAccess for every Permission, for a fixed cast of actors, over every fixture id, and
- * snapshots the granted ids by label. Any change to who can reach what shows up as a snapshot diff, so a refactor of
- * the grant code (upstream switch plus src/gallery/utils/access-grants.ts) must leave this file's snapshot untouched.
- * A new upstream Permission adds a snapshot entry: review it, then update with `-u`.
- */
+Access oracle: runs checkAccess for every Permission, for a fixed cast of actors, over every fixture id, and
+snapshots the granted ids by label. Any change to who can reach what shows up as a snapshot diff, so a refactor of
+the grant code (upstream switch plus src/gallery/utils/access-grants.ts) must leave this file's snapshot untouched.
+A new upstream Permission adds a snapshot entry: review it, then update with `-u`.
+*/
 import { Kysely } from 'kysely';
+import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AlbumUserRole, AssetVisibility, Permission, SharedLinkType } from 'src/enum.js';
+import { checkAssetEditAccess } from 'src/gallery/utils/access-grants.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { DB } from 'src/schema/index.js';
@@ -112,6 +114,31 @@ const seed = async () => {
     spaceId: space.id,
   });
 
+  // #1243: a stack whose photos are all in the space (members may read it), and one with a photo outside the space
+  // (owner only, or the stack would hand that photo to members). Their assets stay unlabeled, so only the stack
+  // labels are new.
+  const { asset: spaceStackCover } = await ctx.newAsset({ ownerId: owner.id });
+  const { asset: spaceStackOriginal } = await ctx.newAsset({ ownerId: owner.id });
+  await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: spaceStackCover.id });
+  await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: spaceStackOriginal.id });
+  const { stack: spaceStack } = await ctx.newStack({ ownerId: owner.id }, [spaceStackCover.id, spaceStackOriginal.id]);
+  const { asset: partialStackCover } = await ctx.newAsset({ ownerId: owner.id });
+  const { asset: partialStackPrivate } = await ctx.newAsset({ ownerId: owner.id });
+  await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: partialStackCover.id });
+  const { stack: partialSpaceStack } = await ctx.newStack({ ownerId: owner.id }, [
+    partialStackCover.id,
+    partialStackPrivate.id,
+  ]);
+  // ...and one whose photos reach the space only through its linked album.
+  const { asset: albumStackCover } = await ctx.newAsset({ ownerId: owner.id });
+  const { asset: albumStackOriginal } = await ctx.newAsset({ ownerId: owner.id });
+  await ctx.newAlbumAsset({ albumId: spaceAlbum.id, assetId: albumStackCover.id });
+  await ctx.newAlbumAsset({ albumId: spaceAlbum.id, assetId: albumStackOriginal.id });
+  const { stack: albumSpaceStack } = await ctx.newStack({ ownerId: owner.id }, [
+    albumStackCover.id,
+    albumStackOriginal.id,
+  ]);
+
   const labels = new Map<string, string>(
     Object.entries({
       owner: owner.id,
@@ -147,6 +174,9 @@ const seed = async () => {
       libraryFace,
       albumFace,
       spaceAlbumLink: spaceAlbumLink.id,
+      spaceStack: spaceStack.id,
+      partialSpaceStack: partialSpaceStack.id,
+      albumSpaceStack: albumSpaceStack.id,
     }).map(([label, id]) => [id as string, label]),
   );
 
@@ -180,21 +210,32 @@ beforeAll(async () => {
   world = await seed();
 });
 
+const grantedBy = async (check: (auth: AuthDto, ids: string[]) => Promise<Set<string>>) => {
+  const { labels, actors } = world;
+  const granted: Record<string, string[]> = {};
+  for (const [actor, auth] of Object.entries(actors)) {
+    const ids = await check(auth, labels.keys().toArray());
+    const names = ids
+      .values()
+      .map((id) => labels.get(id) ?? `unknown:${id}`)
+      .toArray()
+      .toSorted();
+    if (names.length > 0) {
+      granted[actor] = names;
+    }
+  }
+  return granted;
+};
+
 describe('checkAccess oracle', () => {
   it.each(Object.values(Permission))('%s', async (permission) => {
-    const { accessRepo, labels, actors } = world;
-    const granted: Record<string, string[]> = {};
-    for (const [actor, auth] of Object.entries(actors)) {
-      const ids = await checkAccess(accessRepo, { auth, permission, ids: labels.keys().toArray() });
-      const names = ids
-        .values()
-        .map((id) => labels.get(id) ?? `unknown:${id}`)
-        .toArray()
-        .toSorted();
-      if (names.length > 0) {
-        granted[actor] = names;
-      }
-    }
+    const granted = await grantedBy((auth, ids) => checkAccess(world.accessRepo, { auth, permission, ids }));
+    expect(granted).toMatchSnapshot();
+  });
+
+  // The space editor's asset edits (owner, then space Owner/Editor), granted at the call sites that want them.
+  it('requireAssetEditAccess', async () => {
+    const granted = await grantedBy((auth, ids) => checkAssetEditAccess(world.accessRepo, { auth, ids }));
     expect(granted).toMatchSnapshot();
   });
 });

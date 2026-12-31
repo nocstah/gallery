@@ -1,11 +1,11 @@
+import type { GroupPage, JobRow, Suggestion } from '#lib/utils/curator.ts';
+import { FACTS_AT_ONCE } from '#lib/utils/inbox-facts.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { AssetTypeEnum, AssetVisibility, type AssetResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { init, register, waitLocale } from 'svelte-i18n';
-import type { GroupPage, JobRow, Suggestion } from '$lib/utils/curator';
-import { FACTS_AT_ONCE } from '$lib/utils/inbox-facts';
-import { assetFactory } from '@test-data/factories/asset-factory';
 import InboxGroupView from './InboxGroupView.svelte';
 
 // Local Omarchy layer: one kind of Curator's suggestions against a stand-in Curator. Every word says what accepting
@@ -14,7 +14,7 @@ import InboxGroupView from './InboxGroupView.svelte';
 // back exactly that action in one call, waiting again. The cards are a list of articles named by their titles, their
 // keys announced; Delete is the danger role, and a confidence every card shares is left out.
 
-const { curatorMock, waitForJobMock, getAssetInfoMock } = vi.hoisted(() => ({
+const { curatorMock, waitForJobMock, getAssetInfoMock, deleteAssetsMock, restoreAssetsMock } = vi.hoisted(() => ({
   curatorMock: {
     group: vi.fn(),
     decide: vi.fn(),
@@ -23,10 +23,12 @@ const { curatorMock, waitForJobMock, getAssetInfoMock } = vi.hoisted(() => ({
   },
   waitForJobMock: vi.fn(),
   getAssetInfoMock: vi.fn(),
+  deleteAssetsMock: vi.fn(),
+  restoreAssetsMock: vi.fn(),
 }));
 
-vi.mock('$lib/utils/curator', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/utils/curator')>()),
+vi.mock('#lib/utils/curator.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/utils/curator.ts')>()),
   curator: curatorMock,
   waitForJob: waitForJobMock,
 }));
@@ -34,6 +36,8 @@ vi.mock('$lib/utils/curator', async (importOriginal) => ({
 vi.mock('@immich/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@immich/sdk')>()),
   getAssetInfo: getAssetInfoMock,
+  deleteAssets: deleteAssetsMock,
+  restoreAssets: restoreAssetsMock,
 }));
 
 // the cards a test brings near the screen (`enter`); none comes near by itself
@@ -69,7 +73,7 @@ class NearObserver {
 }
 
 beforeAll(async () => {
-  register('en-US', () => import('$i18n/en.json'));
+  register('en-US', () => import('#i18n/en.json'));
   await init({ fallbackLocale: 'en-US', initialLocale: 'en-US' });
   await waitLocale('en-US');
 });
@@ -127,10 +131,18 @@ const renderKind = async () => {
 };
 
 beforeEach(() => {
-  for (const mock of [...Object.values(curatorMock), waitForJobMock, getAssetInfoMock]) {
+  for (const mock of [
+    ...Object.values(curatorMock),
+    waitForJobMock,
+    getAssetInfoMock,
+    deleteAssetsMock,
+    restoreAssetsMock,
+  ]) {
     mock.mockReset();
   }
   getAssetInfoMock.mockRejectedValue(new Error('not asked for in this test'));
+  deleteAssetsMock.mockResolvedValue(undefined);
+  restoreAssetsMock.mockResolvedValue(undefined);
   NearObserver.all = [];
   vi.stubGlobal('IntersectionObserver', NearObserver);
 });
@@ -415,6 +427,92 @@ describe('InboxGroupView', () => {
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(curatorMock.undo).toHaveBeenCalledWith([101], true);
     expect(await screen.findByRole('button', { name: 'Archive' })).toBeInTheDocument();
+  });
+
+  it('keeps Undo recovery available if Curator reject fails after Gallery trashed the photo', async () => {
+    waiting([clip(1)]);
+    curatorMock.decide.mockRejectedValue(new Error('Curator unavailable'));
+    const user = userEvent.setup();
+    await renderKind();
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+
+    expect(deleteAssetsMock).toHaveBeenCalledWith({ assetBulkDeleteDto: { ids: ['asset-1'] } });
+    expect(await screen.findByText('Curator unavailable')).toBeInTheDocument();
+    const undoButton = await screen.findByRole('button', { name: 'Undo' });
+    expect(screen.getByText('Moved to trash')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+
+    // Clicking Undo restores the asset in Gallery and returns the card to waiting without needing curator.reopen
+    await user.click(undoButton);
+
+    expect(restoreAssetsMock).toHaveBeenCalledWith({ bulkIdsDto: { ids: ['asset-1'] } });
+    expect(curatorMock.reopen).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: 'Archive' })).toBeInTheDocument();
+  });
+
+  it('clears trashed state if Curator reopen fails after Gallery restored the photo, keeping Put back', async () => {
+    waiting([clip(1)]);
+    curatorMock.decide.mockResolvedValue({ rejected: 1 });
+    curatorMock.reopen.mockRejectedValue(new Error('Curator reopen failed'));
+    const user = userEvent.setup();
+    await renderKind();
+
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const undoButton = await screen.findByRole('button', { name: 'Undo' });
+
+    await user.click(undoButton);
+
+    expect(restoreAssetsMock).toHaveBeenCalledWith({ bulkIdsDto: { ids: ['asset-1'] } });
+    expect(await screen.findByText('Curator reopen failed')).toBeInTheDocument();
+    expect(screen.queryByText('Moved to trash')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Put back' })).toBeInTheDocument();
+  });
+
+  it('ignores stale load responses when switching filters quickly', async () => {
+    let resolvePending!: (value: GroupPage) => void;
+    let resolveRejected!: (value: GroupPage) => void;
+    curatorMock.group.mockImplementation((_key: string, status: string) => {
+      if (status === 'pending') {
+        return new Promise<GroupPage>((resolve) => {
+          resolvePending = resolve;
+        });
+      }
+      return new Promise<GroupPage>((resolve) => {
+        resolveRejected = resolve;
+      });
+    });
+
+    const user = userEvent.setup();
+    render(InboxGroupView, { keys: [KEY], onChange: vi.fn() });
+
+    await user.click(screen.getByRole('button', { name: 'Rejected' }));
+    resolveRejected(page([{ ...clip(2), status: 'rejected' }]));
+    expect(await screen.findByRole('article', { name: 'IMG_5400.MOV' })).toBeInTheDocument();
+
+    // Older pending load finishes late and must not overwrite the active Rejected list
+    resolvePending(page([clip(1)]));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByRole('article', { name: 'IMG_5400.MOV' })).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'IMG_5399.MOV' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the Undo all receipt and error message when a worker undo job fails', async () => {
+    waiting(Array.from({ length: 25 }, (_, n) => clip(n)));
+    curatorMock.decide.mockResolvedValue({ job: 9 });
+    curatorMock.undo.mockResolvedValue({ job: 10, undone: [], conflicts: [] });
+    waitForJobMock
+      .mockResolvedValueOnce(job({ id: 9, result: { applied: 25, failed: 0 } }))
+      .mockResolvedValueOnce(job({ id: 10, kind: 'apply.undo', status: 'failed', error: 'worker crashed\ntrace' }));
+    const user = userEvent.setup();
+    await renderKind();
+
+    await user.click(await screen.findByRole('button', { name: 'Archive all 25' }));
+    await user.click(await screen.findByRole('button', { name: 'Undo all' }));
+
+    expect(await screen.findByText('worker crashed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo all' })).toBeInTheDocument();
   });
 });
 

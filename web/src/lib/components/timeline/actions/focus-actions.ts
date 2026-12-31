@@ -1,8 +1,8 @@
+import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+import { moveFocus } from '#lib/utils/focus-util.ts';
+import { InvocationTracker } from '#lib/utils/invocationTracker.ts';
 import { tick } from 'svelte';
-import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-import { moveFocus } from '$lib/utils/focus-util';
-import { InvocationTracker } from '$lib/utils/invocationTracker';
 
 const tracker = new InvocationTracker();
 
@@ -23,7 +23,7 @@ const queryHTMLElement = (query: string) => document.querySelector(query) as HTM
 
 export const focusAsset = (assetId: string) => {
   const element = queryHTMLElement(`[data-thumbnail-focus-container][data-asset="${assetId}"]`);
-  element?.focus();
+  element?.focus({ focusVisible: true });
 };
 
 export const setFocusToAsset = (scrollToAsset: (asset: TimelineAsset) => boolean, asset: TimelineAsset) => {
@@ -38,6 +38,7 @@ export const setFocusTo = async (
   store: TimelineManager,
   direction: 'earlier' | 'later',
   interval: 'day' | 'month' | 'year' | 'asset',
+  leadingAssetIds: string[] = [],
 ) => {
   if (tracker.isActive()) {
     // there are unfinished running invocations, so return early
@@ -55,6 +56,40 @@ export const setFocusTo = async (
     return;
   }
 
+  if (interval === 'asset' && leadingAssetIds.length > 0) {
+    const leadingIndex = leadingAssetIds.indexOf(id);
+    if (leadingIndex !== -1) {
+      const targetLeadingId =
+        direction === 'earlier' ? leadingAssetIds[leadingIndex + 1] : leadingAssetIds[leadingIndex - 1];
+      if (targetLeadingId) {
+        focusAsset(targetLeadingId);
+        invocation.endInvocation();
+        return;
+      }
+      if (direction === 'later') {
+        invocation.endInvocation();
+        return;
+      }
+      let firstBelow: TimelineAsset | undefined;
+      for await (const candidate of store.assetsIterator({ direction: 'earlier' })) {
+        firstBelow = candidate;
+        break;
+      }
+      if (!invocation.isStillValid()) {
+        return;
+      }
+      if (firstBelow && scrollToAsset(firstBelow)) {
+        await tick();
+        if (!invocation.isStillValid()) {
+          return;
+        }
+        focusAsset(firstBelow.id);
+      }
+      invocation.endInvocation();
+      return;
+    }
+  }
+
   const asset =
     direction === 'earlier'
       ? await store.getEarlierAsset({ id }, interval)
@@ -65,6 +100,14 @@ export const setFocusTo = async (
   }
 
   if (!asset) {
+    if (interval === 'asset' && direction === 'later' && leadingAssetIds.length > 0) {
+      store.scrollTo(0);
+      await tick();
+      if (!invocation.isStillValid()) {
+        return;
+      }
+      focusAsset(leadingAssetIds.at(-1)!);
+    }
     invocation.endInvocation();
     return;
   }

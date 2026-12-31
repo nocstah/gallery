@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/space_album.model.dart';
+import 'package:immich_mobile/gallery/search/search_scope.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/spaces/space_album_bottom_sheet.widget.dart';
 import 'package:immich_mobile/presentation/widgets/spaces/space_album_empty_state.widget.dart';
@@ -18,6 +19,11 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/repositories/shared_space_api.repository.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/widgets/common/immich_toast.dart';
+
+/// The editor's "Create link to share" target (#1387). The link names the space, so the server checks the
+/// caller's space role (Owner/Editor) instead of album membership, and includes the space's contributions.
+SharedLinkEditRoute spaceAlbumSharedLinkRoute(String albumId, String spaceId) =>
+    SharedLinkEditRoute(albumId: albumId, spaceId: spaceId);
 
 /// Space Album detail page — pushes a `TimelineRouteScope + Timeline` scoped
 /// to a single shared-space album.
@@ -183,8 +189,11 @@ class _SpaceAlbumDetailPageState extends ConsumerState<SpaceAlbumDetailPage> {
       timelineServiceBuilder: (ref, scope, groupBy) => ref
           .watch(timelineFactoryProvider)
           .spaceAlbum(spaceId: widget.spaceId, albumId: widget.albumId, groupBy: groupBy, temporalScope: scope),
+      // The album only, never the space too; archived photos linked into it stay in, as the page shows them.
+      search: SpaceAlbumSearchScope(widget.albumId, name: album?.name),
       child: Timeline(
         withGroupingPill: true,
+        justified: true,
         // Without this an empty album opens on a blank screen, which reads as a failed load.
         // Viewers get the same illustration without the call to action they cannot act on.
         emptyWidget: SpaceAlbumEmptyState(onAddPhotos: widget.canEdit ? _addPhotos : null),
@@ -195,6 +204,9 @@ class _SpaceAlbumDetailPageState extends ConsumerState<SpaceAlbumDetailPage> {
           onAddPhotos: widget.canEdit ? _addPhotos : () {},
           onToggleTimeline: widget.canEdit ? _toggleTimeline : () {},
           onUnlink: widget.canEdit ? _unlink : () {},
+          onCreateSharedLink: widget.canEdit
+              ? () => unawaited(context.pushRoute(spaceAlbumSharedLinkRoute(widget.albumId, widget.spaceId)))
+              : null,
         ),
         bottomSheet: SpaceAlbumBottomSheet(
           canEdit: widget.canEdit,
@@ -224,6 +236,7 @@ class SpaceAlbumAppBar extends StatelessWidget {
     this.onAddPhotos,
     this.onToggleTimeline,
     this.onUnlink,
+    this.onCreateSharedLink,
   });
 
   final bool canEdit;
@@ -241,6 +254,9 @@ class SpaceAlbumAppBar extends StatelessWidget {
 
   /// Called when the editor taps "Unlink from space" in the kebab.
   final VoidCallback? onUnlink;
+
+  /// Called when the editor taps "Create link to share" in the kebab. Null hides the item.
+  final VoidCallback? onCreateSharedLink;
 
   @override
   Widget build(BuildContext context) {
@@ -273,6 +289,7 @@ class SpaceAlbumAppBar extends StatelessWidget {
           onAddPhotos: onAddPhotos ?? () {},
           onToggleTimeline: onToggleTimeline ?? () {},
           onUnlink: onUnlink ?? () {},
+          onCreateSharedLink: onCreateSharedLink,
         ),
       ],
     );

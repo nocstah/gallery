@@ -5,42 +5,54 @@
   // belongs to a stack also gets the stack's own items: its cover expands or collapses it, any other photo
   // can become the cover or collapse it (timeline only). Works on any photo grid: the page says where the grid is and how to
   // find a photo by id, so search results get it too. Shift+right-click falls through to the browser's own menu.
-  // The menu leads with what a person does most (the page's own: Favorite, Add to album, New album, Share, the special
-  // albums), then where to go (Show in Photos, a stack's items), the downloads and copies in one group, and the page's
-  // edits and ways out last; it had opened on Download for WhatsApp, Download for Telegram and Copy subject.
-  import { contextMenuNavigation } from '$lib/actions/context-menu-navigation';
-  import ContextMenu from '$lib/components/shared-components/context-menu/ContextMenu.svelte';
-  import MenuOption from '$lib/components/shared-components/context-menu/MenuOption.svelte';
-  import type { AssetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { stackExpandManager } from '$lib/managers/stack-expand-manager.svelte';
-  import { thumbnailZoomManager } from '$lib/managers/thumbnail-zoom-manager.svelte';
-  import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-  import { optionClickCallbackStore, selectedIdStore } from '$lib/stores/context-menu.store';
-  import { generateId } from '$lib/utils/generate-id';
-  import { getAssetMediaUrl } from '$lib/utils';
-  import { fromTimelinePlainDateTime } from '$lib/utils/timeline-util';
+  //
+  // Grouped into three crisp zones (~6–10 top-level rows max on the busiest views):
+  //   1. Quick 1-click actions (Favorite, Pin to top, Restore, Show in Photos)
+  //   2. 1-level submenus (Move to, Albums, Stack, Download & share, Edit/Rotate) — each hides when empty and
+  //      auto-promotes to a direct 1-click row when it holds only a single item
+  //   3. Contextual exits & destructive actions (Fix match, Mark done / Remove from Villa, Remove from album/Space, Delete)
+  import { stackPick } from '#lib/components/curator/stack-pick.svelte.ts';
+  import ContextMenu from '#lib/components/shared-components/context-menu/ContextMenu.svelte';
+  import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+  import MenuSubmenu from '#lib/gallery/menu/MenuSubmenu.svelte';
+  import { createSubmenuContext } from '#lib/gallery/menu/submenu-context.svelte.ts';
+  import { tileMenuNavigation } from '#lib/gallery/menu/tile-menu-navigation.ts';
+  import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { languageManager } from '#lib/managers/language-manager.svelte.ts';
+  import { shareVideos } from '#lib/managers/share-video-manager.svelte.ts';
+  import { stackExpandManager } from '#lib/managers/stack-expand-manager.svelte.ts';
+  import { thumbnailZoomManager } from '#lib/managers/thumbnail-zoom-manager.svelte.ts';
+  import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+  import { optionClickCallbackStore, selectedIdStore } from '#lib/stores/context-menu.store.ts';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
+  import { copySubject } from '#lib/utils/copy-subject.ts';
+  import { curatorIsMine } from '#lib/utils/curator.ts';
+  import { revealInPhotos } from '#lib/utils/reveal.ts';
+  import { canShareVideo } from '#lib/utils/share-video.ts';
+  import { fromTimelinePlainDateTime } from '#lib/utils/timeline-util.ts';
   import { AssetMediaSize, AssetVisibility, getAssetInfo } from '@immich/sdk';
-  import { revealInPhotos } from '$lib/utils/reveal';
-  import { goto } from '$app/navigation';
-  import { stackPick } from '$lib/components/curator/stack-pick.svelte';
-  import { copySubject } from '$lib/utils/copy-subject';
-  import { curatorOffers } from '$lib/gallery/libraries/library-context.svelte';
-  import { curatorIsMine } from '$lib/utils/curator';
-  import { canShareVideo } from '$lib/utils/share-video';
-  import { shareVideos } from '$lib/managers/share-video-manager.svelte';
   import {
     mdiArrowCollapseHorizontal,
     mdiArrowExpandHorizontal,
     mdiContentCut,
-    mdiImageSearch,
+    mdiDownloadOutline,
+    mdiExportVariant,
+    mdiFolderMoveOutline,
+    mdiImageAlbum,
     mdiImageCheckOutline,
+    mdiImageMultipleOutline,
+    mdiImageSearch,
+    mdiPencilOutline,
+    mdiRotateRight,
     mdiSendOutline,
     mdiStarFourPointsOutline,
     mdiWhatsapp,
   } from '@mdi/js';
   import type { Snippet } from 'svelte';
   import { locale, t } from 'svelte-i18n';
+  import { goto } from '$app/navigation';
 
   interface Props {
     /** the photo grid the menu serves, as a selector */
@@ -51,11 +63,30 @@
     /** Show in Photos for one photo (utils/reveal): grids other than Photos' own timeline, an album or search results */
     reveal?: boolean;
     assetInteraction: AssetMultiSelectManager;
-    /** what a person does most, first: Favorite, Add to album, New album, Share, the special albums */
-    children: Snippet;
-    /** the page's downloads, which open the group of downloads and copies */
+    /** Group 1 — quick 1-click actions (Restore, Favorite, Pin to top) */
+    children?: Snippet;
+    /** Albums submenu items (Add to album, New album, optional Set as album cover) */
+    albums?: Snippet;
+    albumsCount?: number;
+    /** Move to submenu items (Villa sub-albums, To do / Villa / QR, Move to <library>, Archive, Locked Folder) */
+    move?: Snippet;
+    moveCount?: number;
+    moveShortcut?: string;
+    /** Bulk stack items (Stack, Unstack), merged with single-photo stack items in Stack ▸ */
+    stack?: Snippet;
+    stackCount?: number;
+    /** Primary Download action item, combined with WhatsApp / Telegram / Copy subject and Share */
     downloads?: Snippet;
-    /** the rest, after them: the edits, then the ways out (archive, the Locked Folder, delete) */
+    hasDownload?: boolean;
+    /** Create shared link action, grouped with downloads in Download & share ▸ */
+    share?: Snippet;
+    hasShare?: boolean;
+    /** Edit submenu items (Rotate, Tag, Change date/location/description, optional Set as space cover) */
+    edit?: Snippet;
+    editCount?: number;
+    /** When edit holds only Rotate actions (e.g. Archive), show "Rotate" with rotate icon instead of "Edit" */
+    editVariant?: 'edit' | 'rotate';
+    /** Group 3 — contextual exits and destructive actions (Fix match, Mark done, Remove from album/Space, Unlock, Delete) */
     more?: Snippet;
   }
 
@@ -66,14 +97,30 @@
     reveal = false,
     assetInteraction,
     children,
+    albums,
+    albumsCount = 2,
+    move,
+    moveCount = 2,
+    moveShortcut = '',
+    stack,
+    stackCount = 0,
     downloads,
+    hasDownload = true,
+    share,
+    hasShare = false,
+    edit,
+    editCount = 2,
+    editVariant = 'edit',
     more,
   }: Props = $props();
+
+  const submenu = createSubmenuContext();
 
   let isOpen = $state(false);
   let position = $state({ x: 0, y: 0 });
   let menuContainer: HTMLUListElement | undefined = $state();
-  const menuId = `tile-context-menu-${generateId()}`;
+  const uid = $props.id();
+  const menuId = `tile-context-menu-${uid}`;
 
   type StackMenu = { stackId: string; assetId: string; isCover: boolean };
   let stackMenu = $state<StackMenu | undefined>();
@@ -112,6 +159,7 @@
 
   const open = async (asset: TimelineAsset, x: number, y: number) => {
     const token = ++opening;
+    submenu.close();
     // the stack items act on one photo
     const next = withStackItems && assetInteraction.assets.length === 1 ? await resolveStack(asset) : undefined;
     if (token !== opening) {
@@ -205,16 +253,56 @@
   });
   // MenuOption closes the menu before calling us, which clears `picked` and `shareable`. Capture the clips when
   // rendering the item, not after that close, so right-click downloads actually start.
-  const shareClips = (clips: TimelineAsset[], app: 'whatsapp' | 'telegram') => () =>
-    onStackAction(() => {
-      for (const clip of clips) {
-        shareVideos.start(clip.id, app, day(clip));
+  const shareClips = (app: 'whatsapp' | 'telegram') => {
+    const clips = shareable;
+    return () =>
+      onStackAction(() => {
+        for (const clip of clips) {
+          shareVideos.start(clip.id, app, day(clip));
+        }
+      });
+  };
+
+  const submenuMode = (count: number): 'hidden' | 'inline' | 'submenu' =>
+    count <= 0 ? 'hidden' : count === 1 ? 'inline' : 'submenu';
+
+  const albumsMode = $derived(albums ? submenuMode(albumsCount) : 'hidden');
+  const moveMode = $derived(move ? submenuMode(moveCount) : 'hidden');
+  const editMode = $derived(edit ? submenuMode(editCount) : 'hidden');
+
+  const singleStackCount = $derived.by(() => {
+    if (!stackMenu) {
+      return 0;
+    }
+    let count = 0;
+    if (curatorIsMine() && curatorOffers('picks')) {
+      count++;
+    }
+    if (stackMenu.isCover) {
+      count++;
+    } else {
+      count++;
+      if (stackExpandManager.isExpanded(stackMenu.stackId)) {
+        count++;
       }
-    });
+    }
+    return count;
+  });
+  const totalStackCount = $derived(singleStackCount + (stack ? stackCount : 0));
+  const stackMode = $derived(submenuMode(totalStackCount));
+
+  const downloadCount = $derived(downloads && hasDownload ? 1 : 0);
+  const shareCount = $derived(share && hasShare ? 1 : 0);
+  const extraExportCount = $derived((shareable.length > 0 ? 2 : 0) + (liftAsset ? 1 : 0));
+  const totalExportCount = $derived(downloadCount + shareCount + extraExportCount);
+  const exportMode = $derived(submenuMode(totalExportCount));
+  const exportText = $derived(shareCount > 0 ? $t('menu_download_and_share') : $t('download'));
+  const exportIcon = $derived(shareCount > 0 ? mdiExportVariant : mdiDownloadOutline);
 
   const close = () => {
     // also drops an open that is still waiting on the server
     opening++;
+    submenu.close();
     if (!isOpen) {
       return;
     }
@@ -245,10 +333,36 @@
   };
 
   const onDocumentClick = (event: MouseEvent) => {
-    if (isOpen && !(event.target instanceof Node && menuContainer?.contains(event.target))) {
-      close();
+    if (!isOpen || !(event.target instanceof Node)) {
+      return;
     }
+    if (menuContainer?.contains(event.target)) {
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest('[data-submenu-portal]')) {
+      return;
+    }
+    close();
   };
+
+  // Hovering a regular root item schedules closing any open submenu (cancelled if the pointer enters the submenu panel)
+  $effect(() => {
+    const root = menuContainer;
+    if (!isOpen || !root) {
+      return;
+    }
+    const onMouseOver = (event: MouseEvent) => {
+      if (!(event.target instanceof Element)) {
+        return;
+      }
+      const item = event.target.closest<HTMLElement>('[role="menuitem"]');
+      if (item && root.contains(item) && !item.dataset.submenuTrigger) {
+        submenu.scheduleCloseOnSibling();
+      }
+    };
+    root.addEventListener('mouseover', onMouseOver);
+    return () => root.removeEventListener('mouseover', onMouseOver);
+  });
 
   $effect(() => {
     if (isOpen) {
@@ -262,6 +376,8 @@
       close();
     }
   });
+
+  $effect(() => () => submenu.destroy());
 </script>
 
 <svelte:document oncontextmenu={onContextMenu} onclick={onDocumentClick} />
@@ -269,20 +385,15 @@
 
 <div
   class="ws-tile-menu"
-  use:contextMenuNavigation={{
+  {@attach tileMenuNavigation({
     closeDropdown: close,
     container: menuContainer,
     isOpen,
-    onEscape: (event: KeyboardEvent) => {
-      if (isOpen) {
-        event.stopPropagation();
-      }
-      close();
-    },
-    openDropdown: () => {},
+    rtl: languageManager.rtl,
+    submenu,
     selectedId: $selectedIdStore,
     selectionChanged: (id) => ($selectedIdStore = id),
-  }}
+  })}
 >
   {#if isOpen}
     <ContextMenu
@@ -313,11 +424,11 @@
           </span>
         </li>
       {/if}
-      <!-- what a person does most -->
-      {@render children()}
-      <hr />
+
+      <!-- Zone 1: quick 1-click actions -->
+      {@render children?.()}
       {#if revealAsset}
-        {@const shown = revealAsset}
+        {const shown = $derived(revealAsset)}
         <!-- Local Omarchy layer: the photo in Photos (or Archive), selected there and ready to act on (utils/reveal) -->
         <MenuOption
           icon={mdiImageSearch}
@@ -325,68 +436,125 @@
           onClick={() => onStackAction(() => revealInPhotos(shown.id))}
         />
       {/if}
-      {#if stackMenu}
-        {@const menu = stackMenu}
-        <!-- Local Omarchy layer: Curator picks the stack's best photo, for Curator's owner only (curatorIsMine), where
-           this library's Curator picks (gallery/libraries); the viewer opens on the stack with the card -->
-        {#if curatorIsMine() && curatorOffers('picks')}
-          <MenuOption
-            icon={mdiStarFourPointsOutline}
-            text={$t('stack_pick')}
-            onClick={() =>
-              onStackAction(async () => {
-                stackPick.open(menu.stackId);
-                await goto(`/photos/${menu.assetId}`);
-              })}
-          />
-        {/if}
-        {#if menu.isCover}
-          {@const expanded = stackExpandManager.isExpanded(menu.stackId)}
-          <MenuOption
-            icon={expanded ? mdiArrowCollapseHorizontal : mdiArrowExpandHorizontal}
-            text={expanded ? $t('collapse_stack') : $t('expand_stack')}
-            onClick={() => onStackAction(() => stackExpandManager.toggle(menu.stackId, menu.assetId))}
-          />
-        {:else}
-          <MenuOption
-            icon={mdiImageCheckOutline}
-            text={$t('make_stack_cover')}
-            onClick={() => onStackAction(() => stackExpandManager.makeCover(menu.stackId, menu.assetId))}
-          />
-          {#if stackExpandManager.isExpanded(menu.stackId)}
-            <!-- folds the stack from any of its photos, so the cover need not be found first -->
+
+      <hr />
+
+      <!-- Zone 2: grouped 1-level submenus (empty hidden, solo auto-promoted) -->
+      {#if albums && albumsMode !== 'hidden'}
+        <MenuSubmenu icon={mdiImageAlbum} text={$t('albums')} mode={albumsMode} testId="submenu-albums">
+          {@render albums()}
+        </MenuSubmenu>
+      {/if}
+
+      {#if move && moveMode !== 'hidden'}
+        <MenuSubmenu
+          icon={mdiFolderMoveOutline}
+          text={$t('move_to')}
+          shortcutLabel={moveShortcut}
+          mode={moveMode}
+          testId="submenu-move"
+        >
+          {@render move()}
+        </MenuSubmenu>
+      {/if}
+
+      {#if stackMode !== 'hidden'}
+        <MenuSubmenu icon={mdiImageMultipleOutline} text={$t('stack')} mode={stackMode} testId="submenu-stack">
+          {#if stackMenu}
+            {const menu = $derived(stackMenu)}
+            <!-- Local Omarchy layer: Curator picks the stack's best photo, for Curator's owner only (curatorIsMine), where
+               this library's Curator picks (gallery/libraries); the viewer opens on the stack with the card -->
+            {#if curatorIsMine() && curatorOffers('picks')}
+              <MenuOption
+                icon={mdiStarFourPointsOutline}
+                text={$t('stack_pick')}
+                onClick={() =>
+                  onStackAction(async () => {
+                    stackPick.open(menu.stackId);
+                    await goto(`/photos/${menu.assetId}`);
+                  })}
+              />
+            {/if}
+            {#if menu.isCover}
+              {const expanded = $derived(stackExpandManager.isExpanded(menu.stackId))}
+              <MenuOption
+                icon={expanded ? mdiArrowCollapseHorizontal : mdiArrowExpandHorizontal}
+                text={expanded ? $t('collapse_stack') : $t('expand_stack')}
+                onClick={() => onStackAction(() => stackExpandManager.toggle(menu.stackId, menu.assetId))}
+              />
+            {:else}
+              <MenuOption
+                icon={mdiImageCheckOutline}
+                text={$t('make_stack_cover')}
+                onClick={() => onStackAction(() => stackExpandManager.makeCover(menu.stackId, menu.assetId))}
+              />
+              {#if stackExpandManager.isExpanded(menu.stackId)}
+                <!-- folds the stack from any of its photos, so the cover need not be found first -->
+                <MenuOption
+                  icon={mdiArrowCollapseHorizontal}
+                  text={$t('collapse_stack')}
+                  onClick={() => onStackAction(() => stackExpandManager.toggle(menu.stackId, menu.assetId))}
+                />
+              {/if}
+            {/if}
+          {/if}
+          {#if singleStackCount > 0 && stack && stackCount > 0}
+            <hr />
+          {/if}
+          {#if stack && stackCount > 0}
+            {@render stack()}
+          {/if}
+        </MenuSubmenu>
+      {/if}
+
+      {#if exportMode !== 'hidden'}
+        <MenuSubmenu icon={exportIcon} text={exportText} mode={exportMode} testId="submenu-download-share">
+          {#if downloads && hasDownload}
+            {@render downloads()}
+          {/if}
+          {#if shareable.length > 0}
             <MenuOption
-              icon={mdiArrowCollapseHorizontal}
-              text={$t('collapse_stack')}
-              onClick={() => onStackAction(() => stackExpandManager.toggle(menu.stackId, menu.assetId))}
+              icon={mdiWhatsapp}
+              text={$t('download_for_app', { values: { app: 'WhatsApp' } })}
+              onClick={shareClips('whatsapp')}
+            />
+            <MenuOption
+              icon={mdiSendOutline}
+              text={$t('download_for_app', { values: { app: 'Telegram' } })}
+              onClick={shareClips('telegram')}
             />
           {/if}
-        {/if}
+          {#if liftAsset}
+            {const lifted = $derived(liftAsset)}
+            <MenuOption
+              icon={mdiContentCut}
+              text={$t('copy_subject')}
+              onClick={() => onStackAction(() => copySubject(lifted.id, 'photo'))}
+            />
+          {/if}
+          {#if share && hasShare}
+            {#if downloadCount + extraExportCount > 0}
+              <hr />
+            {/if}
+            {@render share()}
+          {/if}
+        </MenuSubmenu>
       {/if}
+
+      {#if edit && editMode !== 'hidden'}
+        <MenuSubmenu
+          icon={editVariant === 'rotate' ? mdiRotateRight : mdiPencilOutline}
+          text={editVariant === 'rotate' ? $t('rotate') : $t('edit')}
+          mode={editMode}
+          testId="submenu-edit"
+        >
+          {@render edit()}
+        </MenuSubmenu>
+      {/if}
+
       <hr />
-      <!-- the downloads and the copies, together -->
-      {@render downloads?.()}
-      {#if shareable.length > 0}
-        <MenuOption
-          icon={mdiWhatsapp}
-          text={$t('download_for_app', { values: { app: 'WhatsApp' } })}
-          onClick={shareClips(shareable, 'whatsapp')}
-        />
-        <MenuOption
-          icon={mdiSendOutline}
-          text={$t('download_for_app', { values: { app: 'Telegram' } })}
-          onClick={shareClips(shareable, 'telegram')}
-        />
-      {/if}
-      {#if liftAsset}
-        {@const lifted = liftAsset}
-        <MenuOption
-          icon={mdiContentCut}
-          text={$t('copy_subject')}
-          onClick={() => onStackAction(() => copySubject(lifted.id, 'photo'))}
-        />
-      {/if}
-      <hr />
+
+      <!-- Zone 3: contextual exits and destructive actions -->
       {@render more?.()}
     </ContextMenu>
   {/if}

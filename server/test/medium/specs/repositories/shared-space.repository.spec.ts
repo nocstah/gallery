@@ -1,5 +1,5 @@
 import { Kysely } from 'kysely';
-import { AssetVisibility, SharedSpaceActivityType, SharedSpaceRole, SourceType } from 'src/enum.js';
+import { AssetType, AssetVisibility, SharedSpaceActivityType, SharedSpaceRole, SourceType } from 'src/enum.js';
 import { personSidecarColumns } from 'src/gallery/utils/person-sidecar.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
@@ -11,6 +11,7 @@ import { getKyselyDB } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const setup = (db?: Kysely<DB>) => {
   const { ctx } = newMediumService(BaseService, {
     database: db || defaultDatabase,
@@ -25,9 +26,9 @@ beforeAll(async () => {
 });
 
 /**
- * Anna views; Bob owns both the space and the asset. Anna is only ever a member -- used by the
- * `findSpaceForAssetAndUser` block, where the point is which reach paths resolve for a member.
- */
+Anna views; Bob owns both the space and the asset. Anna is only ever a member -- used by the
+`findSpaceForAssetAndUser` block, where the point is which reach paths resolve for a member.
+*/
 const newSpaceWithViewer = async (ctx: ReturnType<typeof setup>['ctx']) => {
   const { user: anna } = await ctx.newUser();
   const { user: bob } = await ctx.newUser();
@@ -53,13 +54,13 @@ const expectStats = (
     unassignedFaceCount: number;
   },
 ) => {
-  expect(Number(result.detectedFaceCount)).toBe(expected.detectedFaceCount);
-  expect(Number(result.assignedVisibleFaceCount)).toBe(expected.assignedVisibleFaceCount);
+  expect(result.detectedFaceCount).toBe(expected.detectedFaceCount);
+  expect(result.assignedVisibleFaceCount).toBe(expected.assignedVisibleFaceCount);
   if (expected.namedVisiblePersonCount !== undefined) {
     expect(Number(result.namedVisiblePersonCount)).toBe(expected.namedVisiblePersonCount);
   }
-  expect(Number(result.assignedHiddenFaceCount)).toBe(expected.assignedHiddenFaceCount);
-  expect(Number(result.unassignedFaceCount)).toBe(expected.unassignedFaceCount);
+  expect(result.assignedHiddenFaceCount).toBe(expected.assignedHiddenFaceCount);
+  expect(result.unassignedFaceCount).toBe(expected.unassignedFaceCount);
 };
 
 const createIdentityBackedFace = async (
@@ -1181,7 +1182,77 @@ describe(SharedSpaceRepository.name, () => {
     });
   });
 
-  describe('getRecentAssets', () => {
+  describe('getAssetSummary', () => {
+    it('counts every path once and takes the covers from the newest images', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { user: partner } = await ctx.newUser();
+      const { space } = await ctx.newSharedSpace({ createdById: user.id });
+      const { space: otherSpace } = await ctx.newSharedSpace({ createdById: user.id });
+      const { library } = await ctx.newLibrary({ ownerId: user.id });
+      const { result: album } = await ctx.newAlbum({ ownerId: user.id, albumName: 'SummaryAlbum' });
+      await sut.addAlbum({ spaceId: space.id, albumId: album.id, addedById: user.id, showInTimeline: true });
+      await ctx.newSharedSpaceLibrary({ spaceId: space.id, libraryId: library.id });
+      const image = (day: number, extra: object = {}) =>
+        ctx.newAsset({
+          ownerId: user.id,
+          thumbhash: Buffer.from(`t${day}`),
+          fileCreatedAt: new Date(Date.UTC(2026, 0, day)),
+          ...extra,
+        });
+
+      // Direct and in the linked album: one asset, counted once.
+      const { asset: both } = await image(1);
+      await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: both.id });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: both.id });
+      const { asset: fromLibrary } = await image(2, { libraryId: library.id });
+      const { asset: fromAlbum } = await image(3);
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: fromAlbum.id });
+      const { asset: contributed } = await ctx.newAsset({
+        ownerId: partner.id,
+        thumbhash: Buffer.from('t4'),
+        fileCreatedAt: new Date(Date.UTC(2026, 0, 4)),
+      });
+      await defaultDatabase
+        .insertInto('album_space_asset')
+        .values({ albumId: album.id, assetId: contributed.id, spaceId: space.id, addedById: partner.id })
+        .execute();
+      // The newest asset is a video: counted, never a cover.
+      const { asset: video } = await image(5, { type: AssetType.Video });
+      await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: video.id });
+      // Another space's asset and a trashed one stay out.
+      const { asset: elsewhere } = await image(6);
+      await ctx.newSharedSpaceAsset({ spaceId: otherSpace.id, assetId: elsewhere.id });
+      const { asset: trashed } = await image(7);
+      await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: trashed.id });
+      await ctx.softDeleteAsset(trashed.id);
+
+      const summary = await sut.getAssetSummary(space.id, 3);
+
+      expect(summary.count).toBe(5);
+      expect(summary.count).toBe(await sut.getAssetCount(space.id));
+      expect(summary.recentAssets.map((asset) => asset.id)).toEqual([contributed.id, fromAlbum.id, fromLibrary.id]);
+      expect(summary.recentAssets[0].thumbhash).toEqual(Buffer.from('t4'));
+    });
+
+    it('returns the count when no asset can be a cover', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { space } = await ctx.newSharedSpace({ createdById: user.id });
+      const { asset } = await ctx.newAsset({ ownerId: user.id, thumbhash: null });
+      await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: asset.id });
+
+      await expect(sut.getAssetSummary(space.id)).resolves.toEqual({ count: 1, recentAssets: [] });
+    });
+
+    it('returns nothing for an empty space', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { space } = await ctx.newSharedSpace({ createdById: user.id });
+
+      await expect(sut.getAssetSummary(space.id)).resolves.toEqual({ count: 0, recentAssets: [] });
+    });
+
     it('should return recent assets ordered by addedAt desc', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
@@ -1206,7 +1277,7 @@ describe(SharedSpaceRepository.name, () => {
       await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: asset2.id });
       await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: asset3.id });
 
-      const result = await sut.getRecentAssets(space.id, 2);
+      const { recentAssets: result } = await sut.getAssetSummary(space.id, 2);
 
       expect(result).toHaveLength(2);
       // Most recent first (asset3 added last)
@@ -1225,7 +1296,7 @@ describe(SharedSpaceRepository.name, () => {
       await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: withoutThumb.id });
       await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: withThumb.id });
 
-      const result = await sut.getRecentAssets(space.id, 4);
+      const { recentAssets: result } = await sut.getAssetSummary(space.id, 4);
 
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe(withThumb.id);
@@ -1240,7 +1311,7 @@ describe(SharedSpaceRepository.name, () => {
       await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
       await sut.addAlbum({ spaceId: space.id, albumId: album.id, addedById: user.id, showInTimeline: false });
 
-      const result = await sut.getRecentAssets(space.id, 4);
+      const { recentAssets: result } = await sut.getAssetSummary(space.id, 4);
 
       expect(result).toEqual([]);
     });
@@ -1417,6 +1488,53 @@ describe(SharedSpaceRepository.name, () => {
         name: 'Test User',
         email: 'testuser@example.com',
       });
+    });
+
+    it('should resolve the inviter name for member_join rows', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser({ name: 'Joiner' });
+      const { user: inviter } = await ctx.newUser({ name: 'Anna Inviter' });
+      const { space } = await ctx.newSharedSpace({ createdById: inviter.id });
+      await ctx.newSharedSpaceMember({ spaceId: space.id, userId: inviter.id, role: 'editor' });
+
+      await sut.logActivity({
+        spaceId: space.id,
+        userId: user.id,
+        type: 'member_join',
+        data: { role: 'viewer', invitedById: inviter.id },
+      });
+
+      const [activity] = await sut.getActivities(space.id);
+
+      expect(activity.invitedByName).toBe('Anna Inviter');
+    });
+
+    it('should return a null inviter name without invitedById or for an unknown id', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+      const { space } = await ctx.newSharedSpace({ createdById: user.id });
+      await ctx.newSharedSpaceMember({ spaceId: space.id, userId: user.id, role: 'editor' });
+
+      await sut.logActivity({ spaceId: space.id, userId: user.id, type: 'member_join', data: { role: 'viewer' } });
+      await sut.logActivity({
+        spaceId: space.id,
+        userId: user.id,
+        type: 'member_join',
+        data: { role: 'viewer', invitedById: 'not-a-uuid' },
+      });
+      await sut.logActivity({
+        spaceId: space.id,
+        userId: user.id,
+        type: 'member_join',
+        data: { role: 'viewer', invitedById: '00000000-0000-4000-8000-000000000000' },
+      });
+
+      const activities = await sut.getActivities(space.id);
+
+      expect(activities).toHaveLength(3);
+      for (const activity of activities) {
+        expect(activity.invitedByName).toBeNull();
+      }
     });
 
     it('should paginate with limit and offset', async () => {
@@ -2440,6 +2558,37 @@ describe(SharedSpaceRepository.name, () => {
         expect(result.map((p) => p.id)).toContain(bucket.id);
       });
 
+      it('keeps a pet whose faces carry a face embedding in the pets view and its count', async () => {
+        // a human cluster reclassified as a pet: face_search rows, no pet_search row
+        const { ctx, sut } = setup();
+        const { user } = await ctx.newUser();
+        const { space } = await ctx.newSharedSpace({ createdById: user.id });
+        const { asset } = await ctx.newAsset({ ownerId: user.id, visibility: AssetVisibility.Timeline });
+        await ctx.newSharedSpaceAsset({ spaceId: space.id, assetId: asset.id });
+
+        const reclassified = await seedSpacePerson(ctx, sut, {
+          spaceId: space.id,
+          assetIds: [asset.id],
+          type: 'pet',
+          name: 'Rex',
+        });
+        const faces = await ctx.database
+          .selectFrom('shared_space_person_face')
+          .select('assetFaceId')
+          .where('personId', '=', reclassified.id)
+          .execute();
+        await ctx.database
+          .insertInto('face_search')
+          .values(faces.map(({ assetFaceId }) => ({ faceId: assetFaceId, embedding: newEmbedding() })))
+          .execute();
+
+        const list = await sut.getPersonsBySpaceId(space.id, { petsEnabled: true, type: 'pet' });
+        const counts = await sut.countPersonsBySpaceId(space.id, { petsEnabled: true, type: 'pet' });
+
+        expect(list.map((p) => p.id)).toEqual([reclassified.id]);
+        expect(counts.total).toBe(1);
+      });
+
       it('returns an unnamed single-face pet under the pets view despite minimumFaceCount (S6)', async () => {
         const { ctx, sut } = setup();
         const { user } = await ctx.newUser();
@@ -2912,9 +3061,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, { name: 'Ali', petsEnabled: false });
 
-      expect(Number(result.total)).toBe(2);
-      expect(Number(result.hidden)).toBe(1);
-      expect(Number(result.detectedFaceCount)).toBe(2);
+      expect(result.total).toBe(2);
+      expect(result.hidden).toBe(1);
+      expect(result.detectedFaceCount).toBe(2);
     });
 
     it('should return zero counts for an empty shared space', async () => {
@@ -2924,9 +3073,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, {});
 
-      expect(Number(result.total)).toBe(0);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(0);
+      expect(result.total).toBe(0);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(0);
     });
 
     it('should isolate people and faces to the selected shared space', async () => {
@@ -2956,9 +3105,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(targetSpace.id, {});
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(1);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(1);
     });
 
     it('should count direct and linked-library asset faces in the selected space', async () => {
@@ -2987,9 +3136,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, {});
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(2);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(2);
     });
 
     it('should count one identity person and two faces from multiple space assets', async () => {
@@ -3023,9 +3172,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, {});
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(2);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(2);
     });
 
     it('should count unnamed space persons only when they meet the minimum face count', async () => {
@@ -3069,9 +3218,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, { minimumFaceCount: 3 });
 
-      expect(Number(result.total)).toBe(2);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(6);
+      expect(result.total).toBe(2);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(6);
     });
 
     it('should count a face reachable directly and through a linked library once', async () => {
@@ -3092,9 +3241,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, {});
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(1);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(1);
     });
 
     it('should exclude invalid assets and non-visible or deleted face rows from detected face count', async () => {
@@ -3128,9 +3277,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, {});
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(1);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(1);
     });
 
     it('should count only assigned matching-person faces for a name filter', async () => {
@@ -3154,9 +3303,9 @@ describe(SharedSpaceRepository.name, () => {
 
       const result = await sut.countPersonsBySpaceId(space.id, { name: 'Ali' });
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(1);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(1);
     });
 
     it('should count assigned and unassigned faces on assets matching a taken-date filter', async () => {
@@ -3198,9 +3347,9 @@ describe(SharedSpaceRepository.name, () => {
         takenBefore: new Date('2024-04-01T00:00:00.000Z'),
       });
 
-      expect(Number(result.total)).toBe(1);
-      expect(Number(result.hidden)).toBe(0);
-      expect(Number(result.detectedFaceCount)).toBe(2);
+      expect(result.total).toBe(1);
+      expect(result.hidden).toBe(0);
+      expect(result.detectedFaceCount).toBe(2);
     });
 
     // countPersonsBySpaceId type filter — the count arm's raw-SQL twin of the getPersonsBySpaceId
@@ -3886,18 +4035,16 @@ describe(SharedSpaceRepository.name, () => {
       const result = await sut.getPeopleFaceStatisticsBySpaceId(space.id, {});
       const overview = await sut.countPersonsBySpaceId(space.id, {});
 
-      expect(Number(result.detectedFaceCount)).toBe(Number(overview.detectedFaceCount));
+      expect(result.detectedFaceCount).toBe(overview.detectedFaceCount);
       expectStats(result, {
         detectedFaceCount: 3,
         assignedVisibleFaceCount: 1,
         assignedHiddenFaceCount: 1,
         unassignedFaceCount: 1,
       });
-      expect(
-        Number(result.assignedVisibleFaceCount) +
-          Number(result.assignedHiddenFaceCount) +
-          Number(result.unassignedFaceCount),
-      ).toBe(Number(result.detectedFaceCount));
+      expect(result.assignedVisibleFaceCount + result.assignedHiddenFaceCount + result.unassignedFaceCount).toBe(
+        result.detectedFaceCount,
+      );
     });
 
     it('getPeopleFaceStatisticsBySpaceId returns zeroes for an empty shared space', async () => {
@@ -5309,7 +5456,7 @@ describe(SharedSpaceRepository.name, () => {
   // query. Pin it so a future album-arm rewrite can't silently start over/under-surfacing trashed
   // album assets.
   describe('C5 album-arm trash parity', () => {
-    it('a soft-deleted album asset drops out of getAssetCount / getRecentAssets / isAssetInSpace', async () => {
+    it('a soft-deleted album asset drops out of getAssetCount / getAssetSummary / isAssetInSpace', async () => {
       const { ctx, sut } = setup();
       const { user } = await ctx.newUser();
       const { space } = await ctx.newSharedSpace({ createdById: user.id });
@@ -5325,7 +5472,7 @@ describe(SharedSpaceRepository.name, () => {
 
       await expect(sut.getAssetCount(space.id)).resolves.toBe(0);
       await expect(sut.isAssetInSpace(space.id, asset.id)).resolves.toBe(false);
-      await expect(sut.getRecentAssets(space.id, 4)).resolves.toEqual([]);
+      await expect(sut.getAssetSummary(space.id, 4)).resolves.toEqual({ count: 0, recentAssets: [] });
     });
   });
 

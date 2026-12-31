@@ -2,6 +2,7 @@ import { Kysely } from 'kysely';
 import { StorageCore } from 'src/cores/storage.core.js';
 import { AlbumUserRole, AssetVisibility, JobName, JobStatus, TimeBucketSize } from 'src/enum.js';
 import { FaceSearchRepository } from 'src/gallery/repositories/face-search.repository.js';
+import { GalleryAssetRepository } from 'src/gallery/repositories/gallery-asset.repository.js';
 import { QueueMaintenanceRepository } from 'src/gallery/repositories/queue-maintenance.repository.js';
 import { SpaceAlbumRepository } from 'src/gallery/repositories/space-album.repository.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
@@ -16,6 +17,7 @@ import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { StackRepository } from 'src/repositories/stack.repository.js';
@@ -42,14 +44,15 @@ const setup = () => {
       AlbumRepository,
       AlbumUserRepository,
       AssetRepository,
+      GalleryAssetRepository,
       // L7: removeMember wraps the membership delete + owned-album unlink in
-      // this.databaseRepository.transaction() — needs a real connection to the test DB.
+      // this.databaseRepository.runInTransaction() — needs a real connection to the test DB.
       DatabaseRepository,
       SharedSpaceRepository,
       StackRepository,
       UserRepository,
     ],
-    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+    mock: [ResourceRepository, EventRepository, LoggingRepository, JobRepository, StorageRepository],
   });
   result.ctx.getMock(JobRepository).queue.mockResolvedValue();
   return result;
@@ -64,6 +67,7 @@ const setupWithFaceMatch = () => {
       AlbumRepository,
       AlbumUserRepository,
       AssetRepository,
+      GalleryAssetRepository,
       SharedSpaceRepository,
       StackRepository,
       UserRepository,
@@ -74,7 +78,14 @@ const setupWithFaceMatch = () => {
       SearchRepository,
       FaceSearchRepository,
     ],
-    mock: [EventRepository, LoggingRepository, JobRepository, QueueMaintenanceRepository, StorageRepository],
+    mock: [
+      ResourceRepository,
+      EventRepository,
+      LoggingRepository,
+      JobRepository,
+      QueueMaintenanceRepository,
+      StorageRepository,
+    ],
   });
   const jobs = result.ctx.getMock(JobRepository);
   jobs.queue.mockResolvedValue();
@@ -496,8 +507,8 @@ describe('SharedSpaceService — handleSharedSpaceAlbumFaceSync', () => {
 const setupTimeline = () =>
   newMediumService(TimelineService, {
     database: defaultDatabase,
-    real: [AccessRepository, AssetRepository, PartnerRepository, SharedSpaceRepository],
-    mock: [LoggingRepository],
+    real: [AccessRepository, AssetRepository, GalleryAssetRepository, PartnerRepository, SharedSpaceRepository],
+    mock: [ResourceRepository, LoggingRepository],
   });
 
 describe('SharedSpaceService — linked-album assets in space timeline', () => {
@@ -1169,10 +1180,10 @@ describe('removeAssets (medium) — stack expansion bounded to direct members (S
 });
 
 /**
- * Wire SharedSpaceService + AlbumService sharing a real EventRepository so that
- * AlbumService.delete emits AlbumDelete and the SharedSpaceService.onAlbumDelete
- * handler fires synchronously (mirrors production: emit runs handlers before returning).
- */
+Wire SharedSpaceService + AlbumService sharing a real EventRepository so that
+AlbumService.delete emits AlbumDelete and the SharedSpaceService.onAlbumDelete
+handler fires synchronously (mirrors production: emit runs handlers before returning).
+*/
 const setupWithAlbumDelete = () => {
   // SharedSpaceService context — supplies all real face/space repos and the sut
   const spaceResult = newMediumService(SharedSpaceService, {
@@ -1182,10 +1193,11 @@ const setupWithAlbumDelete = () => {
       AlbumRepository,
       AlbumUserRepository,
       AssetRepository,
+      GalleryAssetRepository,
       SharedSpaceRepository,
       UserRepository,
     ],
-    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+    mock: [ResourceRepository, EventRepository, LoggingRepository, JobRepository, StorageRepository],
   });
   spaceResult.ctx.getMock(JobRepository).queue.mockResolvedValue();
   spaceResult.ctx.getMock(JobRepository).queueAll.mockResolvedValue();
@@ -1207,7 +1219,7 @@ const setupWithAlbumDelete = () => {
   const albumResult = newMediumService(AlbumService, {
     database: defaultDatabase,
     real: [SpaceAlbumRepository, AccessRepository, AlbumRepository, UserRepository],
-    mock: [EventRepository, LoggingRepository],
+    mock: [ResourceRepository, EventRepository, LoggingRepository],
   });
 
   // Swap the mocked eventRepository on AlbumService with our wired real one.
@@ -1427,15 +1439,15 @@ describe('SharedSpaceService — removeMember atomicity (L7)', () => {
 });
 
 /**
- * Wire SharedSpaceService + UserService sharing a real EventRepository so that
- * UserService.handleUserDelete emits AlbumDelete and SharedSpaceService.onAlbumDelete
- * fires BEFORE albums are hard-deleted (same emit-then-delete ordering that the GREEN
- * implementation must guarantee). Mirrors the setupWithAlbumDelete pattern above.
- *
- * Assets are owned by Bob (not Alice) so that when Alice's user row is hard-deleted
- * the asset rows — and their associated asset_face / shared_space_person_face rows —
- * are NOT cascade-deleted.  This gives us clean, inspectable state after the call.
- */
+Wire SharedSpaceService + UserService sharing a real EventRepository so that
+UserService.handleUserDelete emits AlbumDelete and SharedSpaceService.onAlbumDelete
+fires BEFORE albums are hard-deleted (same emit-then-delete ordering that the GREEN
+implementation must guarantee). Mirrors the setupWithAlbumDelete pattern above.
+
+Assets are owned by Bob (not Alice) so that when Alice's user row is hard-deleted
+the asset rows — and their associated asset_face / shared_space_person_face rows —
+are NOT cascade-deleted.  This gives us clean, inspectable state after the call.
+*/
 const setupWithUserDelete = () => {
   // SharedSpaceService context — supplies all real face/space repos and the sut
   const spaceResult = newMediumService(SharedSpaceService, {
@@ -1445,10 +1457,11 @@ const setupWithUserDelete = () => {
       AlbumRepository,
       AlbumUserRepository,
       AssetRepository,
+      GalleryAssetRepository,
       SharedSpaceRepository,
       UserRepository,
     ],
-    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+    mock: [ResourceRepository, EventRepository, LoggingRepository, JobRepository, StorageRepository],
   });
   spaceResult.ctx.getMock(JobRepository).queue.mockResolvedValue();
   spaceResult.ctx.getMock(JobRepository).queueAll.mockResolvedValue();
@@ -1469,7 +1482,7 @@ const setupWithUserDelete = () => {
   const userResult = newMediumService(UserService, {
     database: defaultDatabase,
     real: [AlbumRepository, UserRepository, SystemMetadataRepository, ConfigRepository],
-    mock: [EventRepository, StorageRepository, LoggingRepository, JobRepository],
+    mock: [ResourceRepository, EventRepository, StorageRepository, LoggingRepository, JobRepository],
   });
 
   // handleUserDelete calls storageRepository.unlinkDir for each of five folder paths
@@ -1610,15 +1623,15 @@ describe('UserService — handleUserDelete: space face cleanup (faces F2)', () =
 });
 
 /**
- * Wire SharedSpaceService + UserAdminService sharing a real EventRepository so that
- * UserAdminService.delete() emits AlbumDelete and SharedSpaceService.onAlbumDelete fires
- * synchronously while the album_asset / shared_space_album rows still exist (mirrors the
- * setupWithUserDelete pattern above). The UserAdminService JobRepository is mocked so the
- * restore() re-projection queue calls can be asserted.
- *
- * Assets are owned by Bob (not Alice) so soft-deleting/restoring Alice's account leaves the
- * asset_face / shared_space_person_face rows intact for inspection.
- */
+Wire SharedSpaceService + UserAdminService sharing a real EventRepository so that
+UserAdminService.delete() emits AlbumDelete and SharedSpaceService.onAlbumDelete fires
+synchronously while the album_asset / shared_space_album rows still exist (mirrors the
+setupWithUserDelete pattern above). The UserAdminService JobRepository is mocked so the
+restore() re-projection queue calls can be asserted.
+
+Assets are owned by Bob (not Alice) so soft-deleting/restoring Alice's account leaves the
+asset_face / shared_space_person_face rows intact for inspection.
+*/
 const setupWithUserAdminDelete = () => {
   // SharedSpaceService context — supplies all real face/space repos and the onAlbumDelete handler
   const spaceResult = newMediumService(SharedSpaceService, {
@@ -1628,10 +1641,11 @@ const setupWithUserAdminDelete = () => {
       AlbumRepository,
       AlbumUserRepository,
       AssetRepository,
+      GalleryAssetRepository,
       SharedSpaceRepository,
       UserRepository,
     ],
-    mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+    mock: [ResourceRepository, EventRepository, LoggingRepository, JobRepository, StorageRepository],
   });
   spaceResult.ctx.getMock(JobRepository).queue.mockResolvedValue();
   spaceResult.ctx.getMock(JobRepository).queueAll.mockResolvedValue();
@@ -1653,7 +1667,7 @@ const setupWithUserAdminDelete = () => {
   const userAdminResult = newMediumService(UserAdminService, {
     database: defaultDatabase,
     real: [AlbumRepository, UserRepository, SharedSpaceRepository],
-    mock: [EventRepository, JobRepository, LoggingRepository],
+    mock: [ResourceRepository, EventRepository, JobRepository, LoggingRepository],
   });
   const jobs = userAdminResult.ctx.getMock(JobRepository);
   jobs.queue.mockResolvedValue();
@@ -1790,12 +1804,12 @@ describe('UserAdminService — restore: space face re-projection (faces F3b)', (
 });
 
 /**
- * Emit-timing note: AssetDelete fires AFTER the asset row (and cascaded asset_face →
- * shared_space_person_face rows) are already deleted.  The onAssetDelete handler therefore
- * receives the affected (spaceId, personId) pairs pre-captured at the emit site in
- * asset.service.ts BEFORE deletion.  These tests exercise the handler directly with
- * the pre-captured payload and verify it correctly recounts surviving persons and removes orphans.
- */
+Emit-timing note: AssetDelete fires AFTER the asset row (and cascaded asset_face →
+shared_space_person_face rows) are already deleted.  The onAssetDelete handler therefore
+receives the affected (spaceId, personId) pairs pre-captured at the emit site in
+asset.service.ts BEFORE deletion.  These tests exercise the handler directly with
+the pre-captured payload and verify it correctly recounts surviving persons and removes orphans.
+*/
 describe('SharedSpaceService — onAssetDelete face cleanup', () => {
   it('getSpacePersonsForAsset returns (spaceId, personId) pairs for faces on the asset', async () => {
     const { ctx } = setup();

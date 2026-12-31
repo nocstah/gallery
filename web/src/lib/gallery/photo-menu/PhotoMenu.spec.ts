@@ -1,12 +1,12 @@
+import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import { resetTileGrid } from '#lib/gallery/__mocks__/tile-grid.ts';
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+import { assetFactory, timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
+import { libraryContextFile, secondLibrary, serving } from '#test/kioku/factories/library-context-factory.ts';
 import { AssetTypeEnum, AssetVisibility } from '@immich/sdk';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { sdkMock } from '$lib/__mocks__/sdk.mock';
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-import { assetFactory, timelineAssetFactory } from '@test-data/factories/asset-factory';
-import { libraryContextFile, secondLibrary, serving } from '@test-data/factories/library-context-factory';
-import { resetTileGrid } from '@test-data/mocks/tile-grid';
 import PhotoMenuPage from './PhotoMenu.test-wrapper.svelte';
 import { photoMenuOffers } from './photo-menu';
 
@@ -26,10 +26,10 @@ const mocks = vi.hoisted(() => ({
   show: vi.fn(),
   showDialog: vi.fn(),
 }));
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mocks.auth }));
-vi.mock('$lib/managers/feature-flags-manager.svelte', () => ({ featureFlagsManager: { value: { trash: true } } }));
-vi.mock('$lib/utils/curator', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/utils/curator')>()),
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.auth }));
+vi.mock('#lib/managers/feature-flags-manager.svelte.ts', () => ({ featureFlagsManager: { value: { trash: true } } }));
+vi.mock('#lib/utils/curator.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/utils/curator.ts')>()),
   curatorIsMine: mocks.curatorIsMine,
 }));
 vi.mock('@immich/ui', async (importOriginal) => ({
@@ -76,6 +76,14 @@ const rightClick = async (id: string) => {
   return { browserMenu: shown, menu: await screen.findByRole('menu') };
 };
 
+const openSubmenu = async (menu: HTMLElement, name: string) => {
+  const trigger = within(menu).getByRole('menuitem', { name });
+  await fireEvent.click(trigger);
+  const panelId = trigger.getAttribute('aria-controls');
+  expect(panelId).toBeTruthy();
+  return screen.getAllByRole('menu').find((el) => el.id === panelId)!;
+};
+
 beforeEach(() => {
   assetMultiSelectManager.clear();
   mocks.auth.user = { id: 'me', isAdmin: true };
@@ -91,7 +99,7 @@ afterEach(() => {
 });
 
 describe('PhotoMenu', () => {
-  it('opens on a right-click instead of the browser menu, with the page’s actions in the Photos menu’s order', async () => {
+  it('opens on a right-click instead of the browser menu, with the page’s actions grouped in submenus', async () => {
     const own = photo({ id: 'own-photo' });
     resetTileGrid([own]);
     render(PhotoMenuPage, { page: 'person', reveal: true, onFixMatch: vi.fn(), ...handlers() });
@@ -101,19 +109,22 @@ describe('PhotoMenu', () => {
     expect(browserMenu).toBe(false);
     expect(rows(menu)).toEqual([
       'to_favorite',
-      'add_to_album_or_space',
-      'new_album_from_selection',
-      'share',
       'show_in_photos',
-      'download',
-      'tag',
+      'albums',
+      'move_to',
+      'menu_download_and_share',
+      'edit',
+      'fix_incorrect_match',
+      'delete',
+    ]);
+    expect(rows(await openSubmenu(menu, 'albums'))).toEqual(['add_to_album_or_space', 'new_album_from_selection']);
+    expect(rows(await openSubmenu(menu, 'move_to'))).toEqual(['to_archive', 'move_to_locked_folder']);
+    expect(rows(await openSubmenu(menu, 'menu_download_and_share'))).toEqual(['download', 'share']);
+    expect(rows(await openSubmenu(menu, 'edit'))).toEqual([
+      'tag_add_edit',
       'change_date',
       'change_location',
       'change_description',
-      'fix_incorrect_match',
-      'to_archive',
-      'move_to_locked_folder',
-      'delete',
     ]);
     expect(assetMultiSelectManager.assets.map(({ id }) => id)).toEqual([own.id]);
   });
@@ -150,13 +161,9 @@ describe('PhotoMenu', () => {
     render(PhotoMenuPage, { page: 'recentlyAdded', reveal: true, ...handlers() });
 
     let { menu } = await rightClick(theirs.id);
-    expect(rows(menu)).toEqual([
-      'to_favorite',
-      'add_to_album_or_space',
-      'new_album_from_selection',
-      'share',
-      'download',
-    ]);
+    expect(rows(menu)).toEqual(['to_favorite', 'albums', 'menu_download_and_share']);
+    expect(rows(await openSubmenu(menu, 'albums'))).toEqual(['add_to_album_or_space', 'new_album_from_selection']);
+    expect(rows(await openSubmenu(menu, 'menu_download_and_share'))).toEqual(['download', 'share']);
 
     // the menu goes with the selection
     assetMultiSelectManager.clear();
@@ -164,18 +171,19 @@ describe('PhotoMenu', () => {
     ({ menu } = await rightClick(own.id));
     expect(rows(menu)).toEqual([
       'to_favorite',
-      'add_to_album_or_space',
-      'new_album_from_selection',
-      'share',
       'show_in_photos',
-      'download',
-      'tag',
+      'albums',
+      'move_to',
+      'menu_download_and_share',
+      'edit',
+      'delete',
+    ]);
+    expect(rows(await openSubmenu(menu, 'move_to'))).toEqual(['to_archive', 'move_to_locked_folder']);
+    expect(rows(await openSubmenu(menu, 'edit'))).toEqual([
+      'tag_add_edit',
       'change_date',
       'change_location',
       'change_description',
-      'to_archive',
-      'move_to_locked_folder',
-      'delete',
     ]);
   });
 
@@ -224,19 +232,9 @@ describe('the pages’ own actions', () => {
 
     const { menu } = await rightClick(archived.id);
 
-    expect(rows(menu)).toEqual([
-      'to_favorite',
-      'add_to_album_or_space',
-      'new_album_from_selection',
-      'share',
-      'download',
-      'rotate_right',
-      'rotate_left',
-      'rotate_180',
-      'unarchive',
-      'move_to_locked_folder',
-      'delete',
-    ]);
+    expect(rows(menu)).toEqual(['to_favorite', 'albums', 'move_to', 'menu_download_and_share', 'rotate', 'delete']);
+    expect(rows(await openSubmenu(menu, 'rotate'))).toEqual(['rotate_right', 'rotate_left', 'rotate_180']);
+    expect(rows(await openSubmenu(menu, 'move_to'))).toEqual(['unarchive', 'move_to_locked_folder']);
   });
 
   it('restores from the trash or deletes permanently there, and copies nothing out of it', async () => {
@@ -265,7 +263,7 @@ describe('the pages’ own actions', () => {
 
     const { menu } = await rightClick(own.id);
 
-    expect(rows(menu)).toContain('copy_subject');
+    expect(rows(await openSubmenu(menu, 'menu_download_and_share'))).toContain('copy_subject');
   });
 });
 
@@ -335,24 +333,30 @@ describe('the gates', () => {
 
     expect(rows(menu)).toEqual([
       'to_favorite',
-      'add_to_album_or_space',
-      'new_album_from_selection',
-      'share',
+      'show_in_photos',
+      'albums',
+      'move_to',
+      'menu_download_and_share',
+      'edit',
+      'delete',
+    ]);
+    expect(rows(await openSubmenu(menu, 'albums'))).toEqual(['add_to_album_or_space', 'new_album_from_selection']);
+    expect(rows(await openSubmenu(menu, 'move_to'))).toEqual([
       'todo_move',
       'villa_move',
       'qr_move',
-      'show_in_photos',
-      'download',
+      'to_archive',
+      'move_to_locked_folder',
+    ]);
+    expect(rows(await openSubmenu(menu, 'menu_download_and_share'))).toEqual(['download', 'share']);
+    expect(rows(await openSubmenu(menu, 'edit'))).toEqual([
       'rotate_right',
       'rotate_left',
       'rotate_180',
-      'tag',
+      'tag_add_edit',
       'change_date',
       'change_location',
       'change_description',
-      'to_archive',
-      'move_to_locked_folder',
-      'delete',
     ]);
   });
 
@@ -362,7 +366,7 @@ describe('the gates', () => {
 
     const { menu } = await rightClick('found');
 
-    expect(rows(menu)).not.toEqual(expect.arrayContaining(['todo_move']));
+    expect(rows(await openSubmenu(menu, 'move_to'))).not.toEqual(expect.arrayContaining(['todo_move']));
     expect(rows(menu)).toContain('delete');
   });
 
@@ -373,17 +377,17 @@ describe('the gates', () => {
 
     const { menu } = await rightClick('in-the-vault');
 
+    // Solo Move (to_archive) and solo Export (download) auto-promote to direct 1-click top-level items
     expect(rows(menu)).toEqual([
       'to_favorite',
-      'add_to_album',
-      'new_album_from_selection',
-      'download',
-      'tag',
-      'change_date',
-      'change_description',
-      'fix_incorrect_match',
+      'albums',
       'to_archive',
+      'download',
+      'edit',
+      'fix_incorrect_match',
       'delete',
     ]);
+    expect(rows(await openSubmenu(menu, 'albums'))).toEqual(['add_to_album', 'new_album_from_selection']);
+    expect(rows(await openSubmenu(menu, 'edit'))).toEqual(['tag_add_edit', 'change_date', 'change_description']);
   });
 });

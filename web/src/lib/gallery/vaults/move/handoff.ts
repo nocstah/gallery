@@ -6,8 +6,9 @@
 // carries no vault: the owner picks the vault in the chooser. A 202 means the chooser took the offer, and Kioku forgets
 // the token; anything else deletes the session with DELETE /sessions/{id}, never with logout, whose answer would clear
 // the browser's own cookies. Nothing about a vault ever comes back.
+import { canLaunchVaultChooser } from '#lib/gallery/vaults/launcher.ts';
 import { createSession, deleteSession, unlockAuthSession } from '@immich/sdk';
-import { canLaunchVaultChooser } from '$lib/gallery/vaults/launcher';
+import type { ReadonlyURL } from '$app/state';
 
 /** The chooser's move link: fixed, with no ids, token or vault in it. */
 export const VAULT_MOVE_URI = 'kioku-vault://move';
@@ -36,12 +37,12 @@ type Owner = { id: string; isAdmin: boolean };
 type Movable = { ownerId: string; isTrashed: boolean; isOffline?: boolean };
 
 /**
- * Whether Move to a vault is offered: where the Vaults launcher is (gallery/vaults/launcher: Kioku on this desktop, the
- * owner, never the vault edition), outside a shared link, and only for photos that are all the owner's own, none of
- * them trashed or offline. An album passes its owner's check through `items` being empty and `album` true.
- */
+Whether Move to a vault is offered: where the Vaults launcher is (gallery/vaults/launcher: Kioku on this desktop, the
+owner, never the vault edition), outside a shared link, and only for photos that are all the owner's own, none of
+them trashed or offline. An album passes its owner's check through `items` being empty and `album` true.
+*/
 export const canMoveToVault = (
-  url: URL,
+  url: ReadonlyURL,
   userAgent: string,
   owner: Owner | undefined,
   items: Movable[],
@@ -62,9 +63,9 @@ export const createMoveSession = async (): Promise<MoveSession> => {
 };
 
 /**
- * The PIN unlocks the move's session only: its token in x-immich-user-token, which Kioku's server reads before any
- * cookie, and no credentials at all, so the browser's own session stays as it was.
- */
+The PIN unlocks the move's session only: its token in x-immich-user-token, which Kioku's server reads before any
+cookie, and no credentials at all, so the browser's own session stays as it was.
+*/
 export const unlockMoveSession = (session: MoveSession, pinCode: string) =>
   unlockAuthSession(
     { sessionUnlockDto: { pinCode } },
@@ -85,10 +86,10 @@ type Timing = {
 };
 
 /**
- * Hands the offer to the vault chooser, which the click on the move link is opening: posts it to the receiver, every
- * 0.5 s for up to 60 s until something answers. 202: the chooser has it, and the session is its own now. 409: a move
- * runs already. Anything else, or no answer in time, deletes the session.
- */
+Hands the offer to the vault chooser, which the click on the move link is opening: posts it to the receiver, every
+0.5 s for up to 60 s until something answers. 202: the chooser has it, and the session is its own now. 409: a move
+runs already. Anything else, or no answer in time, deletes the session.
+*/
 export const handOffMove = async (
   offer: MoveOffer,
   session: MoveSession,

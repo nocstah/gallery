@@ -17,10 +17,15 @@ import 'package:immich_mobile/constants/locales.dart';
 import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/services/background_worker.service.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/gallery/motion/hero_scope.dart';
+import 'package:immich_mobile/gallery/theme/kioku_theme.provider.dart';
+import 'package:immich_mobile/gallery/theme/kioku_theme_data.dart';
+import 'package:immich_mobile/gallery/theme/kioku_theme_derive.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/pages/common/splash_screen.page.dart';
+import 'package:immich_mobile/platform/background_worker_api.g.dart';
 import 'package:immich_mobile/platform/background_worker_lock_api.g.dart';
 import 'package:immich_mobile/platform/native_sync_api.g.dart';
 import 'package:immich_mobile/platform/permission_api.g.dart';
@@ -30,16 +35,16 @@ import 'package:immich_mobile/providers/infrastructure/platform.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/locale_provider.dart';
 import 'package:immich_mobile/providers/routes.provider.dart';
-import 'package:immich_mobile/providers/theme.provider.dart';
 import 'package:immich_mobile/providers/view_intent/view_intent_handler.provider.dart';
+import 'package:immich_mobile/repositories/asset_media.repository.dart';
 import 'package:immich_mobile/routing/app_navigation_observer.dart';
 import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/services/deep_link.service.dart';
 import 'package:immich_mobile/theme/dynamic_theme.dart';
-import 'package:immich_mobile/theme/theme_data.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
 import 'package:immich_mobile/utils/cache/widgets_binding.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
+import 'package:immich_mobile/utils/fallback_localizations.dart';
 import 'package:immich_mobile/utils/licenses.dart';
 import 'package:immich_mobile/utils/migration.dart';
 import 'package:immich_mobile/wm_executor.dart';
@@ -64,7 +69,7 @@ void main() async {
     await initApp();
     // Warm-up isolate pool for worker manager
     await workerManagerPatch.init(dynamicSpawning: true, isolatesCount: max(Platform.numberOfProcessors - 1, 5));
-    await migrateDatabaseIfNeeded(dataController.db, NativeSyncApi(), PermissionApi());
+    await migrateDatabaseIfNeeded(dataController.db, NativeSyncApi(), PermissionApi(), BackgroundWorkerFgHostApi());
 
     runApp(
       ProviderScope(
@@ -73,6 +78,7 @@ void main() async {
       ),
     );
   } catch (error, stack) {
+    Logger('main').severe('Failed to start', error, stack);
     runApp(BootstrapErrorWidget(error: error.toString(), stack: stack.toString()));
   }
 }
@@ -90,6 +96,7 @@ Future<void> initApp() async {
   }
 
   await DynamicTheme.fetchSystemPalette();
+  await KiokuThemeCatalog.load();
 
   final log = Logger("ImmichErrorLogger");
 
@@ -215,6 +222,10 @@ class ImmichAppState extends ConsumerState<ImmichApp> with WidgetsBindingObserve
       return DeepLink.none;
     }
 
+    if (deepLink.initial) {
+      return DeepLink([SplashScreenRoute(deepLink: route)]);
+    }
+
     return DeepLink([
       // we need something to segue back to if the app was cold started
       if (isColdStart) const GalleryTabShellRoute(),
@@ -252,6 +263,7 @@ class ImmichAppState extends ConsumerState<ImmichApp> with WidgetsBindingObserve
 
     ref.read(viewIntentHandlerProvider).init();
     ref.read(shareIntentUploadProvider.notifier).init();
+    unawaited(ref.read(assetMediaRepositoryProvider).cleanupStaleShareFiles());
   }
 
   @override
@@ -271,27 +283,31 @@ class ImmichAppState extends ConsumerState<ImmichApp> with WidgetsBindingObserve
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
-    final immichTheme = ref.watch(immichThemeProvider);
+    final kiokuDerived = ref.watch(kiokuDerivedThemeProvider);
+    final kiokuPrefs = ref.watch(kiokuPrefsProvider);
 
     return ProviderScope(
       overrides: [localeProvider.overrideWithValue(context.locale)],
       child: MaterialApp.router(
         title: kAppTitle,
-        debugShowCheckedModeBanner: true,
+        debugShowCheckedModeBanner: false,
         scaffoldMessengerKey: scaffoldMessengerKey,
-        localizationsDelegates: context.localizationDelegates,
+        localizationsDelegates: [...context.localizationDelegates, ...fallbackLocalizationDelegates],
         supportedLocales: context.supportedLocales,
         locale: context.locale,
         themeMode: ref.watch(appConfigProvider.select((config) => config.theme.mode)),
-        darkTheme: getThemeData(colorScheme: immichTheme.dark, locale: context.locale),
-        theme: getThemeData(colorScheme: immichTheme.light, locale: context.locale),
+        darkTheme: buildKiokuThemeData(face: kiokuDerived.dark, prefs: kiokuPrefs, locale: context.locale),
+        theme: buildKiokuThemeData(face: kiokuDerived.light, prefs: kiokuPrefs, locale: context.locale),
         builder: (context, child) => ImmichTranslationProvider(
           translations: ImmichTranslations(
             submit: context.t.submit,
             password: context.t.password,
             undo: context.t.undo,
           ),
-          child: ImmichThemeProvider(colorScheme: context.colorScheme, child: child!),
+          child: ImmichThemeProvider(
+            colorScheme: context.colorScheme,
+            child: GalleryHeroScope(child: child!),
+          ),
         ),
         routerConfig: router.config(
           deepLinkBuilder: _deepLinkBuilder,

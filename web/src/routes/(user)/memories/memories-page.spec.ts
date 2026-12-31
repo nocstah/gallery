@@ -1,50 +1,37 @@
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
+import { memoryPagesQuery } from '#lib/gallery/queries/memory-pages.query.ts';
+import { queryClient } from '#lib/queries/client.ts';
+import { memoriesStatisticsQuery } from '#lib/queries/memory.query.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import { MemoryType, type MemoryResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { render, screen, within } from '@testing-library/svelte';
 import type { Component } from 'svelte';
-import TestWrapper from '$lib/components/TestWrapper.svelte';
-import { memoryCards } from '$lib/utils/memory-cards';
-import { memoryTitle } from '$lib/utils/memory-title';
-import { assetFactory } from '@test-data/factories/asset-factory';
 import MemoriesPage from './+page.svelte';
 
 // Fork delta guard. Upstream's memory card renders the title only, but the fork's rule engine
 // emits a subtitle alongside it (`mapMemory` -> `getMemoryDisplay`; the recent-trip rule's
 // "12 photos over 3 days"). Dropping the subtitle from the card orphans both
 // `getMemorySubtitle` and the `recent_trip_subtitle` i18n key, with nothing else failing.
-const { mockMemoryManager, mockUserPreferencesManager } = vi.hoisted(() => {
-  const manager = {
-    memories: [] as MemoryResponseDto[],
-    total: 0 as number | undefined,
-    loading: undefined as Promise<void> | undefined,
-    hasNextPage: false,
+const { mockMemoryManager, mockUserPreferencesManager } = vi.hoisted(() => ({
+  mockMemoryManager: {
+    filters: {},
     applyPreferences: vi.fn(),
-    // Local Omarchy layer: the cards as the real manager makes them (utils/memory-cards), titled by what the memories
-    // say of themselves (no Curator in a test), on the day the fixtures are set
-    get cards() {
-      return memoryCards(
-        manager.memories,
-        (memory) => memoryTitle(memory, undefined, 'en-US')?.title,
-        Date.UTC(2026, 9, 18, 10),
-      );
-    },
-  };
-  return {
-    mockMemoryManager: manager,
-    mockUserPreferencesManager: {
-      hasMemoryPreferences: () => false,
-      memories: { onlyFavorites: false, showUpcoming: true },
-    },
-  };
-});
+    isHeld: () => false,
+  },
+  mockUserPreferencesManager: {
+    hasMemoryPreferences: () => false,
+    memories: { onlyFavorites: false, showUpcoming: true },
+  },
+}));
 
-vi.mock('$lib/managers/memory-manager.svelte', () => ({ memoryManager: mockMemoryManager }));
-vi.mock('$lib/managers/user-preferences-manager.svelte', () => ({
+vi.mock('#lib/managers/memory-manager.svelte.ts', () => ({ memoryManager: mockMemoryManager }));
+vi.mock('#lib/managers/user-preferences-manager.svelte.ts', () => ({
   userPreferencesManager: mockUserPreferencesManager,
 }));
 
-vi.mock('$lib/components/layouts/UserPageLayout.svelte', async () => {
-  const { default: MockComponent } = await import('$lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
+vi.mock('#lib/components/layouts/UserPageLayout.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
   return { default: MockComponent };
 });
 
@@ -67,9 +54,12 @@ function memory(overrides: Partial<MemoryResponseDto> = {}): MemoryResponseDto {
   };
 }
 
-function renderPage(memories: MemoryResponseDto[]) {
-  mockMemoryManager.memories = memories;
-  mockMemoryManager.total = memories.length;
+function renderPage(memories: MemoryResponseDto[], total = memories.length) {
+  queryClient.setQueryData(memoryPagesQuery(mockMemoryManager.filters).queryKey, {
+    pages: [{ memories, total }],
+    pageParams: [1],
+  });
+  queryClient.setQueryData(memoriesStatisticsQuery(mockMemoryManager.filters).queryKey, { total });
 
   const props = { data: { meta: { title: 'Memories' } } };
   return render(TestWrapper as Component<{ component: typeof MemoriesPage; componentProps: typeof props }>, {
@@ -79,6 +69,14 @@ function renderPage(memories: MemoryResponseDto[]) {
 }
 
 describe('Memories page', () => {
+  beforeEach(() => {
+    // Local Omarchy layer: the fixtures are set around 2026-10-18, so `wallClockAsUtc()` places today/earlier/upcoming cleanly
+    vi.useFakeTimers({ now: new Date(Date.UTC(2026, 9, 18, 10)), toFake: ['Date'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   // Local Omarchy layer: a card is titled by its facts, place and time (utils/memory-title), here the month of its
   // photo; the line under it is still the one the server sent, or the rule's own.
   it('titles a card by place and time, and keeps the rule-aware subtitle the server sends', () => {
@@ -180,22 +178,11 @@ describe('Memories page', () => {
         assets: [assetFactory.build({ id: 'asset-2', localDateTime: '2015-08-02T10:00:00.000Z' })],
       }),
     ];
-    mockMemoryManager.memories = memories;
-    // Gallery's statistics count a memory its search leaves out, so the manager never thinks every memory is in
-    mockMemoryManager.total = 3;
-    mockMemoryManager.hasNextPage = true;
-    try {
-      const props = { data: { meta: { title: 'Memories' } } };
-      render(TestWrapper as Component<{ component: typeof MemoriesPage; componentProps: typeof props }>, {
-        component: MemoriesPage,
-        componentProps: props,
-      });
+    // Gallery's statistics count a memory its search leaves out, so the total exceeds what the search returned
+    renderPage(memories, 3);
 
-      expect(screen.getAllByText('August 2015')).toHaveLength(1);
-      expect(screen.getByTestId('user-page-layout')).toHaveAttribute('data-description', '(1)');
-    } finally {
-      mockMemoryManager.hasNextPage = false;
-    }
+    expect(screen.getAllByText('August 2015')).toHaveLength(1);
+    expect(screen.getByTestId('user-page-layout')).toHaveAttribute('data-description', '(1)');
   });
 
   it('renders no subtitle line for a memory that has none', () => {

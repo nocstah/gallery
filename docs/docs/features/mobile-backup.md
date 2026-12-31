@@ -2,7 +2,11 @@
 sidebar_position: 1
 ---
 
-# Mobile Backup
+# Mobile backup
+
+:::info Previous mobile app
+This page describes the previous mobile app, which the native iPhone, iPad and Android apps replaced in v6.0.0. The native apps back up differently: see [Backup in the native apps](/features/native-apps/backup).
+:::
 
 ## Overview
 
@@ -16,7 +20,7 @@ width="400px"
 title="Upload button"
 />
 
-## General Features
+## General features
 
 ### Backup albums selection
 
@@ -56,7 +60,7 @@ When enabled, Gallery automatically creates albums on the server that mirror the
 
 This is a one-way sync from your device to the server. You can enable this feature at any time and use the **Reorganize into album** button to backfill existing uploads into their corresponding albums.
 
-## Platform Specific Features
+## Platform specific features
 
 ### Android
 
@@ -80,8 +84,8 @@ title="Android backup options"
 
 - iOS automatically manages background tasks; the app cannot control when the background upload task will run. The more frequently you open the app, the more often background tasks will run.
 
-#### iCloud Backup
+#### iCloud backup
 
 Local albums containing assets from iCloud and marked for backup in Gallery will be pulled from iCloud and temporarily stored in the app's cache folder. Once the hashing and uploading process is completed, the temporary files will be emptied.
 
-This process may consume additional data and storage space on your device, especially if you have a large number of iCloud photos and videos. Please ensure you have sufficient storage space and monitor your data usage if you are not connected to Wi-Fi.
+This process may consume additional data and storage space on your device, especially if you have a large number of photos and videos in iCloud. Please ensure you have sufficient storage space and monitor your data usage if you are not connected to Wi-Fi.

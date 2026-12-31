@@ -1,10 +1,9 @@
 import {
-  AssetVisibility,
-  type AlbumResponseDto,
-  type AssetResponseDto,
-  type TimeBucketAssetResponseDto,
-} from '@immich/sdk';
-import {
+  InspectorDayLoader,
+  InspectorDetailsLoader,
+  InspectorStories,
+  InspectorYearsLoader,
+  MONTHS_KEPT_MS,
   albumYearsOf,
   cameraOf,
   dayKeyOf,
@@ -13,18 +12,19 @@ import {
   exposureOf,
   fileFactsOf,
   fitYearTiles,
-  InspectorDayLoader,
-  InspectorDetailsLoader,
-  InspectorStories,
-  InspectorYearsLoader,
-  MONTHS_KEPT_MS,
   peopleOf,
   placeOf,
   takenOf,
-} from '$lib/components/inspector/inspector-details';
-import { albumFactory } from '@test-data/factories/album-factory';
-import { assetFactory } from '@test-data/factories/asset-factory';
-import { personFactory } from '@test-data/factories/person-factory';
+} from '#lib/components/inspector/inspector-details.ts';
+import { albumFactory } from '#test/kioku/factories/album-factory.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
+import { personFactory } from '#test/kioku/factories/person-factory.ts';
+import {
+  AssetVisibility,
+  type AlbumResponseDto,
+  type AssetResponseDto,
+  type TimeBucketAssetResponseDto,
+} from '@immich/sdk';
 
 // Local Omarchy layer: what the inspector window asks about a photo, and how it says it.
 
@@ -87,6 +87,29 @@ describe('InspectorDetailsLoader', () => {
       albums: () => Promise.resolve([]),
     });
     await expect(loader.load('one')).rejects.toThrow('gone');
+  });
+
+  it('refuses to return or cache a locked photo', async () => {
+    const asset = vi.fn((id: string) =>
+      Promise.resolve(assetFactory.build({ id, visibility: AssetVisibility.Locked })),
+    );
+    const loader = new InspectorDetailsLoader({ asset, albums: () => Promise.resolve([]) });
+
+    await expect(loader.load('secret')).resolves.toBeUndefined();
+    // Not cached: a subsequent call asks again rather than returning a cached locked entry
+    await expect(loader.load('secret')).resolves.toBeUndefined();
+    expect(asset).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels in-flight loads and wipes cached details on clear()', async () => {
+    const asset = vi.fn(slowAsset(1));
+    const loader = new InspectorDetailsLoader({ asset, albums: () => Promise.resolve([]) });
+
+    await loader.load('one');
+    expect(asset).toHaveBeenCalledTimes(1);
+    loader.clear();
+    await loader.load('one');
+    expect(asset).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -167,6 +190,17 @@ describe('the day around the photo', () => {
     await loader.load('2026-10-13');
     await loader.load('2026-10-12');
     expect(fetchDay).toHaveBeenCalledTimes(5);
+
+    // clear() drops cached days so the next load asks again
+    loader.clear();
+    await loader.load('2026-10-12');
+    expect(fetchDay).toHaveBeenCalledTimes(6);
+  });
+
+  it('filters locked photos out of day buckets', () => {
+    const bucket = dayBucket(['normal', 'secret'], ['2026-10-11T02:00:00.000Z', '2026-10-11T03:00:00.000Z']);
+    bucket.visibility = [AssetVisibility.Timeline, AssetVisibility.Locked];
+    expect(dayPhotosOf(bucket).map(({ id }) => id)).toEqual(['normal']);
   });
 });
 

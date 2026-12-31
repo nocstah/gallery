@@ -2,6 +2,8 @@ import { Kysely } from 'kysely';
 import { DiskStorageBackend } from 'src/backends/disk-storage.backend.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SyncEntityType, SyncRequestType } from 'src/enum.js';
+import { GalleryAssetRepository } from 'src/gallery/repositories/gallery-asset.repository.js';
+import { storageBackends } from 'src/gallery/utils/storage-backends.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
 import { AssetFavoriteRepository } from 'src/repositories/asset-favorite.repository.js';
@@ -11,6 +13,7 @@ import { DuplicateRepository } from 'src/repositories/duplicate.repository.js';
 import { EventRepository } from 'src/repositories/event.repository.js';
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { StorageRepository } from 'src/repositories/storage.repository.js';
@@ -21,7 +24,6 @@ import { DB } from 'src/schema/index.js';
 import { AssetMediaService } from 'src/services/asset-media.service.js';
 import { AssetService } from 'src/services/asset.service.js';
 import { DuplicateService } from 'src/services/duplicate.service.js';
-import { StorageService } from 'src/services/storage.service.js';
 import { clearConfigCache } from 'src/utils/config.js';
 import { SyncTestContext, mediumFactory, newMediumService } from 'test/medium.factory.js';
 import { factory } from 'test/small.factory.js';
@@ -57,7 +59,7 @@ const setup = async () => {
 
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
-  (StorageService as any).diskBackend = new DiskStorageBackend('/tmp/immich-test', {} as StorageRepository);
+  (storageBackends as any).diskBackend = new DiskStorageBackend('/tmp/immich-test', {} as StorageRepository);
 });
 
 beforeEach(() => {
@@ -69,8 +71,15 @@ describe('upstream owner-only favorite writes', () => {
     const { ctx, auth, user } = await setup();
     const { sut, ctx: serviceCtx } = newMediumService(AssetMediaService, {
       database: defaultDatabase,
-      real: [AccessRepository, AlbumRepository, AssetRepository, SharedLinkRepository, UserRepository],
-      mock: [EventRepository, LoggingRepository, JobRepository, StorageRepository],
+      real: [
+        AccessRepository,
+        AlbumRepository,
+        AssetRepository,
+        GalleryAssetRepository,
+        SharedLinkRepository,
+        UserRepository,
+      ],
+      mock: [ResourceRepository, EventRepository, LoggingRepository, JobRepository, StorageRepository],
     });
     serviceCtx.getMock(StorageRepository).utimes.mockResolvedValue();
     serviceCtx.getMock(EventRepository).emit.mockResolvedValue();
@@ -91,8 +100,8 @@ describe('upstream owner-only favorite writes', () => {
     const { ctx, auth, user } = await setup();
     const { sut } = newMediumService(AssetService, {
       database: defaultDatabase,
-      real: [AccessRepository, AssetRepository, AssetFavoriteRepository],
-      mock: [LoggingRepository],
+      real: [AccessRepository, AssetRepository, GalleryAssetRepository, AssetFavoriteRepository],
+      mock: [ResourceRepository, LoggingRepository],
     });
     const { asset: source } = await ctx.newAsset({ ownerId: user.id, isFavorite: true });
     const { asset: target } = await ctx.newAsset({ ownerId: user.id });
@@ -123,6 +132,7 @@ describe('upstream owner-only favorite writes', () => {
         AccessRepository,
         AlbumRepository,
         AssetRepository,
+        GalleryAssetRepository,
         AssetFavoriteRepository,
         ConfigRepository,
         DuplicateRepository,
@@ -130,7 +140,7 @@ describe('upstream owner-only favorite writes', () => {
         SystemMetadataRepository,
         TagRepository,
       ],
-      mock: [EventRepository, JobRepository, LoggingRepository],
+      mock: [ResourceRepository, EventRepository, JobRepository, LoggingRepository],
     });
     serviceCtx.getMock(EventRepository).emit.mockResolvedValue();
     serviceCtx.getMock(JobRepository).queueAll.mockResolvedValue();

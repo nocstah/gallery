@@ -1,36 +1,37 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
-  import { page } from '$app/stores';
-  import { QueryParameter, timeBeforeShowLoadingSpinner } from '$lib/constants';
-  import Dropdown from '$lib/elements/Dropdown.svelte';
-  import SearchBar from '$lib/elements/SearchBar.svelte';
-  import PeopleFaceStatisticsInfo from '$lib/components/people/people-face-statistics-info.svelte';
-  import PeopleManagementGrid from '$lib/components/people/people-management-grid.svelte';
-  import PeopleMergeSelector from '$lib/components/people/people-merge-selector.svelte';
-  import type { ManagedPerson } from '$lib/components/people/people-types';
-  import ManageSpacePeopleVisibility from '$lib/components/spaces/manage-space-people-visibility.svelte';
-  import ButtonContextMenu from '$lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
-  import MenuOption from '$lib/components/shared-components/context-menu/MenuOption.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { spaceUiManager } from '$lib/managers/space-ui-manager.svelte';
-  import PersonEditBirthDateModal from '$lib/modals/PersonEditBirthDateModal.svelte';
-  import { locale, PeopleFilterBy, PeopleSortBy, peopleViewSettings } from '$lib/stores/preferences.store';
-  import { handlePromiseError } from '$lib/utils';
-  import { createCrossOwnerMergeHandlers, runMergeWithCrossOwnerConfirmation } from '$lib/utils/cross-owner-merge';
-  import { getSpacePersonThumbnailUrl } from '$lib/utils/global-person-route';
-  import { handleError } from '$lib/utils/handle-error';
-  import { clearQueryParam } from '$lib/utils/navigation';
-  import { peopleFilterToTypeParam as filterToTypeParam, resolvePeopleFilterBy } from '$lib/utils/people-filter';
-  import { appendUniqueById, sortPeople } from '$lib/utils/people-utils';
-  import { confirmAndMergeSpacePerson, findSpacePersonNamed } from '$lib/gallery/people/space-person-name-merge';
-  import { formatPeopleHeaderDescription } from '$lib/utils/people-statistics';
+  import PeopleFaceStatisticsInfo from '#lib/components/people/people-face-statistics-info.svelte';
+  import PeopleManagementGrid from '#lib/components/people/people-management-grid.svelte';
+  import PeopleMergeSelector from '#lib/components/people/people-merge-selector.svelte';
+  import type { ManagedPerson } from '#lib/components/people/people-types.ts';
+  import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import ManageSpacePeopleVisibility from '#lib/components/spaces/manage-space-people-visibility.svelte';
+  import { QueryParameter, timeBeforeShowLoadingSpinner } from '#lib/constants.ts';
+  import Dropdown from '#lib/elements/Dropdown.svelte';
+  import SearchBar from '#lib/elements/SearchBar.svelte';
+  import { confirmAndMergeSpacePerson, findSpacePersonNamed } from '#lib/gallery/people/space-person-name-merge.ts';
+  import { PeopleFilterBy, PeopleSortBy, peopleViewSettings } from '#lib/gallery/stores/preferences.store.ts';
+  import { clearQueryParam } from '#lib/gallery/utils/clear-query-param.ts';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+  import { spaceUiManager } from '#lib/managers/space-ui-manager.svelte.ts';
+  import PersonEditBirthDateModal from '#lib/modals/PersonEditBirthDateModal.svelte';
+  import { locale } from '#lib/stores/preferences.store.ts';
+  import { handlePromiseError } from '#lib/utils.ts';
+  import { createCrossOwnerMergeHandlers, runMergeWithCrossOwnerConfirmation } from '#lib/utils/cross-owner-merge.ts';
+  import { getSpacePersonThumbnailUrl } from '#lib/utils/global-person-route.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import { peopleFilterToTypeParam as filterToTypeParam, resolvePeopleFilterBy } from '#lib/utils/people-filter.ts';
+  import { formatPeopleHeaderDescription } from '#lib/utils/people-statistics.ts';
+  import { appendUniqueById, sortPeople } from '#lib/utils/people-utils.ts';
   import {
+    SharedSpaceRole,
+    favoriteSpacePerson,
     getSpacePeople,
     getSpacePeopleFaceStatistics,
     getSpacePeopleStatistics,
     mergeSpacePeople,
-    SharedSpaceRole,
+    unfavoriteSpacePerson,
     updateSpacePerson,
     type SharedSpaceMemberResponseDto,
     type SharedSpacePeopleStatisticsResponseDto,
@@ -46,14 +47,18 @@
     mdiCalendarEditOutline,
     mdiDotsVertical,
     mdiEyeOffOutline,
+    mdiHeartMinusOutline,
+    mdiHeartOutline,
     mdiPaw,
     mdiSortAlphabeticalAscending,
     mdiSortNumericDescending,
   } from '@mdi/js';
   import { onMount } from 'svelte';
-  import { fly } from 'svelte/transition';
-  import { quintOut } from 'svelte/easing';
   import { t } from 'svelte-i18n';
+  import { quintOut } from 'svelte/easing';
+  import { fly } from 'svelte/transition';
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import type { PageData } from './$types';
 
   interface Props {
@@ -61,11 +66,15 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && Array.isArray(next.members) && Array.isArray(next.people),
+  );
 
   const PAGE_SIZE = 100;
 
-  const space: SharedSpaceResponseDto = $derived(data.space);
-  const members: SharedSpaceMemberResponseDto[] = $derived(data.members);
+  const space: SharedSpaceResponseDto = $derived(routeData.current.space);
+  const members: SharedSpaceMemberResponseDto[] = $derived(routeData.current.members);
   let people = $state<SharedSpacePersonResponseDto[]>([]);
   // How many rows the SERVER has served, which is what OFFSET counts -- not `people.length`, which
   // is what survived `appendUniqueById`. The two diverge the moment a shifted window repeats a row,
@@ -133,7 +142,7 @@
     countVisiblePeople > 0 || visiblePeople.length > 0 || !!searchName.trim() || peopleFilterBy !== PeopleFilterBy.All,
   );
   const activeSearchFilterName = $derived(
-    searchName.trim() || ($page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE) ?? '').trim(),
+    searchName.trim() || (page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE) ?? '').trim(),
   );
   const activeStatisticsSearchName = $derived(activeSearchFilterName || null);
   const peopleStatisticsEnabled = $derived(featureFlagsManager.value.peopleStatistics);
@@ -157,7 +166,7 @@
       statisticsSearchName === activeStatisticsSearchName,
   );
   let spaceFaceStatisticsCacheKey = $derived(
-    `user:${authManager.user.id}:space:${space.id}:people:face-statistics:name=${encodeURIComponent(activeSearchFilterName)}`,
+    `user:${authUser()?.id ?? ''}:space:${space.id}:people:face-statistics:name=${encodeURIComponent(activeSearchFilterName)}`,
   );
   let allPeople = $state<SharedSpacePersonResponseDto[]>([]);
   let mergingPerson = $state<SharedSpacePersonResponseDto>();
@@ -170,27 +179,28 @@
   let hasSpacePeople = $state(false);
 
   $effect(() => {
-    if (data.space.id === loadedSpaceId) {
+    const current = routeData.current;
+    if (current.space.id === loadedSpaceId) {
       return;
     }
 
-    people = data.people;
-    peopleOffset = data.people.length;
-    peopleStatistics = data.peopleStatistics;
-    hasSpacePeople = data.hasSpacePeople;
+    people = current.people;
+    peopleOffset = current.people.length;
+    peopleStatistics = current.peopleStatistics;
+    hasSpacePeople = current.hasSpacePeople;
     statisticsSearchName = null;
-    hasMore = data.people.length >= PAGE_SIZE;
+    hasMore = current.people.length >= PAGE_SIZE;
     mergingPerson = undefined;
-    loadedSpaceId = data.space.id;
+    loadedSpaceId = current.space.id;
   });
 
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isOwner = $derived(currentMember?.role === SharedSpaceRole.Owner);
   const isEditor = $derived(isOwner || currentMember?.role === SharedSpaceRole.Editor);
   const canManageVisibility = $derived(isEditor && hasSpacePeople);
 
   onMount(() => {
-    const searchedPeople = $page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE);
+    const searchedPeople = page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE);
     if (searchedPeople) {
       searchName = searchedPeople;
       handlePromiseError(searchPeople(searchedPeople));
@@ -207,6 +217,7 @@
     type: person.type,
     assetCount: person.assetCount,
     faceCount: person.faceCount,
+    isFavorite: person.isFavorite,
   });
 
   const getPeopleQuery = (
@@ -244,18 +255,19 @@
   };
 
   async function updateSearchQueryParam() {
-    const currentSearch = $page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE) ?? '';
+    const currentSearch = page.url.searchParams.get(QueryParameter.SEARCHED_PEOPLE) ?? '';
     if (currentSearch === searchName) {
       return;
     }
 
+    const url = new URL(page.url.href);
     if (searchName) {
-      $page.url.searchParams.set(QueryParameter.SEARCHED_PEOPLE, searchName);
+      url.searchParams.set(QueryParameter.SEARCHED_PEOPLE, searchName);
     } else {
-      $page.url.searchParams.delete(QueryParameter.SEARCHED_PEOPLE);
+      url.searchParams.delete(QueryParameter.SEARCHED_PEOPLE);
     }
 
-    await goto($page.url, { keepFocus: true });
+    await goto(url, { reset: false });
   }
 
   async function refreshPeople() {
@@ -355,7 +367,7 @@
   async function onResetSearchBar() {
     searchName = '';
     cancelSearchRequest();
-    await clearQueryParam(QueryParameter.SEARCHED_PEOPLE, $page.url);
+    await clearQueryParam(QueryParameter.SEARCHED_PEOPLE, new URL(page.url.href));
     await refreshPeople();
   }
 
@@ -548,6 +560,20 @@
     });
   }
 
+  async function handleFavorite(person: SharedSpacePersonResponseDto, isFavorite: boolean) {
+    try {
+      const request = { id: space.id, personId: person.id };
+      await (isFavorite ? favoriteSpacePerson(request) : unfavoriteSpacePerson(request));
+      const idx = people.findIndex((p) => p.id === person.id);
+      if (idx !== -1) {
+        people[idx] = { ...people[idx], isFavorite };
+      }
+      toastManager.primary($t(isFavorite ? 'added_to_favorites' : 'removed_from_favorites'));
+    } catch (error) {
+      handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: isFavorite } }));
+    }
+  }
+
   async function handleHide(person: SharedSpacePersonResponseDto) {
     try {
       await updateSpacePerson({
@@ -622,8 +648,10 @@
               onclick={openVisibilityModal}
               size="small"
               variant="ghost"
-              color="secondary">{$t('show_and_hide_people')}</Button
+              color="secondary"
             >
+              {$t('show_and_hide_people')}
+            </Button>
           {/if}
         </div>
       {/if}
@@ -657,7 +685,7 @@
         {loading}
         loadNextPage={loadMore}
         canEditNames={isEditor}
-        canShowActions={isEditor}
+        canShowActions
         {onNameSubmit}
         {searchNameSuggestions}
         {onSuggestionSelect}
@@ -671,17 +699,32 @@
             icon={mdiDotsVertical}
             title={$t('show_person_options')}
           >
-            <MenuOption
-              onClick={() => void openBirthDateModal(person)}
-              icon={mdiCalendarEditOutline}
-              text={$t('set_date_of_birth')}
-            />
-            <MenuOption onClick={() => handleHide(person)} icon={mdiEyeOffOutline} text={$t('hide_person')} />
-            <MenuOption
-              onClick={() => (mergingPerson = person)}
-              icon={mdiAccountMultipleCheckOutline}
-              text={$t('merge_people')}
-            />
+            {#if isEditor}
+              <MenuOption
+                onClick={() => void openBirthDateModal(person)}
+                icon={mdiCalendarEditOutline}
+                text={$t('set_date_of_birth')}
+              />
+              <MenuOption onClick={() => handleHide(person)} icon={mdiEyeOffOutline} text={$t('hide_person')} />
+              <MenuOption
+                onClick={() => (mergingPerson = person)}
+                icon={mdiAccountMultipleCheckOutline}
+                text={$t('merge_people')}
+              />
+            {/if}
+            {#if person.isFavorite}
+              <MenuOption
+                onClick={() => handleFavorite(person, false)}
+                icon={mdiHeartMinusOutline}
+                text={$t('unfavorite')}
+              />
+            {:else}
+              <MenuOption
+                onClick={() => handleFavorite(person, true)}
+                icon={mdiHeartOutline}
+                text={$t('to_favorite')}
+              />
+            {/if}
           </ButtonContextMenu>
         {/snippet}
       </PeopleManagementGrid>

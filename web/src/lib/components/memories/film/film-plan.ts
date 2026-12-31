@@ -38,9 +38,15 @@ export const FILM_TIMING = {
 
 /** A photo fills the frame (cropped) when the crop keeps at least this share of it; else it is shown whole. */
 export const FILL_KEEPS = 0.6;
+/** A wide photo in a wide frame fills it with less: a phone on its side, its browser's bars taking height, is far wider
+than any camera's shape, and a 4:3 photo left whole there sits small between empty sides. */
+const WIDE_FILL_KEEPS = 0.45;
 
 /** The drift: a photo that fills the frame moves between these scales, a whole one breathes a little. */
 const DRIFT = { wide: 1.04, near: 1.12, whole: 1.035 } as const;
+
+/** However short the photos and long the song, a film stops coming round at this many shots. */
+const MOST_SHOTS = 2000;
 
 /** Where the camera is: the scale over the photo filling the frame, and the photo's point (0 to 1) at its centre. */
 export type FilmCamera = { scale: number; x: number; y: number };
@@ -137,10 +143,12 @@ export type FilmPlanInput = {
   /** the songs, the one to play first first */
   tracks?: FilmTrack[];
   /** the tempo the cuts follow (the first song's when the film began; a skip keeps it, so the shots keep their
-   * times); left out, the first song's */
+  times); left out, the first song's */
   bpm?: number | null;
   /** where the songs begin (the film's start; later when a skip starts the next song) */
   musicFrom?: number;
+  /** the photos come round again until the first song is over */
+  loop?: boolean;
   /** a photo's time on screen */
   photoSeconds?: number;
   reducedMotion?: boolean;
@@ -161,7 +169,9 @@ export const coverWindow = (ratio: number, aspect: number) =>
 export const keptShare = (ratio: number, aspect: number) => (ratio >= aspect ? aspect / ratio : ratio / aspect);
 
 const fitOf = (ratio: number | null, aspect: number): FilmShot['fit'] =>
-  ratio && ratio > 0 && keptShare(ratio, aspect) >= FILL_KEEPS ? 'fill' : 'whole';
+  ratio && ratio > 0 && keptShare(ratio, aspect) >= (ratio > 1 && aspect > 1 ? WIDE_FILL_KEEPS : FILL_KEEPS)
+    ? 'fill'
+    : 'whole';
 
 /** A song's beat in seconds, when its tempo is one a cut can follow. */
 const beatOf = (bpm: number | null | undefined) => (bpm && bpm >= 50 && bpm <= 220 ? 60 / bpm : undefined);
@@ -192,13 +202,14 @@ const inside = (camera: FilmCamera, window: { w: number; h: number }): FilmCamer
   };
 };
 
-const mix = (a: number, b: number, share: number) => a + (b - a) * share;
+// a share of the way from the middle of the photo to `to`
+const fromMiddle = (to: number, share: number) => 0.5 + (to - 0.5) * share;
 
 /**
- * How a shot moves: a photo that fills the frame zooms in toward its faces or out from them, every other shot the
- * other way; without faces it zooms on its middle with a small pan, again alternating. A whole photo breathes in or
- * out a little; a video holds still. Reduced motion: no drift at all, the crop still toward the faces.
- */
+How a shot moves: a photo that fills the frame zooms in toward its faces or out from them, every other shot the
+other way; without faces it zooms on its middle with a small pan, again alternating. A whole photo breathes in or
+out a little; a video holds still. Reduced motion: no drift at all, the crop still toward the faces.
+*/
 const driftOf = (
   kind: FilmShot['kind'],
   fit: FilmShot['fit'],
@@ -225,7 +236,7 @@ const driftOf = (
     return { from: still, to: still };
   }
   const wide = inside(
-    { scale: DRIFT.wide, x: mix(0.5, target.x, focus ? 0.3 : 0), y: mix(0.5, target.y, focus ? 0.3 : 0) },
+    { scale: DRIFT.wide, x: fromMiddle(target.x, focus ? 0.3 : 0), y: fromMiddle(target.y, focus ? 0.3 : 0) },
     window,
   );
   const near = inside({ scale: DRIFT.near, ...target }, window);
@@ -251,9 +262,9 @@ export const splitSentences = (story: string | null | undefined, locale?: string
 type Slot = { start: number; end: number };
 
 /**
- * The story's sentences on the shots after the title card: each sentence over as many shots as its length asks (a
- * long one stays over two photos), one at a time; when there are more sentences than shots, a shot takes two.
- */
+The story's sentences on the shots after the title card: each sentence over as many shots as its length asks (a
+long one stays over two photos), one at a time; when there are more sentences than shots, a shot takes two.
+*/
 const storyTexts = (sentences: string[], slots: Slot[]): FilmText[] => {
   if (sentences.length === 0 || slots.length === 0) {
     return [];
@@ -372,6 +383,28 @@ export const buildFilmPlan = (input: FilmPlanInput): FilmPlan => {
     entries.push({ asset, index, opening, seconds: opening ? titleSeconds + seconds : seconds });
   }
 
+  // once round the words are told; the rounds after it only carry the song to its end
+  const firstRound = entries.length;
+  if (input.loop) {
+    const song = input.tracks?.find((track) => track.src && trackSeconds(track) >= FILM_TIMING.musicCross * 2);
+    const until = song ? (input.musicFrom ?? 0) + trackSeconds(song) : 0;
+    const again = entries.filter((entry) => entry.index >= 0);
+    let total = entries.reduce((sum, entry) => sum + entry.seconds, 0);
+    for (let turn = 0; again.length > 0 && total < until - 0.01 && turn < MOST_SHOTS; turn++) {
+      const entry = again[turn % again.length];
+      const seconds = entry.opening ? entry.seconds - titleSeconds : entry.seconds;
+      const left = until - total;
+      if (left < seconds / 2) {
+        // too little for another photo: the last one stays until the song is over
+        entries.at(-1)!.seconds += left;
+        total = until;
+      } else {
+        entries.push({ ...entry, opening: false, seconds: Math.min(seconds, left) });
+        total += Math.min(seconds, left);
+      }
+    }
+  }
+
   const shots: FilmShot[] = [];
   let start = 0;
   for (const [ordinal, entry] of entries.entries()) {
@@ -421,7 +454,8 @@ export const buildFilmPlan = (input: FilmPlanInput): FilmPlan => {
   }
   // the story's slots: each shot's time after the title card, a sentence coming a moment after its photo (or the
   // title's words) began
-  const slots = shots
+  const told = shots.slice(0, firstRound);
+  const slots = told
     .map((shot) => ({
       start: round(Math.max(shot.start, titleEnd) + FILM_TIMING.storyDelay),
       end: round(shot.start + shot.duration),
@@ -430,7 +464,7 @@ export const buildFilmPlan = (input: FilmPlanInput): FilmPlan => {
   if (input.storyCues === undefined) {
     texts.push(...storyTexts(input.sentences ?? [], slots));
   } else {
-    for (const shot of shots) {
+    for (const shot of told) {
       const text = input.storyCues
         .filter((cue) => cue.assetIds.includes(shot.assetId))
         .map((cue) => cue.text.trim())
@@ -519,11 +553,11 @@ export const shotOfAsset = (plan: FilmPlan, assetId: string) =>
 const percent = (value: number) => `${round(value, 3)}%`;
 
 /**
- * A shot as CSS for the player: how big the photo is laid out (a share of the frame) and its transform at the start
- * and at the end, origin at its top-left corner, so the drift is a transform and an opacity only, on the GPU. A photo
- * that fills the frame is laid out as large as the frame's shape asks of it and moved so the camera's point sits in the
- * middle; a whole photo is the frame's size (object-fit: contain) and only scales, around its middle.
- */
+A shot as CSS for the player: how big the photo is laid out (a share of the frame) and its transform at the start
+and at the end, origin at its top-left corner, so the drift is a transform and an opacity only, on the GPU. A photo
+that fills the frame is laid out as large as the frame's shape asks of it and moved so the camera's point sits in the
+middle; a whole photo is the frame's size (object-fit: contain) and only scales, around its middle.
+*/
 export const shotFrame = (shot: FilmShot, aspect: number) => {
   if (shot.fit === 'whole' || !shot.ratio) {
     return {

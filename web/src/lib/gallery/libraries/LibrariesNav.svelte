@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { page } from '$app/state';
-  import SidebarNavGroup from '$lib/components/sidebar/sidebar-nav-group.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
+  import SidebarNavGroup from '#lib/components/sidebar/sidebar-nav-group.svelte';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
   import { Icon } from '@immich/ui';
   import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { page } from '$app/state';
   import { canSwitchLibraries, switcherRows } from './switcher';
 
   // Local Omarchy layer: the Libraries switcher, a group of its own after the one that holds the Vaults launcher: every
@@ -24,7 +24,7 @@
 
   const linkClass = (current: boolean) =>
     [
-      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-3 transition-[padding,margin,width] delay-100 duration-100',
+      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-2 transition-[padding,margin,width] delay-100 duration-100',
       'rounded-xs outline-primary outline-offset-1 focus-visible:outline-2',
       collapsed ? 'ms-4 w-12' : 'mx-3 w-[calc(100%-1.5rem)]',
       collapsed ? 'ps-[0.8125rem]' : 'ps-7',

@@ -29,10 +29,12 @@ command -v node >/dev/null || die "needs node (as apply-branding.sh does)"
 command -v jq >/dev/null || die "needs jq"
 if command -v magick >/dev/null; then
   MAGICK=(magick)
-elif command -v convert >/dev/null; then
+  IDENTIFY=(magick identify)
+elif command -v convert >/dev/null && command -v identify >/dev/null; then
   MAGICK=(convert)
+  IDENTIFY=(identify)
 else
-  die "needs ImageMagick (magick or convert) for the icons"
+  die "needs ImageMagick (magick, or convert + identify) for the icons"
 fi
 
 NAME=$(jq -r '.name' "$BRAND")
@@ -61,7 +63,7 @@ rule() {
 # place <source> <target> <px>: a square PNG at that size, copied byte for byte when it is drawn at that size already,
 # otherwise resized and written without timestamps (a second run makes the same bytes); says which in $placed
 size_of() {
-  "${MAGICK[@]}" identify -format '%wx%h' "$1[0]"
+  "${IDENTIFY[@]}" -format '%wx%h' "$1[0]"
 }
 placed=""
 place() {
@@ -152,34 +154,9 @@ rule web/src/lib/modals/HelpAndFeedbackModal.svelte 1 <<'RULE'
           <p class="ws-sheet-note" data-testid="help-credit">{$t('@CREDIT_KEY@')}</p>
 RULE
 
-echo "--- The loader and the login card ---"
-# Kioku's loader lays its mark down in one stroke, then lets it go, so it no longer also spins: not in
-# LoadingSpinner, not on the boot screen. Noodle's spinning mark keeps its spin in a GALLERY_BRAND=noodle build, and
-# the source keeps it for its specs.
-rule web/src/lib/components/shared-components/LoadingSpinner.svelte 1 <<'RULE'
-class={['animate-spin', sizeClasses[size], className]
-=>
-class={[sizeClasses[size], className]
-RULE
-rule web/src/app.html 1 <<'RULE'
-@keyframes loadspin {
-        100% {
-          transform: rotate(360deg);
-        }
-      }
-
-      #stencil {
-=>
-#stencil {
-RULE
-rule web/src/app.html 1 <<'RULE'
-animation:
-          0s linear 0.3s forwards delayedVisibility,
-          loadspin 8s linear infinite;
-=>
-animation: 0s linear 0.3s forwards delayedVisibility;
-RULE
-# The login card shows the still mark rather than the loader, which would draw it again every few seconds there
+echo "--- The login card ---"
+# Kioku's loader is its mark, the pinwheel, still: LoadingSpinner and the boot screen turn it, as upstream's do, so
+# nothing here touches them. The login card shows the still mark rather than the turning loader
 rule web/src/lib/components/layouts/AuthPageLayout.svelte 1 <<'RULE'
 <Logo variant="icon" size="giant" transparent />
 =>
@@ -214,11 +191,13 @@ RULE
 
 echo "--- manifest.json ---"
 tmp=$(mktemp "$manifest.XXXXXX")
+trap 'rm -f "${tmp:-}"' EXIT
 jq --arg name "$NAME" --arg short "$SHORT_NAME" --arg desc "$DESCRIPTION" --arg background "$BACKGROUND" \
   '.name = $name | .short_name = $short | .description = $desc | .background_color = $background' \
   "$manifest" >"$tmp"
 chmod 644 "$tmp"
 mv "$tmp" "$manifest"
+tmp=""
 [[ $(jq -r '[.name, .short_name, .description, .background_color] | join("|")' "$manifest") \
   == "$NAME|$SHORT_NAME|$DESCRIPTION|$BACKGROUND" ]] || die "web/static/manifest.json did not take the new name"
 echo "  web/static/manifest.json: $NAME, $SHORT_NAME, «$DESCRIPTION», $BACKGROUND"
@@ -272,21 +251,27 @@ if [[ ! -f $assets/favicon.ico && -n $favicon_drawn ]]; then
     fi
   done < <(jq -r '.assets.ico.from[]' "$BRAND")
   "${MAGICK[@]}" "${frames[@]}" "$ico"
-  sizes=$("${MAGICK[@]}" identify -format '%w ' "$ico")
+  sizes=$("${IDENTIFY[@]}" -format '%w ' "$ico")
   [[ $(wc -w <<<"$sizes") -eq ${#frames[@]} ]] || die "favicon.ico did not take its ${#frames[@]} sizes"
   echo "  favicon.ico <- the ${sizes% } px PNGs"
 fi
-# A 24 px favicon is new with Kioku: app.html lists it beside the other sizes, once there is one
+# Upstream's app.html links an SVG tab icon, Noodle's own mark, beside favicon.ico. Kioku has drawn no SVG one: its tab
+# icon is the PNG cuts above (the pinwheel on a clear ground), so app.html lists each size in the SVG's place, the 24 px
+# one (new with Kioku) too once there is one
+favicons='<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />'
 if [[ -f $ROOT/web/static/favicon-24.png ]]; then
-  rule web/src/app.html 1 <<'RULE'
-<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
-=>
-<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
-    <link rel="icon" type="image/png" sizes="24x24" href="/favicon-24.png" />
-RULE
+  favicons+=$'\n    <link rel="icon" type="image/png" sizes="24x24" href="/favicon-24.png" />'
 else
-  echo "  no 24 px favicon drawn: app.html keeps its sizes"
+  echo "  no 24 px favicon drawn: app.html lists the other sizes"
 fi
+for px in 32 48 96 144; do
+  favicons+=$'\n    '"<link rel=\"icon\" type=\"image/png\" sizes=\"${px}x${px}\" href=\"/favicon-${px}.png\" />"
+done
+rule web/src/app.html 1 <<RULE
+<link rel="icon" type="image/svg+xml" sizes="any" href="/icon.svg" />
+=>
+$favicons
+RULE
 required=$(jq '[.assets.files[] | select(.optional | not)] | length' "$BRAND")
 if ((${#missing[@]} > 0)); then
   echo "  warning: ${#missing[@]} of $required assets not drawn yet; Noodle's stay in their place:"

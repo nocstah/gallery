@@ -3,25 +3,26 @@
 </script>
 
 <script lang="ts">
-  import { page } from '$app/state';
-  import { clickOutside } from '$lib/actions/click-outside';
-  import GlobalSearchInputTrigger from '$lib/components/global-search/global-search-input-trigger.svelte';
-  import NotificationPanel from '$lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
-  import SkipLink from '$lib/elements/SkipLink.svelte';
-  import LibraryChip from '$lib/gallery/libraries/LibraryChip.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { globalSearchManager } from '$lib/managers/global-search-manager.svelte';
-  import { Route } from '$lib/route';
-  import { getGlobalActions } from '$lib/services/app.service';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import { notificationManager } from '$lib/stores/notification-manager.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
-  import { sidebarStore } from '$lib/stores/sidebar.svelte';
+  import { clickOutside } from '#lib/actions/click-outside.ts';
+  import GlobalSearchInputTrigger from '#lib/components/global-search/global-search-input-trigger.svelte';
+  import Logo from '#lib/components/shared-components/Logo.svelte';
+  import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
+  import SkipLink from '#lib/elements/SkipLink.svelte';
+  import LibraryChip from '#lib/gallery/libraries/LibraryChip.svelte';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
+  import { createQuery } from '#lib/queries/client.ts';
+  import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { getGlobalActions } from '#lib/services/app.service.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
+  import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
+  import { markNavbar } from '#lib/theme/chrome.svelte.ts';
   import { ActionButton, Button, IconButton } from '@immich/ui';
-  import Logo from '$lib/components/shared-components/Logo.svelte';
   import { mdiBellBadge, mdiBellOutline, mdiMagnify, mdiMenu, mdiTrayArrowUp } from '@mdi/js';
-  import { onMount } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { page } from '$app/state';
   import ThemeButton from '../ThemeButton.svelte';
   import UserAvatar from '../UserAvatar.svelte';
   import AccountInfoPanel from './AccountInfoPanel.svelte';
@@ -31,12 +32,12 @@
     // TODO: remove once this is only used in <AppShellHeader>
     noBorder?: boolean;
     /**
-     * Opt-in: size the hamburger/column/logo from `sidebarModeStore.layout` (adds the rail
-     * state). Defaults to false so callers with no rail-width sidebar of their own - namely
-     * AdminPageLayout, whose sidebar is bound only to `sidebarStore.isOpen` and pinned open
-     * above 850px regardless of `railOverlayOpen` - keep today's viewport-only behaviour
-     * (hamburger hidden, logo inline, wide column) untouched above 850px.
-     */
+    Opt-in: size the hamburger/column/logo from `sidebarModeStore.layout` (adds the rail
+    state). Defaults to false so callers with no rail-width sidebar of their own - namely
+    AdminPageLayout, whose sidebar is bound only to `sidebarStore.isOpen` and pinned open
+    above 850px regardless of `railOverlayOpen` - keep today's viewport-only behaviour
+    (hamburger hidden, logo inline, wide column) untouched above 850px.
+    */
     railAware?: boolean;
   };
 
@@ -45,15 +46,9 @@
   let shouldShowAccountInfoPanel = $state(false);
   let shouldShowNotificationPanel = $state(false);
   let innerWidth: number = $state(0);
-  const hasUnreadNotifications = $derived(notificationManager.notifications.length > 0);
-
-  onMount(async () => {
-    try {
-      await notificationManager.refresh();
-    } catch (error) {
-      console.error('Failed to load notifications on mount', error);
-    }
-  });
+  const query = createQuery(getNotificationsQuery);
+  const unreadCount = $derived(query.data?.length ?? 0);
+  const hasUnreadNotifications = $derived(unreadCount > 0);
 
   const { Cast } = $derived(getGlobalActions($t));
 
@@ -110,7 +105,8 @@
 
 <svelte:window bind:innerWidth />
 
-<nav id="dashboard-navbar" class="h-(--navbar-height) w-dvw text-sm max-md:h-(--navbar-height-md)">
+<!-- Local Omarchy layer: markNavbar tells the glass chrome a bar is up (lib/theme/chrome.svelte.ts) -->
+<nav id="dashboard-navbar" class="h-(--navbar-height) w-dvw text-sm max-md:h-(--navbar-height-md)" use:markNavbar>
   <SkipLink text={$t('skip_to_content')} />
   <div
     data-testid="navbar-grid"
@@ -205,7 +201,8 @@
             variant="ghost"
             size="medium"
             color="secondary"
-            >{$t('upload')}
+          >
+            {$t('upload')}
           </Button>
           <IconButton
             color="secondary"
@@ -223,10 +220,10 @@
         <ThemeButton />
 
         <div
-          use:clickOutside={{
+          {@attach clickOutside({
             onOutclick: () => (shouldShowNotificationPanel = false),
             onEscape: () => (shouldShowNotificationPanel = false),
-          }}
+          })}
         >
           <div class="relative">
             <IconButton
@@ -243,7 +240,7 @@
               <div
                 class="pointer-events-none absolute top-0 right-1 flex size-5 items-center justify-center rounded-full border bg-primary text-[10px] font-bold text-light"
               >
-                {notificationManager.notifications.length}
+                {unreadCount}
               </div>
             {/if}
           </div>
@@ -259,10 +256,10 @@
              bar (AccountInfoPanel, .ws-bar-account) -->
         <div
           class="relative"
-          use:clickOutside={{
+          {@attach clickOutside({
             onOutclick: () => (shouldShowAccountInfoPanel = false),
             onEscape: () => (shouldShowAccountInfoPanel = false),
-          }}
+          })}
         >
           <button
             type="button"

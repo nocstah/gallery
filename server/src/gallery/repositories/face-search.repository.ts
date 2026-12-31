@@ -10,8 +10,8 @@ import { DB } from 'src/schema/index.js';
 import { anyUuid } from 'src/utils/database.js';
 import { spaceAssetPathBranches, spaceVisibilityGate } from 'src/utils/shared-space-album-scope.js';
 
-// Owner- or Space-scoped face KNN. Upstream's SearchRepository.searchFaces scopes by cluster group, which
-// Gallery keeps inert.
+// Owner- or Space-scoped face KNN for suggestions, face repair and space matching. Owner recognition runs
+// upstream's SearchRepository.searchFaces: under Option M a cluster group holds exactly one user.
 export interface ScopedFaceEmbeddingSearch extends Omit<SearchEmbeddingOptions, 'userIds' | 'maxDistance'> {
   userIds?: string[];
   spaceId?: string;
@@ -20,12 +20,16 @@ export interface ScopedFaceEmbeddingSearch extends Omit<SearchEmbeddingOptions, 
   maxDistance: number;
   minBirthDate?: Date | null;
   /**
-   * Restricts candidate faces to assets whose visibility is in this set (Slice 1, F1/F2). Defaults to
-   * undefined — no predicate — so the two recognition callers (person.service.ts:1436, :1485) and the
-   * space-face-match caller (shared-space.service.ts:2063) emit byte-identical SQL to before this option
-   * existed. Only the suggestion scans and the cleanup scan's KNN pass pass this.
-   */
+  Restricts candidate faces to assets whose visibility is in this set (Slice 1, F1/F2). Defaults to
+  undefined — no predicate — so the space-face-match caller (shared-space.service.ts) emits byte-identical
+  SQL to before this option existed. Only the suggestion scans and the cleanup scan's KNN pass pass this.
+  */
   visibility?: AssetVisibility[];
+  /**
+  Space scope only: further restricts the candidates to assets owned by this user. Used by identity
+  reconciliation to find a member's faces the space can actually see — never their private library (#1317).
+  */
+  spaceAssetOwnerId?: string;
 }
 
 @Injectable()
@@ -57,6 +61,19 @@ export class FaceSearchRepository {
       ],
     },
     {
+      name: 'space-member',
+      params: [
+        {
+          spaceId: DummyValue.UUID,
+          spaceAssetOwnerId: DummyValue.UUID,
+          embedding: DummyValue.VECTOR,
+          numResults: 2,
+          maxDistance: 0.6,
+          hasPerson: true,
+        },
+      ],
+    },
+    {
       name: 'owner-visibility',
       params: [
         {
@@ -78,6 +95,7 @@ export class FaceSearchRepository {
     hasPerson,
     minBirthDate,
     visibility,
+    spaceAssetOwnerId,
   }: ScopedFaceEmbeddingSearch) {
     if (!z.int().min(1).max(1000).safeParse(numResults).success) {
       throw new Error(`Invalid value for 'numResults': ${numResults}`);
@@ -85,6 +103,10 @@ export class FaceSearchRepository {
 
     if (spaceId && userIds?.length) {
       throw new Error('Cannot mix spaceId and userIds');
+    }
+
+    if (spaceAssetOwnerId && !spaceId) {
+      throw new Error('spaceAssetOwnerId requires spaceId');
     }
 
     if (!spaceId && !userIds?.length) {
@@ -121,13 +143,13 @@ export class FaceSearchRepository {
                     }),
                   ),
                 )
-                .where((eb) => spaceVisibilityGate(eb)),
+                .where((eb) => spaceVisibilityGate(eb))
+                .$if(!!spaceAssetOwnerId, (qb) => qb.where('asset.ownerId', '=', spaceAssetOwnerId!)),
             )
             .where('asset.deletedAt', 'is', null)
             // Slice 1 (F2): opt-in visibility gate for the owner-scoped branch. Defaults to undefined (no
-            // predicate) so recognition (person.service.ts:1436, :1485) and space-face-match
-            // (shared-space.service.ts:2063) keep emitting byte-identical SQL — only the suggestion scans
-            // and the cleanup scan's KNN pass pass this.
+            // predicate) so space-face-match (shared-space.service.ts) keeps emitting byte-identical SQL —
+            // only the suggestion scans and the cleanup scan's KNN pass pass this.
             .$if(!!visibility?.length, (qb) => qb.where('asset.visibility', 'in', visibility!))
             // Exclude soft-deleted faces. The Face Cleanup "not a face" action tombstones a face by setting
             // asset_face.deletedAt (personId is also nulled), and every recognition/suggestion candidate must

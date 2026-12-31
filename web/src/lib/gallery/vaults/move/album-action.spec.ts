@@ -1,5 +1,3 @@
-/* eslint-disable unicorn/prefer-https -- Kioku's own page is http on this computer's own names, which this rule takes for
-   a public host */
 import type { AlbumResponseDto } from '@immich/sdk';
 import { getMoveAlbumToVaultAction } from './album-action';
 
@@ -11,9 +9,9 @@ const mocks = vi.hoisted(() => ({
   openMoveToVault: vi.fn(),
   specialAlbumOf: vi.fn(),
 }));
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mocks.authManager }));
-vi.mock('$lib/gallery/vaults/move/open', () => ({ openMoveToVault: mocks.openMoveToVault }));
-vi.mock('$lib/managers/special-albums.svelte', () => ({ specialAlbumOf: mocks.specialAlbumOf }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.authManager }));
+vi.mock('#lib/gallery/vaults/move/open.ts', () => ({ openMoveToVault: mocks.openMoveToVault }));
+vi.mock('#lib/managers/special-albums.svelte.ts', () => ({ specialAlbumOf: mocks.specialAlbumOf }));
 
 const $t = ((key: string) => key) as unknown as Parameters<typeof getMoveAlbumToVaultAction>[0];
 const album = { id: 'album-id', albumName: 'Synthetic album', assetCount: 3 } as AlbumResponseDto;
@@ -36,7 +34,7 @@ describe('Move album to a vault…', () => {
     const action = getMoveAlbumToVaultAction($t, album, true);
     expect(action.title).toBe('vault_move_album');
     expect(action.$if?.()).toBe(true);
-    action.onAction({ action } as never);
+    action.onAction?.({ action } as never);
     expect(mocks.openMoveToVault).toHaveBeenCalledWith({
       kind: 'album',
       album: { id: 'album-id', albumName: 'Synthetic album' },

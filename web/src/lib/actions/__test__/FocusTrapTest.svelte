@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { focusTrap } from '$lib/actions/focus-trap';
+  import { focusTrap } from '#lib/actions/focus-trap.ts';
 
   interface Props {
     show: boolean;
@@ -16,7 +16,7 @@
 <button type="button" onclick={() => (show = true)}>Open</button>
 
 {#if show}
-  <div use:focusTrap={{ active, initialFocus }}>
+  <div {@attach focusTrap({ active, initialFocus })}>
     {#if landing}
       <p data-testid="landing" tabindex="-1" bind:this={start}>A photo</p>
     {/if}

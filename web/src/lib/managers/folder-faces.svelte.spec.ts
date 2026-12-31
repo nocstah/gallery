@@ -1,3 +1,5 @@
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { FolderFaceManager } from '#lib/managers/folder-faces.svelte.ts';
 import {
   AssetTypeEnum,
   AssetVisibility,
@@ -7,7 +9,6 @@ import {
   type AssetResponseDto,
   type SearchResponseDto,
 } from '@immich/sdk';
-import { FolderFaceManager } from '$lib/managers/folder-faces.svelte';
 
 // Local Omarchy layer: the Albums page's folder faces are asked of Gallery once per page load (managers/folder-faces)
 vi.mock('@immich/sdk', async () => ({
@@ -151,5 +152,30 @@ describe('FolderFaceManager', () => {
 
     answers.shift()?.();
     await vi.waitFor(() => expect(searchAssets).toHaveBeenCalledTimes(7));
+  });
+
+  it('resets caches and ignores stale in-flight fetches on AuthLogout', async () => {
+    const faces = new FolderFaceManager();
+    let resolveSearch!: (value: SearchResponseDto) => void;
+    let aborted = false;
+    vi.mocked(searchAssets).mockImplementationOnce(
+      (_, options) =>
+        new Promise<SearchResponseDto>((resolve) => {
+          options?.signal?.addEventListener('abort', () => (aborted = true));
+          resolveSearch = resolve;
+        }),
+    );
+
+    const albums = [album('a')];
+    faces.resolve('trips', albums);
+    await vi.waitFor(() => expect(searchAssets).toHaveBeenCalledTimes(1));
+
+    eventManager.emit('AuthLogout');
+    expect(aborted).toBe(true);
+
+    resolveSearch(found(photo('fav-a', true)));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(faces.get('trips', albums)).toBeUndefined();
   });
 });

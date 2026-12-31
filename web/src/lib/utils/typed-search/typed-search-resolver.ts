@@ -1,5 +1,6 @@
-import { getFilterSuggestions, getSearchSuggestions, searchPerson, SearchSuggestionType } from '@immich/sdk';
-import { createFilterState, type FilterState } from '$lib/components/filter-panel/filter-panel';
+import { createFilterState, type FilterState } from '#lib/components/filter-panel/filter-panel.ts';
+import { normalizeSearchString } from '#lib/utils/string-utils.ts';
+import { SearchSuggestionType, getFilterSuggestions, getSearchSuggestions, searchPerson } from '@immich/sdk';
 import type {
   TypedSearchIssue,
   TypedSearchParseResult,
@@ -263,7 +264,7 @@ function resolvePersonTokenFromSuggestions(
 ) {
   const matches = people
     .filter((person) => getPersonLabel(person))
-    .filter((person) => matchesValue(getPersonLabel(person), token.value));
+    .filter((person) => normalizeSearchString(getPersonLabel(person)).includes(normalizeSearchString(token.value)));
   if (matches.length === 1) {
     const match = matches[0];
     const id = getPersonFilterId(match, scope);

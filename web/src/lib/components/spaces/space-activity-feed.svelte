@@ -1,7 +1,7 @@
 <script lang="ts">
-  import UserAvatar from '$lib/components/shared-components/UserAvatar.svelte';
-  import { getAssetMediaUrl } from '$lib/utils';
-  import { relativeTime } from '$lib/utils/relative-time';
+  import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
+  import { relativeTime } from '#lib/utils/relative-time.ts';
   import { UserAvatarColor, type SharedSpaceActivityResponseDto } from '@immich/sdk';
   import { Button } from '@immich/ui';
   import { mdiChevronDown } from '@mdi/js';
@@ -65,9 +65,12 @@
         return $t('spaces_activity_edited_photos', { values: { name, count } });
       }
       case 'member_join': {
-        return $t('spaces_activity_joined_as', {
-          values: { name, role: String(data.role ?? $t('spaces_role_member')) },
-        });
+        const role = String(data.role ?? $t('spaces_role_member'));
+        // Present when the server resolved who added the member; absent for self-joins and deleted inviters.
+        if (typeof data.invitedByName === 'string' && data.invitedByName) {
+          return $t('spaces_activity_added_member_as', { values: { inviter: data.invitedByName, name, role } });
+        }
+        return $t('spaces_activity_joined_as', { values: { name, role } });
       }
       case 'member_leave': {
         return $t('spaces_activity_left_space', { values: { name } });
@@ -186,7 +189,7 @@
               <div class="ws-activity-text">
                 <p>{getDescription(activity, $t)}</p>
                 {#if activity.type === 'asset_add'}
-                  {@const assetIds = ((activity.data as Record<string, unknown>).assetIds as string[]) ?? []}
+                  {const assetIds = $derived(((activity.data as Record<string, unknown>).assetIds as string[]) ?? [])}
                   {#if assetIds.length > 0}
                     <div class="ws-activity-photos">
                       {#each assetIds.slice(0, 4) as assetId (assetId)}

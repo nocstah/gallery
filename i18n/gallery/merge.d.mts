@@ -4,7 +4,10 @@ export function writeMergedI18n(outDir?: string): void;
 
 interface I18nWatcher {
   add(paths: string[]): unknown;
-  on(event: 'change' | 'add' | 'unlink', listener: (path: string) => void): I18nWatcher;
+  on(
+    event: "change" | "add" | "unlink",
+    listener: (path: string) => void,
+  ): I18nWatcher;
 }
 
 export function galleryI18nVitePlugin(): {

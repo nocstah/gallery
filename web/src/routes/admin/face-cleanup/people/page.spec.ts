@@ -1,11 +1,13 @@
-import { getFaceRepairOwnerPeople, type FaceRepairOwnerPeopleResponseDto } from '@immich/sdk';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { Route } from '#lib/route.ts';
+import { manualReviewOwnerId } from '#lib/stores/face-cleanup-manual-review.store.ts';
+import { userAdminFactory } from '#test/kioku/factories/user-factory.ts';
+import { resetAuth } from '#test/unit/gallery-auth.ts';
+import { UserAvatarColor, getFaceRepairOwnerPeople, type FaceRepairOwnerPeopleResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { authManager } from '$lib/managers/auth-manager.svelte';
-import { Route } from '$lib/route';
-import { manualReviewOwnerId } from '$lib/stores/face-cleanup-manual-review.store';
-import { userAdminFactory } from '@test-data/factories/user-factory';
+import type { PageData } from './$types';
 import Page from './+page.svelte';
 
 // Manual people browser at /admin/face-cleanup/people (Slice 6, §6.3 of
@@ -23,7 +25,7 @@ vi.mock('@immich/sdk', async (importOriginal) => {
 
 vi.mock('@immich/ui', async (original) => {
   const mod = await original<typeof import('@immich/ui')>();
-  const noop = await import('@test-data/mocks/noop-component.svelte');
+  const noop = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return {
     ...mod,
     // Stub Icon to a no-op to avoid undefined-path errors in happy-dom (matches the sibling face-cleanup specs).
@@ -73,15 +75,15 @@ vi.mock('$app/stores', () => ({
   },
 }));
 
-vi.mock('$lib/components/layouts/AdminPageLayout.svelte', async () => {
-  const { default: stub } = await import('@test-data/mocks/admin-page-layout.stub.svelte');
+vi.mock('#lib/components/layouts/AdminPageLayout.svelte', async () => {
+  const { default: stub } = await import('#lib/gallery/__mocks__/admin-page-layout.stub.svelte');
   return { default: stub };
 });
 
 // Face crops must go through the admin-gated, join-free face-thumbnail route (the same helper the guided
 // review page uses) — never the user-scoped /people/:id/thumbnail route, which 404s for people the admin
 // does not own.
-vi.mock('$lib/utils/people-utils', () => ({
+vi.mock('#lib/utils/people-utils.ts', () => ({
   getAdminFaceThumbnailUrl: (assetFaceId: string) => `/api/admin/face-repair/faces/${assetFaceId}/thumbnail`,
 }));
 
@@ -114,14 +116,15 @@ class ControllableIntersectionObserver implements IntersectionObserver {
 
 type OwnerPerson = FaceRepairOwnerPeopleResponseDto['people'][number];
 
-const makeUser = (id: string, name: string) => ({
-  id,
-  name,
-  email: `${id}@example.com`,
-  profileImagePath: '',
-  avatarColor: 'primary',
-  profileChangedAt: new Date().toISOString(),
-});
+const makeUser = (id: string, name: string) =>
+  userAdminFactory.build({
+    id,
+    name,
+    email: `${id}@example.com`,
+    profileImagePath: '',
+    avatarColor: UserAvatarColor.Primary,
+    profileChangedAt: new Date().toISOString(),
+  });
 
 const makePerson = (over: Partial<OwnerPerson> = {}): OwnerPerson => ({
   id: 'person-1',
@@ -140,7 +143,8 @@ const makeResponse = (
   hasMore: over.hasMore ?? false,
 });
 
-const makePageData = (users: ReturnType<typeof makeUser>[]) => ({
+const makePageData = (users: ReturnType<typeof makeUser>[]): PageData => ({
+  error: undefined,
   users,
   meta: { title: 'Manual review' },
 });
@@ -166,7 +170,7 @@ describe('+page.svelte (manual face-cleanup people browser)', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    authManager.reset();
+    resetAuth();
   });
 
   // ---- 1. owner selector lists users from the load data ----

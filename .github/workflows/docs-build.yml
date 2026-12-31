@@ -12,6 +12,9 @@ concurrency:
 
 permissions: {}
 
+env:
+  MISE_ENV: ci
+
 jobs:
   pre-job:
     runs-on: ubuntu-latest
@@ -28,6 +31,7 @@ jobs:
           filters: |
             docs:
               - 'docs/**'
+              - 'deployment/**'
             open-api:
               - 'open-api/immich-openapi-specs.json'
           force-filters: |
@@ -54,7 +58,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@06a9ef925332c91be647d6256642b86b398592c8 # use-mise-action-v3.2.1
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
 
@@ -64,11 +68,17 @@ jobs:
       - name: Check formatting
         run: pnpm format
 
+      - name: Lint
+        # Gallery's own pages are written in title case and use words outside upstream's vocabulary: 357 findings when
+        # upstream added this lint (immich-33700, immich-33701).
+        if: false
+        run: mise //docs:lint
+
       - name: Run build
         run: pnpm build
 
       - name: Upload build output
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-build-output
           path: docs/build/

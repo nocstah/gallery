@@ -8,18 +8,37 @@ part 'store.model.freezed.dart';
 enum StoreKey<T> {
   version<int>._(0),
   currentUser<UserDto>._(2),
-  deviceId<String>._(4),
   serverUrl<String>._(10),
   accessToken<String>._(11),
   serverEndpoint<String>._(12),
   advancedTroubleshooting<bool>._(114),
   enableHapticFeedback<bool>._(126),
-  autoEndpointLocationDisclosureAccepted<bool>._(142),
+  // Fork key, moved from 142 (upstream's next id) on startup by moveForkStoreValues.
+  autoEndpointLocationDisclosureAccepted<bool>._(90006),
+  // Gallery search mode's sheets (lib/gallery/search/search_filter_prefs.dart). New fork ids go in the 90000 block,
+  // far from upstream's numbering, which grows one by one from the low hundreds.
+  searchFiltersCollapsedSections<String>._(90001),
+  searchFiltersHiddenSections<String>._(90002),
+  searchPeopleSort<String>._(90003),
+  searchPlacesSort<String>._(90004),
+  searchPeopleType<String>._(90005),
+  // Library Cleanup's remembered choices, one JSON string (lib/gallery/cleanup/cleanup_prefs.dart).
+  libraryCleanupPrefs<String>._(90007),
+  // The Photos tab's library view (lib/gallery/library_view.provider.dart, #1038).
+  photosLibraryView<String>._(90008),
+  // Data Saver video's "on mobile data" switch (lib/gallery/video/data_saver_video.dart).
+  dataSaverVideoOnMobileData<bool>._(90009),
+  // The timeline's space icons switch (lib/gallery/space_badge_setting.dart).
+  showSpaceBadges<bool>._(90010),
+  // Kioku visual system preferences (lib/gallery/theme/kioku_theme.provider.dart).
+  kiokuThemeId<String>._(90011),
+  kiokuRoundedCorners<bool>._(90012),
+  kiokuTileGap<double>._(90013),
+  kiokuCompactLayout<bool>._(90014),
+  kiokuShowDayLabels<bool>._(90015),
   manageLocalMediaAndroid<bool>._(137),
   // Read-only Mode settings
   readonlyModeEnabled<bool>._(138),
-  filterSheetCollapsedSections<String>._(143),
-  filterSheetHiddenSections<String>._(144),
 
   syncMigrationStatus<String>._(1013),
 

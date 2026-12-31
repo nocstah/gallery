@@ -1,10 +1,10 @@
 <script lang="ts">
-  import AlbumCover from '$lib/components/album-page/AlbumCover.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { getShortDateRange } from '$lib/utils/date-time';
+  import AlbumCover from '#lib/components/album-page/AlbumCover.svelte';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { getShortDateRange } from '#lib/utils/date-time.ts';
   import { type AlbumResponseDto } from '@immich/sdk';
   import { ContextMenuButton, Icon, type MenuItems } from '@immich/ui';
-  import { mdiEyeOffOutline } from '@mdi/js';
+  import { mdiEyeOffOutline, mdiPin } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
   type Props = {
@@ -15,10 +15,10 @@
     preload?: boolean;
     contextMenuItems?: MenuItems;
     /**
-     * Local Omarchy layer: hidden from my timeline (managers/album-folders). The cover turns grey and carries a "Not in
-     * Photos" chip, so such an album can be told apart across the grid at a glance ("have a better visual indicator for
-     * albums that are excluded from photos").
-     */
+    Local Omarchy layer: hidden from my timeline (managers/album-folders). The cover turns grey and carries a "Not in
+    Photos" chip, so such an album can be told apart across the grid at a glance ("have a better visual indicator for
+    albums that are excluded from photos").
+    */
     hiddenFromTimeline?: boolean;
   };
 
@@ -31,6 +31,8 @@
     contextMenuItems,
     hiddenFromTimeline = false,
   }: Props = $props();
+
+  const owner = $derived(album.albumUsers[0].user);
 </script>
 
 <div
@@ -40,7 +42,7 @@
   {#if contextMenuItems}
     <div
       id="icon-{album.id}"
-      class="absolute inset-e-6 top-6 opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+      class="absolute inset-e-6 top-6 z-20 opacity-0 group-hover:opacity-100 focus-within:opacity-100"
       data-testid="context-button-parent"
     >
       <ContextMenuButton
@@ -63,6 +65,14 @@
       <span class="ws-hidden-chip" data-testid="album-hidden-from-timeline">
         <Icon icon={mdiEyeOffOutline} size="14" aria-hidden={true} />
         {$t('album_not_in_photos')}
+      </span>
+    {/if}
+    {#if album.isPinned}
+      <span
+        class="absolute inset-e-1.5 top-1.5 z-10 rounded-full bg-white/90 p-0.5 shadow-sm"
+        title={$t('pinned_album')}
+      >
+        <Icon icon={mdiPin} size="1em" />
       </span>
     {/if}
   </div>
@@ -94,7 +104,6 @@
       {/if}
 
       {#if showOwner}
-        {@const owner = album.albumUsers[0].user}
         {#if owner.id === authManager.user.id}
           <p>{$t('owned')}</p>
         {:else}

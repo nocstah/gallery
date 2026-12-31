@@ -1,11 +1,12 @@
+import SmartAlbumBadge from '#lib/components/curator/SmartAlbumBadge.svelte';
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { getAlbumActions } from '#lib/services/album.service.ts';
+import { secondWithout, serving } from '#test/kioku/factories/library-context-factory.ts';
+import { seriesCard, smartAlbum } from '#test/kioku/factories/series-factory.ts';
 import { AlbumUserRole, type AlbumResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import SmartAlbumBadge from '$lib/components/curator/SmartAlbumBadge.svelte';
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import { getAlbumActions } from '$lib/services/album.service';
-import { secondWithout, serving } from '@test-data/factories/library-context-factory';
-import { seriesCard, smartAlbum } from '@test-data/factories/series-factory';
 import { albumSeriesAction, forgetSmartAlbums, smartAlbumStopped } from './series-album.svelte';
 
 // Local Omarchy layer: A memory a day from this album (gallery/series), on a smart album's page: in the album's ⋮
@@ -19,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   goto: vi.fn(),
   danger: vi.fn(),
 }));
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mocks.auth }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.auth }));
 vi.mock('$app/navigation', () => ({ goto: mocks.goto }));
 vi.mock('@immich/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@immich/ui')>()),
@@ -124,7 +125,7 @@ describe('A memory a day from this album, in the album’s menu', () => {
   it('opens the album’s series, as Curator answers with it, on its own page', async () => {
     const action = albumSeriesAction($t, album('album-riverton'));
     await waitFor(() => expect(action.$if?.()).toBe(true));
-    action.onAction({ action } as never);
+    action.onAction?.({ action } as never);
     await waitFor(() => expect(mocks.goto).toHaveBeenCalledExactlyOnceWith('/from-the-beginning/12'));
     expect(asked.filter(({ method }) => method === 'POST')).toEqual([
       { method: 'POST', path: '/api/series', body: { smart_album_id: 4 } },
@@ -135,9 +136,22 @@ describe('A memory a day from this album, in the album’s menu', () => {
     planned = () => Response.json({ detail: 'No smart album under that id' }, { status: 404 });
     const action = albumSeriesAction($t, album('album-riverton'));
     await waitFor(() => expect(action.$if?.()).toBe(true));
-    action.onAction({ action } as never);
+    action.onAction?.({ action } as never);
     await waitFor(() => expect(mocks.danger).toHaveBeenCalledExactlyOnceWith('No smart album under that id'));
     expect(mocks.goto).not.toHaveBeenCalled();
+  });
+
+  it('clears cached smart albums and ignores stale in-flight lookups on AuthLogout', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>((resolve) => (resolveFetch = resolve)));
+
+    expect(offered('album-riverton')).toBe(false);
+    eventManager.emit('AuthLogout');
+
+    resolveFetch(Response.json(smartAlbum()));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(offered('album-riverton')).toBe(false);
   });
 });
 

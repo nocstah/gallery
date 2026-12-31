@@ -5,9 +5,10 @@
 // per page load and again when QR's count says they changed; elsewhere AlbumCover goes by what was read last. Ctrl+K
 // reads them when it opens, and leaves them out of every row, cover and preview it shows (utils/slips). Only the owner
 // has QR (managers/special-albums).
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { qrManager } from '#lib/managers/special-albums.svelte.ts';
 import { searchAssets } from '@immich/sdk';
 import { SvelteSet } from 'svelte/reactivity';
-import { qrManager } from '$lib/managers/special-albums.svelte';
 
 /** QR's photos read per request, page after page. */
 const PAGE = 1000;
@@ -19,6 +20,19 @@ export class SlipCoverManager {
   #reading: Promise<void> | undefined;
   /** whether a read has ended (or found no QR to read) */
   #settled = $state(false);
+  #epoch = 0;
+
+  constructor() {
+    eventManager.on({ AuthLogout: () => this.reset() });
+  }
+
+  reset() {
+    this.#epoch++;
+    this.#ids.clear();
+    this.#count = undefined;
+    this.#reading = undefined;
+    this.#settled = false;
+  }
 
   /** Whether a photo is one of QR's slips, as last read. */
   isSlip(assetId: string | null | undefined) {
@@ -26,9 +40,9 @@ export class SlipCoverManager {
   }
 
   /**
-   * Whether QR's slips are known, so a cover can show without being one of them: once read (or tried: a failed first
-   * read shows the covers as they come, as the Albums page does), and at once for an account without QR.
-   */
+  Whether QR's slips are known, so a cover can show without being one of them: once read (or tried: a failed first
+  read shows the covers as they come, as the Albums page does), and at once for an account without QR.
+  */
   get known() {
     return !qrManager.offered || this.#settled;
   }
@@ -38,7 +52,11 @@ export class SlipCoverManager {
     if (!qrManager.offered) {
       return;
     }
+    const epoch = this.#epoch;
     const albumId = await qrManager.ready();
+    if (epoch !== this.#epoch) {
+      return;
+    }
     if (!albumId) {
       this.#ids.clear();
       this.#count = undefined;
@@ -48,22 +66,33 @@ export class SlipCoverManager {
     if (this.#count !== undefined && this.#count === qrManager.count) {
       return;
     }
-    this.#reading ??= this.#read(albumId).finally(() => {
-      this.#reading = undefined;
-    });
+    if (!this.#reading) {
+      const task = this.#read(albumId, epoch).finally(() => {
+        if (this.#reading === task) {
+          this.#reading = undefined;
+        }
+      });
+      this.#reading = task;
+    }
     return this.#reading;
   }
 
-  async #read(albumId: string) {
+  async #read(albumId: string, epoch: number) {
     const count = qrManager.count;
     try {
       const ids: string[] = [];
       for (let page = 1; ; page++) {
         const { assets } = await searchAssets({ metadataSearchDto: { albumIds: [albumId], size: PAGE, page } });
+        if (epoch !== this.#epoch) {
+          return;
+        }
         ids.push(...assets.items.map(({ id }) => id));
         if (!assets.nextPage) {
           break;
         }
+      }
+      if (epoch !== this.#epoch) {
+        return;
       }
       // in one go, so the covers change once
       this.#ids.clear();
@@ -74,7 +103,9 @@ export class SlipCoverManager {
     } catch {
       // the covers stay as they were read last (none, the first time)
     } finally {
-      this.#settled = true;
+      if (epoch === this.#epoch) {
+        this.#settled = true;
+      }
     }
   }
 }

@@ -1,12 +1,14 @@
+import Thumbnail from '#lib/components/assets/thumbnail/Thumbnail.svelte';
+import { livePhotoMark } from '#lib/components/assets/thumbnail/live-mark.ts';
+import { inspectorFeed } from '#lib/managers/inspector-link.svelte.ts';
+import { getTabbable } from '#lib/utils/focus-util.ts';
+import { timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
+import { getIntersectionObserverMock } from '#test/kioku/mocks/intersection-observer.mock.ts';
+import { AssetVisibility } from '@immich/sdk';
 import { mdiMotionPlayOutline, mdiPlayCircleOutline } from '@mdi/js';
-import { render } from '@testing-library/svelte';
-import { getIntersectionObserverMock } from '$lib/__mocks__/intersection-observer.mock';
-import Thumbnail from '$lib/components/assets/thumbnail/Thumbnail.svelte';
-import { livePhotoMark } from '$lib/components/assets/thumbnail/live-mark';
-import { getTabbable } from '$lib/utils/focus-util';
-import { assetFactory, timelineAssetFactory } from '@test-data/factories/asset-factory';
+import { fireEvent, render } from '@testing-library/svelte';
 
-vi.mock('$lib/utils/navigation', () => ({
+vi.mock('#lib/utils/navigation.ts', () => ({
   currentUrlReplaceAssetId: vi.fn(),
   isSharedLinkRoute: vi.fn().mockReturnValue(false),
 }));
@@ -30,13 +32,16 @@ vi.hoisted(() => {
   });
 });
 
+// Thumbnail takes a TimelineAsset; the factory makes a Live Photo by default, and these tests want a still image
+const stillImage = () => timelineAssetFactory.build({ livePhotoVideoId: null });
+
 describe('Thumbnail component', () => {
   beforeAll(() => {
     vi.stubGlobal('IntersectionObserver', getIntersectionObserverMock());
   });
 
   it('should only contain a single tabbable element (the container)', () => {
-    const asset = assetFactory.build({ originalPath: 'image.jpg', originalMimeType: 'image/jpeg' });
+    const asset = stillImage();
     const { baseElement } = render(Thumbnail, {
       asset,
       selected: true,
@@ -52,7 +57,7 @@ describe('Thumbnail component', () => {
   });
 
   it('shows thumbhash while image is loading', () => {
-    const asset = assetFactory.build({ originalPath: 'image.jpg', originalMimeType: 'image/jpeg' });
+    const asset = stillImage();
     const sut = render(Thumbnail, {
       asset,
       selected: true,
@@ -63,7 +68,7 @@ describe('Thumbnail component', () => {
   });
 
   it('carries the month mark it is given, in the corner while no check is there', () => {
-    const asset = assetFactory.build({ originalPath: 'image.jpg', originalMimeType: 'image/jpeg' });
+    const asset = stillImage();
     const { baseElement } = render(Thumbnail, { asset, monthMark: 'SEP' });
 
     const mark = baseElement.querySelector('.ws-month-mark');
@@ -72,7 +77,7 @@ describe('Thumbnail component', () => {
   });
 
   it('moves the month mark aside for the selection check', () => {
-    const asset = assetFactory.build({ originalPath: 'image.jpg', originalMimeType: 'image/jpeg' });
+    const asset = stillImage();
     const { baseElement } = render(Thumbnail, { asset, monthMark: 'SEP', selected: true });
 
     expect(baseElement.querySelector('[role="checkbox"]')).not.toBeNull();
@@ -80,7 +85,7 @@ describe('Thumbnail component', () => {
   });
 
   it('shows no month mark on other photos', () => {
-    const asset = assetFactory.build({ originalPath: 'image.jpg', originalMimeType: 'image/jpeg' });
+    const asset = stillImage();
     const { baseElement } = render(Thumbnail, { asset });
 
     expect(baseElement.querySelector('.ws-month-mark')).toBeNull();
@@ -179,5 +184,17 @@ describe('Thumbnail component', () => {
       expect(badge?.classList.contains('ws-tile-badge')).toBe(true);
       expect(badge?.textContent).toContain('12');
     });
+  });
+
+  it('never feeds locked assets to the inspector on hover or focus', async () => {
+    const pointSpy = vi.spyOn(inspectorFeed, 'point');
+    const locked = timelineAssetFactory.build({ livePhotoVideoId: null, visibility: AssetVisibility.Locked });
+    const { baseElement } = render(Thumbnail, { asset: locked });
+    const container = baseElement.querySelector('[data-thumbnail-focus-container]')!;
+
+    await fireEvent.mouseEnter(container);
+    await fireEvent.focus(container);
+    expect(pointSpy).not.toHaveBeenCalled();
+    pointSpy.mockRestore();
   });
 });

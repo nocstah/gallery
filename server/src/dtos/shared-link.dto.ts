@@ -1,22 +1,13 @@
-import { createZodDto } from 'nestjs-zod';
+import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import z from 'zod';
 import { SharedLink } from 'src/database.js';
 import { HistoryBuilder } from 'src/decorators.js';
 import { AlbumResponseSchema, mapAlbum } from 'src/dtos/album.dto.js';
-import { type AssetResponseDto, AssetResponseSchema, mapAsset } from 'src/dtos/asset-response.dto.js';
+import { AssetResponseSchema, mapAsset, type AssetResponseDto } from 'src/dtos/asset-response.dto.js';
+import { AuthDto } from 'src/dtos/auth.dto.js';
 import { SharedLinkType, SharedLinkTypeSchema } from 'src/enum.js';
+import { GallerySharedLinkCreateExtension } from 'src/gallery/dtos/shared-link.dto.js';
 import { isoDatetimeToDate } from 'src/validation.js';
-
-const SharedLinkSearchSchema = z
-  .object({
-    albumId: z.uuidv4().optional().describe('Filter by album ID'),
-    id: z
-      .uuidv4()
-      .optional()
-      .describe('Filter by shared link ID')
-      .meta(new HistoryBuilder().added('v2.5.0').getExtensions()),
-  })
-  .meta({ id: 'SharedLinkSearchDto' });
 
 const SharedLinkCreateSchema = z
   .object({
@@ -25,18 +16,12 @@ const SharedLinkCreateSchema = z
     albumId: z.uuidv4().optional().describe('Album ID (for album sharing)'),
     description: z.string().nullable().optional().describe('Link description'),
     password: z.string().nullable().optional().describe('Link password'),
-    slug: z.string().nullable().optional().describe('Custom URL slug'),
+    slug: z.string().trim().nullable().optional().describe('Custom URL slug'),
     expiresAt: isoDatetimeToDate.nullable().describe('Expiration date').default(null).optional(),
-    allowUpload: z.boolean().optional().describe('Allow uploads'),
+    allowUpload: z.boolean().default(false).optional().describe('Allow uploads'),
     allowDownload: z.boolean().default(true).optional().describe('Allow downloads'),
     showMetadata: z.boolean().default(true).optional().describe('Show metadata'),
-    spaceId: z
-      .uuidv4()
-      .optional()
-      .describe(
-        'Shared space this link is created from. Lets the link cover assets contributed by other ' +
-          'members, which requires the caller to be an Owner or Editor of the space.',
-      ),
+    ...GallerySharedLinkCreateExtension,
   })
   .superRefine(({ type, albumId, assetIds }, ctx) => {
     switch (type) {
@@ -63,24 +48,6 @@ const SharedLinkCreateSchema = z
   })
   .meta({ id: 'SharedLinkCreateDto' });
 
-const SharedLinkEditSchema = z
-  .object({
-    description: z.string().nullable().optional().describe('Link description'),
-    password: z.string().nullable().optional().describe('Link password'),
-    slug: z.string().nullable().optional().describe('Custom URL slug'),
-    expiresAt: isoDatetimeToDate.nullish().describe('Expiration date'),
-    allowUpload: z.boolean().optional().describe('Allow uploads'),
-    allowDownload: z.boolean().optional().describe('Allow downloads'),
-    showMetadata: z.boolean().optional().describe('Show metadata'),
-  })
-  .meta({ id: 'SharedLinkEditDto' });
-
-const SharedLinkLoginSchema = z
-  .object({
-    password: z.string().describe('Shared link password').meta({ example: 'password' }),
-  })
-  .meta({ id: 'SharedLinkLoginDto' });
-
 const SharedLinkResponseSchema = z
   .object({
     id: z.uuidv4().describe('Shared link ID'),
@@ -101,23 +68,44 @@ const SharedLinkResponseSchema = z
   .describe('Shared link response')
   .meta({ id: 'SharedLinkResponseDto' });
 
-export class SharedLinkSearchDto extends createZodDto(SharedLinkSearchSchema) {}
+export class SharedLinkSearchDto extends createZodDto({
+  albumId: z.uuidv4().optional().describe('Filter by album ID'),
+  id: z
+    .uuidv4()
+    .optional()
+    .describe('Filter by shared link ID')
+    .meta(new HistoryBuilder().added('v2.5.0').getExtensions()),
+}) {}
+
 export class SharedLinkCreateDto extends createZodDto(SharedLinkCreateSchema) {}
-export class SharedLinkEditDto extends createZodDto(SharedLinkEditSchema) {}
-export class SharedLinkLoginDto extends createZodDto(SharedLinkLoginSchema) {}
+
+export class SharedLinkEditDto extends createZodDto({
+  description: z.string().nullable().optional().describe('Link description'),
+  password: z.string().nullable().optional().describe('Link password'),
+  slug: z.string().trim().nullable().optional().describe('Custom URL slug'),
+  expiresAt: isoDatetimeToDate.nullish().describe('Expiration date'),
+  allowUpload: z.boolean().optional().describe('Allow uploads'),
+  allowDownload: z.boolean().optional().describe('Allow downloads'),
+  showMetadata: z.boolean().optional().describe('Show metadata'),
+}) {}
+
+export class SharedLinkLoginDto extends createZodDto({
+  password: z.string().min(1).describe('Shared link password').meta({ example: 'password' }),
+}) {}
+
 export class SharedLinkResponseDto extends createZodDto(SharedLinkResponseSchema) {}
 
 export function mapSharedLink(
-  sharedLink: SharedLink,
+  sharedLink: Omit<SharedLink, 'assets'> & Partial<Pick<SharedLink, 'assets'>>,
   options: {
-    stripAssetMetadata: boolean;
+    auth: AuthDto;
     /**
-     * #1018: set on the two paths an ANONYMOUS visitor can reach (`getMine`, `login`). A link may
-     * now carry photos its creator does not own, and `ownerId` would name the member behind each
-     * one. Before this feature an individual link only ever held the creator's own assets, so no
-     * third party's id was reachable here. `stripAssetMetadata` already drops it (the sanitized
-     * shape omits `ownerId`), so this only matters for links that show metadata.
-     */
+    #1018: set on the two paths an ANONYMOUS visitor can reach (`getMine`, `login`). A link may
+    now carry photos its creator does not own, and `ownerId` would name the member behind each
+    one. Before this feature an individual link only ever held the creator's own assets, so no
+    third party's id was reachable here. Hidden metadata already drops it (the sanitized
+    shape omits `ownerId`), so this only matters for links that show metadata.
+    */
     redactAssetOwners?: boolean;
   },
 ): SharedLinkResponseDto {
@@ -136,7 +124,7 @@ export function mapSharedLink(
     // anonymous shared-link visitor, so `false` is correct (and is what mapAsset's fail-safe
     // `?? false` already yields for a row with the field unset).
     assets: assets.map((asset) => {
-      const mapped = mapAsset(asset, { stripMetadata: options.stripAssetMetadata });
+      const mapped = mapAsset(asset, { auth: options.auth });
       if (options.redactAssetOwners) {
         // Deleted after mapping so everything derived from the owner (isFavorite, isOwner) is
         // already resolved — this removes the identifier, not the behaviour.
@@ -144,7 +132,7 @@ export function mapSharedLink(
       }
       return mapped;
     }),
-    album: sharedLink.album ? mapAlbum(sharedLink.album) : undefined,
+    album: sharedLink.album ? mapAlbum(sharedLink.album, { auth: options.auth }) : undefined,
     allowUpload: sharedLink.allowUpload,
     allowDownload: sharedLink.allowDownload,
     showMetadata: sharedLink.showExif,

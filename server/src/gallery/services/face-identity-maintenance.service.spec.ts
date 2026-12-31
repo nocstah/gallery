@@ -1,11 +1,22 @@
 import { Reflector } from '@nestjs/core';
 import type { SystemConfig } from 'src/dtos/config.dto.js';
 import { QueueStatisticsDto } from 'src/dtos/queue.dto.js';
-import { JobName, JobStatus, MetadataKey, QueueJobStatus, QueueName, SystemMetadataKey } from 'src/enum.js';
+import {
+  DatabaseLock,
+  JobName,
+  JobStatus,
+  MetadataKey,
+  QueueJobStatus,
+  QueueName,
+  SystemMetadataKey,
+} from 'src/enum.js';
 import {
   FACE_IDENTITY_BACKFILL_MAX_CONTINUATIONS,
+  FACE_IDENTITY_CROSS_OWNER_REPAIR_PAGE_SIZE,
   FaceIdentityMaintenanceService,
 } from 'src/gallery/services/face-identity-maintenance.service.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { PersonService } from 'src/services/person.service.js';
 import { factory } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
@@ -14,12 +25,12 @@ const recognitionCounts = (overrides: Partial<QueueStatisticsDto> = {}) =>
     active: 1,
     waiting: 0,
     delayed: 0,
-    paused: 0,
     completed: 0,
     failed: 0,
     ...overrides,
   });
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const configValidateTestConfig = (enabled: boolean, maxDistance: number, suggestionMaxDistance: number) =>
   ({
     machineLearning: {
@@ -31,6 +42,7 @@ const onConfigUpdateTestConfig = (
   suggestionsEnabled: boolean,
   machineLearningEnabled: boolean = true,
   facialRecognitionEnabled: boolean = true,
+  // eslint-disable-next-line unicorn/no-unnecessary-parameters
   recognitionMaxDistance: number = 0.5,
   suggestionsMaxDistance: number = 0.7,
 ) =>
@@ -45,7 +57,26 @@ const onConfigUpdateTestConfig = (
     },
   }) as SystemConfig;
 
+const candidate = (index: number) => ({
+  personGroupId: `person-${String(index).padStart(3, '0')}`,
+  ownerId: 'owner',
+  identityId: 'identity',
+});
+
+const metadataRestoreDone = { finishedAt: '2026-12-21T00:00:00.000Z' };
+
 describe(FaceIdentityMaintenanceService.name, () => {
+  describe('createFor', () => {
+    it("logs under the creating service's context", () => {
+      const setContext = vi.spyOn(LoggingRepository.prototype, 'setContext');
+
+      FaceIdentityMaintenanceService.createFor(newTestService(PersonService).sut);
+
+      expect(setContext).toHaveBeenLastCalledWith(PersonService.name);
+      setContext.mockRestore();
+    });
+  });
+
   let sut: FaceIdentityMaintenanceService;
   let mocks: ServiceMocks;
 
@@ -75,8 +106,6 @@ describe(FaceIdentityMaintenanceService.name, () => {
     faceIdentityMock.deletePendingSharedSpaceFaceMatchBackfillTargets.mockResolvedValue(void 0);
     faceIdentityMock.deleteUnreferencedIdentities ??= vi.fn();
     faceIdentityMock.deleteUnreferencedIdentities.mockResolvedValue(void 0);
-    (mocks.person as any).getPeopleOverviewStatistics ??= vi.fn();
-    (mocks.person as any).getPeopleFaceStatistics ??= vi.fn();
     (mocks.faceIdentity as any).getAccessiblePersonByProfileId.mockResolvedValue(void 0);
     (mocks.faceIdentity as any).getAccessibleProfileIdentityId.mockResolvedValue(void 0);
     mocks.sharedSpace.getSpaceIdsWithFaceRecognitionEnabled.mockResolvedValue([]);
@@ -92,25 +121,44 @@ describe(FaceIdentityMaintenanceService.name, () => {
   // `mocks.systemMetadata.get` is one mock shared by every key, so a bare `mockResolvedValue` would answer the
   // one-shot suggestion-sweep marker AND the system config with the same object. These two helpers key on the
   // metadata key so a test can pin one without disturbing the other.
-  const useSuggestionSweepAlreadyRun = (config?: unknown) =>
-    mocks.systemMetadata.get.mockImplementation(
-      (key: SystemMetadataKey) =>
-        Promise.resolve(
-          key === SystemMetadataKey.FaceSuggestionDefaultOnState ? { sweptAt: '2026-08-01T00:00:00.000Z' } : config,
-        ) as any,
-    );
+  // eslint-disable-next-line unicorn/no-unnecessary-parameters
+  const useSuggestionSweepAlreadyRun = (config?: unknown, restoreState: unknown = metadataRestoreDone) =>
+    mocks.systemMetadata.get.mockImplementation((key: SystemMetadataKey) => {
+      if (key === SystemMetadataKey.FaceSuggestionDefaultOnState) {
+        return Promise.resolve({ sweptAt: '2026-08-01T00:00:00.000Z' }) as any;
+      }
+      return Promise.resolve(key === SystemMetadataKey.SpacePersonMetadataRestoreState ? restoreState : config) as any;
+    });
 
   const useSuggestionSweepPending = (config?: unknown) =>
-    mocks.systemMetadata.get.mockImplementation(
-      (key: SystemMetadataKey) =>
-        Promise.resolve(key === SystemMetadataKey.FaceSuggestionDefaultOnState ? undefined : config) as any,
-    );
+    mocks.systemMetadata.get.mockImplementation((key: SystemMetadataKey) => {
+      if (key === SystemMetadataKey.FaceSuggestionDefaultOnState) {
+        return Promise.resolve() as any;
+      }
+      return Promise.resolve(
+        key === SystemMetadataKey.SpacePersonMetadataRestoreState ? metadataRestoreDone : config,
+      ) as any;
+    });
 
   it('should be defined', () => {
     expect(sut).toBeDefined();
   });
 
   describe('onBootstrap', () => {
+    it('queues a full space person metadata backfill until one has finished (#1472)', async () => {
+      const job = { name: JobName.SharedSpacePersonMetadataBackfill, data: { restore: true } };
+      (mocks.faceIdentity as any).hasBackfillWork.mockResolvedValue(false);
+
+      useSuggestionSweepAlreadyRun(undefined, null);
+      await sut.onBootstrap();
+      expect(mocks.job.queue).toHaveBeenCalledWith(job);
+
+      mocks.job.queue.mockClear();
+      useSuggestionSweepAlreadyRun();
+      await sut.onBootstrap();
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(job);
+    });
+
     it('should queue identity backfill when existing people or faces need identity links', async () => {
       useSuggestionSweepAlreadyRun();
       (mocks.faceIdentity as any).hasBackfillWork.mockResolvedValue(true);
@@ -182,14 +230,10 @@ describe(FaceIdentityMaintenanceService.name, () => {
       await sut.onBootstrap();
 
       expect(mocks.job.searchJobs).toHaveBeenCalledWith(QueueName.PeopleBackfill, {
-        status: expect.arrayContaining([
-          QueueJobStatus.Active,
-          QueueJobStatus.Delayed,
-          QueueJobStatus.Paused,
-          QueueJobStatus.Waiting,
-        ]),
+        status: expect.arrayContaining([QueueJobStatus.Active, QueueJobStatus.Delayed, QueueJobStatus.Waiting]),
       });
-      expect(mocks.job.searchJobs.mock.calls[0][1]?.status).toHaveLength(4);
+      // bullmq 6 has no paused list: a paused queue reports its jobs as waiting
+      expect(mocks.job.searchJobs.mock.calls[0][1]?.status).toHaveLength(3);
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
@@ -268,11 +312,19 @@ describe(FaceIdentityMaintenanceService.name, () => {
   });
 
   describe('handleFaceIdentityMaintenanceAfterRecognition', () => {
+    it('queues a Missing person cover run once recognition has drained, even while a backfill runs', async () => {
+      mocks.job.getJobCounts.mockResolvedValue(recognitionCounts({ active: 1 }));
+      mocks.job.searchJobs.mockResolvedValue([{ name: JobName.FaceIdentityBackfill } as never]);
+
+      await sut.handleFaceIdentityMaintenanceAfterRecognition({});
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.PersonCoverQueueAll, data: { force: false } });
+    });
+
     it('queues FaceIdentityBackfill when FacialRecognition queue is drained', async () => {
       mocks.job.getJobCounts.mockResolvedValue({
         active: 1,
         waiting: 0,
-        paused: 0,
         completed: 0,
         failed: 0,
         delayed: 0,
@@ -292,7 +344,6 @@ describe(FaceIdentityMaintenanceService.name, () => {
       mocks.job.getJobCounts.mockResolvedValue({
         active: 1,
         waiting: 5,
-        paused: 0,
         completed: 0,
         failed: 0,
         delayed: 0,
@@ -307,8 +358,9 @@ describe(FaceIdentityMaintenanceService.name, () => {
       expect(mocks.job.queue).not.toHaveBeenCalledWith({ name: JobName.FaceIdentityBackfill, data: {} });
     });
 
-    it('requeues itself with a delay when FacialRecognition has paused jobs', async () => {
-      mocks.job.getJobCounts.mockResolvedValue(recognitionCounts({ active: 1, paused: 2 }));
+    it('requeues itself with a delay when a paused FacialRecognition queue still holds jobs', async () => {
+      // bullmq 6 reports the jobs of a paused queue as waiting
+      mocks.job.getJobCounts.mockResolvedValue(recognitionCounts({ active: 1, waiting: 2 }));
 
       await expect(sut.handleFaceIdentityMaintenanceAfterRecognition({})).resolves.toBe(JobStatus.Success);
 
@@ -324,7 +376,6 @@ describe(FaceIdentityMaintenanceService.name, () => {
       mocks.job.getJobCounts.mockResolvedValue({
         active: 1,
         waiting: 0,
-        paused: 0,
         completed: 0,
         failed: 0,
         delayed: 3,
@@ -343,7 +394,6 @@ describe(FaceIdentityMaintenanceService.name, () => {
       mocks.job.getJobCounts.mockResolvedValue({
         active: 3,
         waiting: 0,
-        paused: 0,
         completed: 0,
         failed: 0,
         delayed: 0,
@@ -378,9 +428,80 @@ describe(FaceIdentityMaintenanceService.name, () => {
       await expect(sut.handleFaceIdentityMaintenanceAfterRecognition({})).resolves.toBe(JobStatus.Skipped);
 
       expect(mocks.job.searchJobs).toHaveBeenCalledWith(QueueName.PeopleBackfill, {
-        status: [QueueJobStatus.Active, QueueJobStatus.Delayed, QueueJobStatus.Paused, QueueJobStatus.Waiting],
+        status: [QueueJobStatus.Active, QueueJobStatus.Delayed, QueueJobStatus.Waiting],
       });
       expect(mocks.job.queue).not.toHaveBeenCalledWith({ name: JobName.FaceIdentityBackfill, data: {} });
+    });
+  });
+
+  describe('cross-owner identity repair (#1317)', () => {
+    it('queues the first page at boot when some person needs it', async () => {
+      useSuggestionSweepAlreadyRun();
+      mocks.faceIdentity.hasCrossOwnerRepairWork.mockResolvedValue(true);
+
+      await sut.onBootstrap();
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.FaceIdentityCrossOwnerRepair, data: {} });
+    });
+
+    it('queues the repair at boot while the identity backfill still has work', async () => {
+      // Backing counts a person's own faces, so it does not wait for the per-face identity rows the backfill writes.
+      useSuggestionSweepAlreadyRun();
+      (mocks.faceIdentity as any).hasBackfillWork.mockResolvedValue(true);
+      mocks.faceIdentity.hasCrossOwnerRepairWork.mockResolvedValue(true);
+      mocks.job.searchJobs.mockResolvedValue([]);
+
+      await sut.onBootstrap();
+
+      expect(mocks.job.queue).toHaveBeenCalledWith({ name: JobName.FaceIdentityCrossOwnerRepair, data: {} });
+    });
+
+    it('queues nothing at boot when no person needs it', async () => {
+      useSuggestionSweepAlreadyRun();
+      mocks.faceIdentity.hasCrossOwnerRepairWork.mockResolvedValue(false);
+
+      await sut.onBootstrap();
+
+      expect(mocks.job.queue).not.toHaveBeenCalledWith(
+        expect.objectContaining({ name: JobName.FaceIdentityCrossOwnerRepair }),
+      );
+    });
+
+    it('detaches a page under the facial recognition lock and queues the next page from the last id', async () => {
+      const page = Array.from({ length: FACE_IDENTITY_CROSS_OWNER_REPAIR_PAGE_SIZE }, (_, index) => candidate(index));
+      mocks.faceIdentity.getCrossOwnerRepairCandidates.mockResolvedValue(page);
+      mocks.faceIdentity.detachCrossOwnerCandidate.mockResolvedValue(true);
+
+      await expect(sut.handleFaceIdentityCrossOwnerRepair({ cursor: 'person-before' })).resolves.toBe(
+        JobStatus.Success,
+      );
+
+      expect(mocks.database.withLock).toHaveBeenCalledWith(DatabaseLock.FacialRecognition, expect.any(Function));
+      expect(mocks.faceIdentity.getCrossOwnerRepairCandidates).toHaveBeenCalledWith({
+        afterPersonGroupId: 'person-before',
+        limit: FACE_IDENTITY_CROSS_OWNER_REPAIR_PAGE_SIZE,
+      });
+      expect(mocks.faceIdentity.detachCrossOwnerCandidate).toHaveBeenCalledTimes(
+        FACE_IDENTITY_CROSS_OWNER_REPAIR_PAGE_SIZE,
+      );
+      expect(mocks.job.queue).toHaveBeenCalledExactlyOnceWith({
+        name: JobName.FaceIdentityCrossOwnerRepair,
+        data: { cursor: page.at(-1)!.personGroupId },
+      });
+    });
+
+    it('skips a person that fails to detach and queues one metadata backfill after the last page', async () => {
+      mocks.faceIdentity.getCrossOwnerRepairCandidates.mockResolvedValue([candidate(1), candidate(2)]);
+      mocks.faceIdentity.detachCrossOwnerCandidate.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(true);
+
+      await expect(sut.handleFaceIdentityCrossOwnerRepair({})).resolves.toBe(JobStatus.Success);
+
+      expect(mocks.faceIdentity.detachCrossOwnerCandidate).toHaveBeenCalledWith('person-002');
+      expect(mocks.logger.warn).toHaveBeenCalledWith(expect.stringContaining('person-001'));
+      expect(mocks.job.queue).toHaveBeenCalledExactlyOnceWith({
+        name: JobName.SharedSpacePersonMetadataBackfill,
+        data: {},
+      });
     });
   });
 

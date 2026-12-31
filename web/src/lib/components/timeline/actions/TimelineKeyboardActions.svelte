@@ -1,32 +1,41 @@
 <script lang="ts">
-  import { shortcuts, type ShortcutOptions } from '$lib/actions/shortcut';
   import {
     focusAsset,
     setFocusToAsset as setFocusAssetInit,
     setFocusTo as setFocusToInit,
-  } from '$lib/components/timeline/actions/focus-actions';
-  import type { AssetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { eventManager } from '$lib/managers/event-manager.svelte';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-  import { offeredSpecialAlbums, specialAlbumOf, type SpecialAlbumManager } from '$lib/managers/special-albums.svelte';
-  import type { TimelineAsset, TimelineGrouping } from '$lib/managers/timeline-manager/types';
-  import AssetDeleteConfirmModal from '$lib/modals/AssetDeleteConfirmModal.svelte';
-  import NavigateToDateModal from '$lib/modals/NavigateToDateModal.svelte';
-  import ShortcutsModal from '$lib/modals/ShortcutsModal.svelte';
-  import { handleStack } from '$lib/services/stack.service';
-  import { keyboardManager } from '$lib/stores/keyboard-manager.svelte';
-  import { showDeleteModal } from '$lib/stores/preferences.store';
-  import { searchStore } from '$lib/stores/search.svelte';
-  import { handlePromiseError } from '$lib/utils';
-  import { deleteAssets } from '$lib/utils/actions';
-  import { holdQuickTrash, quickTrash } from '$lib/utils/quick-trash';
-  import { archiveAssets, selectAllAssets } from '$lib/utils/asset-utils';
-  import { revealDelta, rowNeighbour, rowOf } from '$lib/utils/grid-rows';
+  } from '#lib/components/timeline/actions/focus-actions.ts';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
+  import { openVillaMoveModal } from '#lib/gallery/villa-move.ts';
+  import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+  import {
+    isAnyVillaAlbum,
+    offeredSpecialAlbums,
+    specialOwnerOf,
+    villaManager,
+    type SpecialAlbumManager,
+  } from '#lib/managers/special-albums.svelte.ts';
+  import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type { TimelineAsset, TimelineGrouping } from '#lib/managers/timeline-manager/types.ts';
+  import AssetDeleteConfirmModal from '#lib/modals/AssetDeleteConfirmModal.svelte';
+  import NavigateToDateModal from '#lib/modals/NavigateToDateModal.svelte';
+  import ShortcutsModal from '#lib/modals/ShortcutsModal.svelte';
+  import { handleFavoriteAssets } from '#lib/services/asset.service.ts';
+  import { handleStack } from '#lib/services/stack.service.ts';
+  import { keyboardManager } from '#lib/stores/keyboard-manager.svelte.ts';
+  import { showDeleteModal } from '#lib/stores/preferences.store.ts';
+  import { searchStore } from '#lib/stores/search.svelte.ts';
+  import { handlePromiseError } from '#lib/utils.ts';
+  import { deleteAssets } from '#lib/utils/actions.ts';
+  import { isAlbumEditor } from '#lib/utils/album-utils.ts';
+  import { selectAllAssets } from '#lib/utils/asset-utils.ts';
+  import { revealDelta, rowNeighbour, rowOf } from '#lib/utils/grid-rows.ts';
+  import { holdQuickTrash, quickTrash } from '#lib/utils/quick-trash.ts';
   import { AssetVisibility, type AlbumResponseDto } from '@immich/sdk';
-  import { isModalOpen, modalManager } from '@immich/ui';
+  import { modalManager, shortcuts, type ShortcutOptions } from '@immich/ui';
   import { tick } from 'svelte';
 
   type Props = {
@@ -36,8 +45,14 @@
     scrollToAsset: (asset: TimelineAsset) => boolean;
     /** the album the timeline shows, if any (inside a special album its key takes photos out) */
     album?: AlbumResponseDto | null;
+    /** true in asset/cover picker modes (suppresses album pin shortcut) */
+    isSelectionMode?: boolean;
+    /** Local Omarchy layer: ordered asset ids displayed above the timeline (e.g. album pinned strip) */
+    leadingAssetIds?: string[];
+    /** Local Omarchy layer: resolves tiles rendered in the top slot (e.g. pinned photos) not in timeline months */
+    fallbackAssetFor?: (id: string) => TimelineAsset | undefined;
     /** Local Omarchy layer: the grouping shown and the page's way to change it, for O (where the page offers the
-     * Years and Months overviews) */
+    Years and Months overviews) */
     grouping?: TimelineGrouping;
     onGrouping?: (grouping: TimelineGrouping) => void;
   };
@@ -48,9 +63,15 @@
     onEscape,
     scrollToAsset,
     album = null,
+    isSelectionMode = false,
+    leadingAssetIds,
+    fallbackAssetFor,
     grouping = 'day',
     onGrouping,
   }: Props = $props();
+
+  const resolveAsset = (id: string) =>
+    timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) ?? fallbackAssetFor?.(id);
 
   const trashOrDelete = async (forceRequested?: boolean) => {
     const force = forceRequested || !featureFlagsManager.value.trash;
@@ -79,12 +100,12 @@
 
   // Local Omarchy layer: Shift + middle-click trashes the tile under the pointer (lib/utils/quick-trash.ts)
   const onQuickTrash = (event: MouseEvent) => {
-    if (assetViewerManager.isViewing || isModalOpen()) {
+    if (assetViewerManager.isViewing || modalManager.isOpen()) {
       return;
     }
     quickTrash(
       event,
-      (id) => timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }),
+      resolveAsset,
       (assetIds) => {
         timelineManager.removeAssets(assetIds);
         for (const id of assetIds) {
@@ -100,22 +121,65 @@
     onEscape?.();
   };
 
-  const toggleArchive = async () => {
-    const visibility = assetInteraction.isAllArchived ? AssetVisibility.Timeline : AssetVisibility.Archive;
-    const ids = await archiveAssets(assetInteraction.assets, visibility);
-    timelineManager.update(ids, (asset) => (asset.visibility = visibility));
-    eventManager.emit('AssetsArchive', ids);
+  const toggleFavoriteSelected = async () => {
+    const assets = assetInteraction.assets;
+    await handleFavoriteAssets(
+      assets,
+      assets.some((asset) => !asset.isFavorite),
+    );
     assetInteraction.clear();
   };
 
-  // Local Omarchy layer: with nothing selected, a special album's key acts on the photo under the pointer (its tile
-  // wears the accent border: hover is focus here), or else on the one keyboard focus is on
+  // Local Omarchy layer: with nothing selected, a special album's key or Shift+P acts on the photo under the pointer
+  // (its tile wears the accent border: hover is focus here), or else on the one keyboard focus is on
+  const pointedTile = () =>
+    document.querySelector<HTMLElement>('[data-thumbnail-focus-container][data-asset]:hover') ??
+    document.activeElement?.closest<HTMLElement>('[data-thumbnail-focus-container][data-asset]');
+
   const pointedAsset = () => {
-    const tile =
-      document.querySelector<HTMLElement>('[data-thumbnail-focus-container][data-asset]:hover') ??
-      document.activeElement?.closest<HTMLElement>('[data-thumbnail-focus-container][data-asset]');
-    const id = tile?.dataset.asset;
-    return id ? timelineManager.getTimelineMonthByAssetId(id)?.findAssetById({ id }) : undefined;
+    const id = pointedTile()?.dataset.asset;
+    return id ? resolveAsset(id) : undefined;
+  };
+
+  const canPinInAlbum = $derived(
+    !!album &&
+      !isSelectionMode &&
+      authManager.authenticated &&
+      !authManager.isSharedLink &&
+      Array.isArray(album.albumUsers) &&
+      isAlbumEditor(album, authManager.user.id),
+  );
+
+  // Local Omarchy layer: Shift+P pins/unpins the selected photos (or the photo under the pointer/focus) to the top of
+  // this album (gallery/album-pins). Handles tiles in the top Pinned strip even before their chronological month loads.
+  const togglePinAlbumAssets = async () => {
+    if (!album || !canPinInAlbum) {
+      return;
+    }
+    const selected = assetInteraction.selectionActive;
+    if (selected) {
+      const ownedIds = assetInteraction.getOwnedAssets().map(({ id }) => id);
+      if (ownedIds.length === 0) {
+        return;
+      }
+      if (await albumPins.toggle(album.id, ownedIds)) {
+        assetInteraction.clear();
+      }
+      return;
+    }
+    const id = pointedTile()?.dataset.asset;
+    if (!id) {
+      return;
+    }
+    const asset = resolveAsset(id);
+    if (asset) {
+      if (asset.ownerId !== authManager.user.id) {
+        return;
+      }
+    } else if (!albumPins.has(album.id, id)) {
+      return;
+    }
+    await albumPins.toggle(album.id, [id]);
   };
 
   // Local Omarchy layer: a special album's key (B To do, V Villa: managers/special-albums) moves the selection, or the
@@ -134,8 +198,9 @@
     if (assets.length === 0) {
       return;
     }
-    if (specialAlbumOf(album?.id) === special) {
-      if ((await special.done(assets)) && selected) {
+    if (specialOwnerOf(album?.id) === special) {
+      const done = special.isAlbum(album?.id) ? special.done(assets) : special.done(assets, { fromAlbumId: album?.id });
+      if ((await done) && selected) {
         assetInteraction.clear();
       }
       return;
@@ -147,6 +212,32 @@
       if (selected) {
         assetInteraction.clear();
       }
+    }
+  };
+
+  // Local Omarchy layer: Shift+V opens the quick-mover to file photos into a Villa sub-album (or back to Villa root)
+  const moveToVillaSubAlbum = async () => {
+    if (!villaManager.offered || !authManager.authenticated) {
+      return;
+    }
+    const selected = assetInteraction.selectionActive;
+    const pointed = selected ? undefined : pointedAsset();
+    const own = (asset: TimelineAsset) => asset.ownerId === authManager.user.id;
+    const assets = selected ? assetInteraction.getOwnedAssets() : pointed && own(pointed) ? [pointed] : [];
+    if (assets.length === 0) {
+      return;
+    }
+    const fromAlbumId = album?.id && isAnyVillaAlbum(album.id) ? album.id : null;
+    const result = await openVillaMoveModal(assets, { fromAlbumId });
+    if (!result) {
+      return;
+    }
+    if (result.archived.length > 0) {
+      timelineManager.update(result.archived, (asset) => (asset.visibility = AssetVisibility.Archive));
+      eventManager.emit('AssetsArchive', result.archived);
+    }
+    if (selected) {
+      assetInteraction.clear();
     }
   };
 
@@ -175,7 +266,8 @@
     }
   });
 
-  const setFocusTo = setFocusToInit.bind(undefined, scrollToAsset, timelineManager);
+  const setFocusTo = (direction: 'earlier' | 'later', interval: 'day' | 'month' | 'year' | 'asset') =>
+    setFocusToInit(scrollToAsset, timelineManager, direction, interval, leadingAssetIds);
   const setFocusAsset = setFocusAssetInit.bind(undefined, scrollToAsset);
 
   const handleOpenDateModal = async () => {
@@ -277,20 +369,38 @@
       return;
     }
     event.preventDefault();
+    if (end === 'first' && leadingAssetIds && leadingAssetIds.length > 0) {
+      timelineManager.scrollTo(0);
+      await tick();
+      focusAsset(leadingAssetIds[0]);
+      return;
+    }
     for await (const asset of timelineManager.assetsIterator({ direction: end === 'first' ? 'earlier' : 'later' })) {
       await focusAndReveal(asset);
       break;
     }
   };
 
+  const selectAll = async () => {
+    if (leadingAssetIds && leadingAssetIds.length > 0) {
+      const leading = leadingAssetIds
+        .map((id) => fallbackAssetFor?.(id))
+        .filter((asset): asset is TimelineAsset => !!asset);
+      if (leading.length > 0) {
+        assetInteraction.selectAssets(leading);
+      }
+    }
+    await selectAllAssets(timelineManager, assetInteraction);
+  };
+
   const shortcutList = $derived.by(() => {
-    if (searchStore.isSearchEnabled || assetViewerManager.isViewing || isModalOpen()) {
+    if (searchStore.isSearchEnabled || assetViewerManager.isViewing || modalManager.isOpen()) {
       return [];
     }
 
     const shortcuts: ShortcutOptions[] = [
       { shortcut: { key: '?', shift: true }, onShortcut: handleOpenShortcutModal },
-      { shortcut: { key: 'A', ctrl: true }, onShortcut: () => selectAllAssets(timelineManager, assetInteraction) },
+      { shortcut: { key: 'A', ctrl: true }, onShortcut: () => selectAll() },
       { shortcut: { key: 'ArrowRight' }, onShortcut: () => setFocusTo('earlier', 'asset') },
       { shortcut: { key: 'ArrowLeft' }, onShortcut: () => setFocusTo('later', 'asset') },
       // Local Omarchy layer: by the rows as drawn; left to the page (they scroll) while no photo is focused
@@ -318,6 +428,12 @@
     for (const special of offeredSpecialAlbums()) {
       shortcuts.push({ shortcut: { key: special.shortcut }, onShortcut: () => toggleSpecial(special) });
     }
+    if (villaManager.offered) {
+      shortcuts.push({ shortcut: { key: 'V', shift: true }, onShortcut: () => moveToVillaSubAlbum() });
+    }
+    if (canPinInAlbum) {
+      shortcuts.push({ shortcut: { key: 'P', shift: true }, onShortcut: () => togglePinAlbumAssets() });
+    }
 
     if (assetInteraction.selectionActive) {
       shortcuts.push(
@@ -326,7 +442,7 @@
         { shortcut: { key: 'D', ctrl: true }, onShortcut: () => assetInteraction.clear() },
         // Local Omarchy layer: Shift+S, not plain s - with drag-select a stray keypress stacked big selections
         { shortcut: { key: 'S', shift: true }, onShortcut: () => onStackAssets() },
-        { shortcut: { key: 'a', shift: true }, onShortcut: toggleArchive },
+        { shortcut: { key: 'f' }, onShortcut: () => toggleFavoriteSelected() },
       );
     } else {
       // conflicting shortcuts
@@ -337,9 +453,5 @@
   });
 </script>
 
-<svelte:document
-  onselectstart={onSelectStart}
-  use:shortcuts={shortcutList}
-  onmousedowncapture={holdQuickTrash}
-  onauxclickcapture={onQuickTrash}
-/>
+<svelte:window onselectstart={onSelectStart} {@attach shortcuts(shortcutList)} />
+<svelte:document onmousedowncapture={holdQuickTrash} onauxclickcapture={onQuickTrash} />

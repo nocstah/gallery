@@ -6,6 +6,9 @@ on:
 
 permissions: {}
 
+env:
+  MISE_ENV: ci
+
 jobs:
   publish:
     name: Publish `@immich/sdk`
@@ -22,7 +25,7 @@ jobs:
           token: ${{ github.token }}
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@06a9ef925332c91be647d6256642b86b398592c8 # use-mise-action-v3.2.1
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
 

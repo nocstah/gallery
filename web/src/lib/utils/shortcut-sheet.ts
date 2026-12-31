@@ -3,13 +3,13 @@
 // Download, with no word on where each applies; Ctrl+Z, Ctrl+A, Ctrl+D, Ctrl+B, the page keys, Shift+middle-click,
 // L, N, ⇧I and the AI inbox's keys were missing. Every key here is bound in the source (the file named beside it), and
 // a row shows only for an account it works for.
+import type { CuratorFeature } from '#lib/gallery/libraries/library-file.ts';
 import type { MessageFormatter } from 'svelte-i18n';
-import type { CuratorFeature } from '$lib/gallery/libraries/library-file';
 
 /**
- * One way to press a shortcut: its keys in order. 'Shift' draws as ⇧ (and is read out as Shift), 'click' and
- * 'middle-click' are the pointer's, anything else is the key's own label.
- */
+One way to press a shortcut: its keys in order. 'Shift' draws as ⇧ (and is read out as Shift), 'click', 'drag' and
+'middle-click' are the pointer's, anything else is the key's own label.
+*/
 export type KeyCombo = readonly string[];
 
 export type ShortcutRow = {
@@ -29,15 +29,15 @@ export type SheetAccount = {
   /** the server's admin, the owner: Villa, QR and the AI inbox are theirs */
   owner: boolean;
   /** what Curator does for this account here: whether it works for it (utils/curator's curatorIsMine), each where this
-   * library's Curator offers it (gallery/libraries' curatorOffers): the AI inbox's keys (inbox), saving a frame
-   * (live), a film's music (memories) */
+  library's Curator offers it (gallery/libraries' curatorOffers): the AI inbox's keys (inbox), saving a frame
+  (live), a film's music (memories) */
   curator: readonly CuratorFeature[];
   /** star ratings are on in this account's preferences */
   ratings: boolean;
   /** tags are on in this account's preferences */
   tags: boolean;
   /** the inspector window is offered here (managers/inspector-link's inspectorFits): not on a phone or a touch screen,
-   * which has no second screen to put it on; offered when not said */
+  which has no second screen to put it on; offered when not said */
   inspector?: boolean;
 };
 
@@ -84,13 +84,21 @@ export const shortcutSections = ($t: MessageFormatter, account: SheetAccount): S
         ...only(signedIn, row([['O']], $t('shortcut_overview'))),
         row([['G']], $t('shortcut_go_to_date')),
         row([['Enter']], $t('shortcut_open_photo')),
+        row([['Space']], $t('shortcut_peek')),
         row([['X']], $t('select')),
         row([['Ctrl', 'A']], $t('select_all')),
         row([['Shift', 'click']], $t('shortcut_select_range')),
+        row([['Shift', 'drag']], $t('shortcut_box_select')),
+        ...only(signedIn, row([['drag']], $t('shortcut_drag_photo'))),
         row([['+'], ['-'], ['0']], $t('shortcut_tile_size')),
         ...only(signedIn, row([['Shift', 'middle-click']], $t('shortcut_quick_trash'))),
         ...only(signedIn, row([['B']], $t('todo_shortcut'), $t('shortcut_note_pointer'))),
-        ...only(owner, row([['V']], $t('villa_shortcut')), row([['Q']], $t('qr_shortcut'))),
+        ...only(
+          owner,
+          row([['V']], $t('villa_shortcut')),
+          row([['Shift', 'V']], $t('villa_move_shortcut')),
+          row([['Q']], $t('qr_shortcut')),
+        ),
         row([['?']], $t('keyboard_shortcuts')),
         row([['Esc']], $t('back_close_deselect')),
       ],
@@ -144,12 +152,13 @@ export const shortcutSections = ($t: MessageFormatter, account: SheetAccount): S
             [
               ['L'],
               ['Shift', 'L'],
+              ['Shift', 'P'],
               ...(tags ? [['T']] : []),
               ['Shift', 'A'],
               ['Shift', 'D'],
               ['Del'],
               ['B'],
-              ...(owner ? [['V'], ['Q']] : []),
+              ...(owner ? [['V'], ['Shift', 'V'], ['Q']] : []),
             ],
             $t('shortcut_viewer_as_selection'),
           ),
@@ -159,12 +168,14 @@ export const shortcutSections = ($t: MessageFormatter, account: SheetAccount): S
       ],
     },
     {
-      // routes/(user)/albums/[albumId=id]: Escape's steps, utils/quick-trash (out of the album, with Undo)
+      // routes/(user)/albums/[albumId=id]: Escape's steps, utils/quick-trash (out of the album, with Undo),
+      // TimelineKeyboardActions & AssetViewerNavBar (⇧P pin/unpin to top)
       id: 'album',
       title: $t('shortcut_section_album'),
       rows: [
         ...only(
           signedIn,
+          row([['Shift', 'P']], $t('album_photo_pin_shortcut'), $t('shortcut_note_pointer')),
           row([['Shift', 'middle-click']], $t('shortcut_album_take_out')),
           row([['Ctrl', 'Z']], $t('shortcut_undo')),
         ),

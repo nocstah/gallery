@@ -1,46 +1,56 @@
 import { Injectable } from '@nestjs/common';
-import { type Kysely, sql } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import type { SyncAck } from 'src/types.js';
-import { columns } from 'src/database.js';
+import { TransactionHandle, columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { MemoryType } from 'src/enum.js';
 import { personIsPet } from 'src/gallery/utils/person-sidecar.js';
 import { DB } from 'src/schema/index.js';
+import type { SyncAck } from 'src/types.js';
 import { petFacePredicate } from 'src/utils/database.js';
-import { favoriteExistsFor } from 'src/utils/favorite.js';
+import { syncFavoriteFor } from 'src/utils/favorite.js';
 
 export type SyncBackfillOptions = {
+  trx: TransactionHandle;
   nowId: string;
   afterUpdateId?: string;
   beforeUpdateId: string;
+  /** Gallery: `GallerySyncStreams.isForkAwareClient` for the request, see `syncFavoriteFor`. */
+  forkAwareClient?: boolean;
 };
 
 const dummyBackfillOptions = {
+  trx: DummyValue.TRANSACTION,
   nowId: DummyValue.UUID,
   beforeUpdateId: DummyValue.UUID,
   afterUpdateId: DummyValue.UUID,
 };
 
 export type SyncCreatedAfterOptions = {
+  trx: TransactionHandle;
   nowId: string;
   userId: string;
   afterCreateId?: string;
 };
 
 const dummyCreateAfterOptions = {
+  trx: DummyValue.TRANSACTION,
   nowId: DummyValue.UUID,
   userId: DummyValue.UUID,
   afterCreateId: DummyValue.UUID,
 };
 
 export type SyncQueryOptions = {
+  trx: TransactionHandle;
   nowId: string;
   userId: string;
   ack?: SyncAck;
+  /** Gallery: `GallerySyncStreams.isForkAwareClient` for the request, see `syncFavoriteFor`. */
+  forkAwareClient?: boolean;
 };
 
 const dummyQueryOptions = {
+  trx: DummyValue.TRANSACTION,
   nowId: DummyValue.UUID,
   userId: DummyValue.UUID,
   ack: {
@@ -104,11 +114,15 @@ export class SyncRepository {
 export class BaseSync {
   constructor(protected db: Kysely<DB>) {}
 
-  protected backfillQuery<T extends keyof DB>(t: T, { nowId, beforeUpdateId, afterUpdateId }: SyncBackfillOptions) {
+  protected backfillQuery<T extends keyof DB>(
+    t: T,
+    { trx, nowId, beforeUpdateId, afterUpdateId }: SyncBackfillOptions,
+  ) {
     const { table, ref } = this.db.dynamic;
     const updateIdRef = ref(`${t}.updateId`);
 
-    return this.db
+    return trx
+      .unwrap()
       .selectFrom(table(t).as(t))
       .where(updateIdRef, '<', nowId)
       .where(updateIdRef, '<=', beforeUpdateId)
@@ -116,11 +130,12 @@ export class BaseSync {
       .orderBy(updateIdRef, 'asc');
   }
 
-  protected auditQuery<T extends keyof DB>(t: T, { nowId, ack }: SyncQueryOptions) {
+  protected auditQuery<T extends keyof DB>(t: T, { trx, nowId, ack }: SyncQueryOptions) {
     const { table, ref } = this.db.dynamic;
     const idRef = ref(`${t}.id`);
 
-    return this.db
+    return trx
+      .unwrap()
       .selectFrom(table(t).as(t))
       .where(idRef, '<', nowId)
       .$if(!!ack, (qb) => qb.where(idRef, '>', ack!.updateId))
@@ -136,11 +151,12 @@ export class BaseSync {
       .execute();
   }
 
-  protected upsertQuery<T extends keyof DB>(t: T, { nowId, ack }: SyncQueryOptions) {
+  protected upsertQuery<T extends keyof DB>(t: T, { trx, nowId, ack }: SyncQueryOptions) {
     const { table, ref } = this.db.dynamic;
     const updateIdRef = ref(`${t}.updateId`);
 
-    return this.db
+    return trx
+      .unwrap()
       .selectFrom(table(t).as(t))
       .where(updateIdRef, '<', nowId)
       .$if(!!ack, (qb) => qb.where(updateIdRef, '>', ack!.updateId))
@@ -150,8 +166,9 @@ export class BaseSync {
 
 class AlbumSync extends BaseSync {
   @GenerateSql({ params: [dummyCreateAfterOptions] })
-  getCreatedAfter({ nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
-    return this.db
+  getCreatedAfter({ trx, nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
+    return trx
+      .unwrap()
       .selectFrom('album_user')
       .select(['albumId as id', 'createId'])
       .where('userId', '=', userId)
@@ -175,11 +192,10 @@ class AlbumSync extends BaseSync {
 
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getUpserts(options: SyncQueryOptions) {
-    const userId = options.userId;
     return this.upsertQuery('album', options)
-      .distinctOn(['album.id', 'album.updateId'])
-      .leftJoin('album_user as album_users', 'album.id', 'album_users.albumId')
-      .where('album_users.userId', '=', userId)
+      .innerJoin('album_user as album_users', (join) =>
+        join.onRef('album_users.albumId', '=', 'album.id').on('album_users.userId', '=', options.userId),
+      )
       .select([
         'album.id',
         'album.albumName as name',
@@ -188,15 +204,11 @@ class AlbumSync extends BaseSync {
         'album.updatedAt',
         'album.albumThumbnailAssetId as thumbnailAssetId',
         'album.isActivityEnabled',
+        'album.isPinned',
         'album.order',
         'album.updateId',
       ])
       .stream();
-  }
-
-  @GenerateSql({ params: [DummyValue.UUID] })
-  async getAlbumUsers(albumId: string) {
-    return this.db.selectFrom('album_user').select(['userId', 'role']).where('albumId', '=', albumId).execute();
   }
 }
 
@@ -206,7 +218,7 @@ class AlbumAssetSync extends BaseSync {
     return this.backfillQuery('album_asset', options)
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
-      .select((eb) => favoriteExistsFor(eb, userId).as('isFavorite'))
+      .select((eb) => syncFavoriteFor(eb, userId, options.forkAwareClient).as('isFavorite'))
       .select('album_asset.updateId')
       .where('album_asset.albumId', '=', albumId)
       .stream();
@@ -218,7 +230,7 @@ class AlbumAssetSync extends BaseSync {
     return this.upsertQuery('asset', options)
       .innerJoin('album_asset', 'album_asset.assetId', 'asset.id')
       .select(columns.syncAlbumAsset)
-      .select((eb) => favoriteExistsFor(eb, userId).as('isFavorite'))
+      .select((eb) => syncFavoriteFor(eb, userId, options.forkAwareClient).as('isFavorite'))
       .select('asset.updateId')
       .where('album_asset.updateId', '<=', albumToAssetAck.updateId) // Ensure we only send updates for assets that the client already knows about
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
@@ -233,7 +245,7 @@ class AlbumAssetSync extends BaseSync {
       .select('album_asset.updateId')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(columns.syncAlbumAsset)
-      .select((eb) => favoriteExistsFor(eb, userId).as('isFavorite'))
+      .select((eb) => syncFavoriteFor(eb, userId, options.forkAwareClient).as('isFavorite'))
       .innerJoin('album_user', 'album_user.albumId', 'album_asset.albumId')
       .where('album_user.userId', '=', userId)
       .stream();
@@ -414,7 +426,7 @@ class PersonSync extends BaseSync {
   }
 
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpserts(options: SyncQueryOptions, withPets = true) {
+  getUpserts(options: SyncQueryOptions) {
     return this.upsertQuery('person', options)
       .select([
         'personGroupId as id',
@@ -430,7 +442,7 @@ class PersonSync extends BaseSync {
         'faceAssetId',
       ])
       .where('ownerId', '=', options.userId)
-      .$if(!withPets, (qb) => qb.where((eb) => eb.not(personIsPet())))
+      .$if(options.forkAwareClient === false, (qb) => qb.where((eb) => eb.not(personIsPet())))
       .stream();
   }
 }
@@ -470,18 +482,18 @@ class AssetFaceSync extends BaseSync {
 
   // TODO(v5) drop when AssetFacesV2 is removed
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpsertsV2(options: SyncQueryOptions, withPets = true) {
+  getUpsertsV2(options: SyncQueryOptions) {
     return this.upsertQuery('asset_face', options)
       .select(columns.syncAssetFace)
       .select('asset_face.updateId')
       .leftJoin('asset', 'asset.id', 'asset_face.assetId')
       .where('asset.ownerId', '=', options.userId)
-      .$if(!withPets, (qb) => qb.where((eb) => eb.not(petFacePredicate(eb))))
+      .$if(options.forkAwareClient === false, (qb) => qb.where((eb) => eb.not(petFacePredicate(eb))))
       .stream();
   }
 
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
-  getUpsertsV3(options: SyncQueryOptions, withPets = true) {
+  getUpsertsV3(options: SyncQueryOptions) {
     return this.upsertQuery('asset_face', options)
       .select(columns.syncAssetFace)
       .select('asset_face.updateId')
@@ -490,7 +502,7 @@ class AssetFaceSync extends BaseSync {
       .where('owner.clusterGroupId', '=', ({ selectFrom }) =>
         selectFrom('user').select('user.clusterGroupId').where('user.id', '=', options.userId),
       )
-      .$if(!withPets, (qb) => qb.where((eb) => eb.not(petFacePredicate(eb))))
+      .$if(options.forkAwareClient === false, (qb) => qb.where((eb) => eb.not(petFacePredicate(eb))))
       .stream();
   }
 }
@@ -604,10 +616,10 @@ class MemoryToAssetSync extends BaseSync {
   }
 
   /**
-   * Gallery: the links of exactly the memory types a client is sent (SyncService's
-   * `syncedMemoryTypes`). Upstream's getUpsertsV1 hard-codes on_this_day, which would strip the
-   * photos from every rule memory an installed Gallery app receives.
-   */
+  Gallery: the links of exactly the memory types a client is sent (SyncService's
+  `syncedMemoryTypes`). Upstream's getUpsertsV1 hard-codes on_this_day, which would strip the
+  photos from every rule memory an installed Gallery app receives.
+  */
   @GenerateSql({ params: [dummyQueryOptions, [MemoryType.OnThisDay, MemoryType.Rule]], stream: true })
   getUpsertsForTypes(options: SyncQueryOptions, types: MemoryType[]) {
     return this.upsertQuery('memory_asset', options)
@@ -622,8 +634,9 @@ class MemoryToAssetSync extends BaseSync {
 
 class PartnerSync extends BaseSync {
   @GenerateSql({ params: [dummyCreateAfterOptions] })
-  getCreatedAfter({ nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
-    return this.db
+  getCreatedAfter({ trx, nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
+    return trx
+      .unwrap()
       .selectFrom('partner')
       .select(['sharedById', 'createId'])
       .where('sharedWithId', '=', userId)
@@ -668,7 +681,7 @@ class PartnerAssetsSync extends BaseSync {
   getBackfill(options: SyncBackfillOptions, partnerId: string, userId: string) {
     return this.backfillQuery('asset', options)
       .select(columns.syncPartnerAsset)
-      .select((eb) => favoriteExistsFor(eb, userId).as('isFavorite'))
+      .select((eb) => syncFavoriteFor(eb, userId, options.forkAwareClient).as('isFavorite'))
       .select('asset.updateId')
       .where('ownerId', '=', partnerId)
       .stream();
@@ -690,7 +703,7 @@ class PartnerAssetsSync extends BaseSync {
     const userId = options.userId;
     return this.upsertQuery('asset', options)
       .select(columns.syncPartnerAsset)
-      .select((eb) => favoriteExistsFor(eb, userId).as('isFavorite'))
+      .select((eb) => syncFavoriteFor(eb, userId, options.forkAwareClient).as('isFavorite'))
       .select('asset.updateId')
       .where('ownerId', 'in', (eb) =>
         eb.selectFrom('partner').select(['sharedById']).where('sharedWithId', '=', userId),

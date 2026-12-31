@@ -1,18 +1,35 @@
+import { QueryParameter } from '#lib/constants.ts';
+import { loadMemoryPages, placeLoadedMemory } from '#lib/gallery/queries/memory-pages.query.ts';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { memoryFacts } from '#lib/managers/memory-facts.svelte.ts';
+import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+import { undoManager } from '#lib/managers/undo-manager.svelte.ts';
+import { userPreferencesManager } from '#lib/managers/user-preferences-manager.svelte.ts';
+import { queryClient } from '#lib/queries/client.ts';
+import { searchMemoriesQuery, updateCachedMemories, type MemoryFilters } from '#lib/queries/memory.query.ts';
+import { QueryKeys } from '#lib/queries/query-keys.ts';
+import { Route } from '#lib/route.ts';
+import { memoryLaneTitle } from '#lib/utils.ts';
+import { handleError } from '#lib/utils/handle-error.ts';
+import { cardOfMemory, cardsByFacts, memoriesPageSearch, type MemoryCard } from '#lib/utils/memory-cards.ts';
+import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+import { UNDO_TOAST_MS, toastUndoable, undone } from '#lib/utils/undoable.ts';
 import {
-  type AssetResponseDto,
   BulkIdErrorReason,
   MemorySearchOrder,
   MemoryType,
   addMemoryAssets,
   createMemory,
   deleteMemory,
-  type BulkIdResponseDto,
-  type MemoryResponseDto,
   getMemory,
+  memoriesStatistics,
   removeMemoryAssets,
   searchMemories,
   updateMemory,
-  memoriesStatistics,
+  type AssetResponseDto,
+  type BulkIdResponseDto,
+  type MemoryResponseDto,
 } from '@immich/sdk';
 import { toastManager } from '@immich/ui';
 import { isEqual, omitBy } from 'lodash-es';
@@ -21,32 +38,17 @@ import { t } from 'svelte-i18n';
 import { SvelteMap } from 'svelte/reactivity';
 import { fromStore, get } from 'svelte/store';
 import { goto } from '$app/navigation';
-import { page } from '$app/state';
-import { QueryParameter } from '$lib/constants';
-import { authManager } from '$lib/managers/auth-manager.svelte';
-import { eventManager } from '$lib/managers/event-manager.svelte';
-import { memoryFacts } from '$lib/managers/memory-facts.svelte';
-import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-import { undoManager } from '$lib/managers/undo-manager.svelte';
-import { userPreferencesManager } from '$lib/managers/user-preferences-manager.svelte';
-import { Route } from '$lib/route';
-import { memoryLaneTitle } from '$lib/utils';
-import { handleError } from '$lib/utils/handle-error';
-import { cardOfMemory, cardsByFacts, memoriesPageSearch, type MemoryCard } from '$lib/utils/memory-cards';
-import { toTimelineAsset } from '$lib/utils/timeline-util';
-import { toastUndoable, UNDO_TOAST_MS, undone } from '$lib/utils/undoable';
-
-type MemoriesSearchDto = Parameters<typeof searchMemories>[0];
+import { navigating, page } from '$app/state';
 
 /** Local Omarchy layer: a memory taken off the page, as it was, with the memory that came after it (its place). */
 type Kept = { memory: MemoryResponseDto; before?: string };
 
 /**
- * Local Omarchy layer: what Remove memory took off the page, or Remove photo emptied (DESIGN.md, Memories: the film's
- * ⋮). Gallery deletes it only once its toast has had its time, or at once when the page goes away, so the toast's
- * Undo puts each memory back exactly as it was (its id, and with it Curator's story and songs, which go by the id);
- * an Undo after that makes each again from what it held (a new id).
- */
+Local Omarchy layer: what Remove memory took off the page, or Remove photo emptied (DESIGN.md, Memories: the film's
+⋮). Gallery deletes it only once its toast has had its time, or at once when the page goes away, so the toast's
+Undo puts each memory back exactly as it was (its id, and with it Curator's story and songs, which go by the id);
+an Undo after that makes each again from what it held (a new id).
+*/
 type Removal = {
   kept: Kept[];
   timer?: ReturnType<typeof setTimeout>;
@@ -78,7 +80,7 @@ type AdjacentMemory = {
 /** Everything the memory viewer renders, for the position currently in the url. */
 export type MemoryState = {
   /** Local Omarchy layer: the url's memory, holding the photos of every memory on its card (utils/memory-cards) when
-   * several read the same, so the film plays them as one */
+  several read the same, so the film plays them as one */
   memory: MemoryResponseDto;
   /** Local Omarchy layer: the card the url's memory is shown on, with the memories it holds */
   card: MemoryCard;
@@ -94,7 +96,7 @@ export type MemoryState = {
 
 class MemoryManager {
   #loading = $state<Promise<void>>();
-  #filters = $state<MemoriesSearchDto>({ size: 250, order: MemorySearchOrder.Desc });
+  #filters = $state<MemoryFilters>({ size: 250, order: MemorySearchOrder.Desc });
   #hasNextPage: boolean = true;
   #page: number = 1;
   #total: number | undefined = $state();
@@ -103,67 +105,6 @@ class MemoryManager {
   // loaded meanwhile leaves out
   #removals = new Set<Removal>();
   #held = new Set<string>();
-
-  constructor() {
-    eventManager.on({
-      // a removal still held is let go, its memories left in Gallery: signed out, nothing can delete them any more
-      AuthLogout: () => {
-        this.#letGo();
-        this.clearCache();
-      },
-      AuthUserLoaded: () => this.initialize(),
-    });
-
-    // loaded event might have already happened
-    if (authManager.authenticated) {
-      void this.initialize();
-    }
-
-    this.scheduleHourlyRefresh();
-
-    // Local Omarchy layer: a page going away (closed, reloaded, put in the background on a phone) deletes at once what
-    // its toasts still hold, the requests sent as it goes (keepalive), so a memory removed is never left in Gallery
-    if (typeof window !== 'undefined') {
-      window.addEventListener('pagehide', () => this.#commitAll());
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'hidden') {
-          this.#commitAll();
-        }
-      });
-    }
-  }
-
-  get filters() {
-    return this.#filters;
-  }
-
-  setFilters(filters: MemoriesSearchDto) {
-    filters = omitBy(filters, (item) => item === undefined);
-    if (!isEqual(this.#filters, filters)) {
-      this.#filters = filters;
-      this.clearCache();
-      void this.loadNextPage();
-    }
-  }
-
-  refresh() {
-    return this.initialize();
-  }
-
-  async refreshMemory(id: string) {
-    const updated = await getMemory({ id });
-    this.memories = this.memories.map((memory) => (memory.id === id ? updated : memory));
-    memoryFacts.refresh(id);
-    return updated;
-  }
-
-  applyPreferences() {
-    // Local Omarchy layer: the Memories page's search, as its settings in this browser have it (utils/memory-cards);
-    // Room asks for every memory whatever they say
-    this.setFilters(memoriesPageSearch(userPreferencesManager.memories));
-
-    return this.refresh();
-  }
 
   memories = $state<MemoryResponseDto[]>([]);
 
@@ -185,43 +126,156 @@ class MemoryManager {
   // Remove memory, Remove photo).
   cards = $derived(cardsByFacts(this.memories));
 
-  /** Local Omarchy layer: the card a memory is shown on (by any of its memories' ids). */
-  cardOf(memoryId: string): MemoryCard | undefined {
-    return cardOfMemory(this.cards, memoryId);
-  }
+  current = $derived(this.getCurrent(this.memories));
 
   #lookup = $derived.by(() => {
     const lookup = new SvelteMap<string, { memoryIndex: number; assetIndexes: Map<string, number> }>();
 
     for (const [memoryIndex, memory] of this.memories.entries()) {
-      const assetIndexes = new Map(memory.assets.map((asset, assetIndex) => [asset.id, assetIndex] as const));
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt on every memories change
+      const assetIndexes = new Map<string, number>();
+      for (const [assetIndex, asset] of memory.assets.entries()) {
+        assetIndexes.set(asset.id, assetIndex);
+      }
       lookup.set(memory.id, { memoryIndex, assetIndexes });
     }
 
     return lookup;
   });
 
-  current = $derived.by((): MemoryState | undefined => {
+  constructor() {
+    eventManager.on({
+      // a removal still held is let go, its memories left in Gallery: signed out, nothing can delete them any more
+      AuthLogout: () => {
+        this.#letGo();
+        this.clearCache();
+      },
+      AuthUserLoaded: () => this.initialize(),
+    });
+
+    // loaded event might have already happened
+    if (authManager.authenticated) {
+      void this.initialize();
+    }
+
+    this.#scheduleHourlyRefresh();
+
+    // Local Omarchy layer: a page going away (closed, reloaded, put in the background on a phone) deletes at once what
+    // its toasts still hold, the requests sent as it goes (keepalive), so a memory removed is never left in Gallery
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => this.#commitAll());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          this.#commitAll();
+        }
+      });
+    }
+  }
+
+  get filters() {
+    return this.#filters;
+  }
+
+  setFilters(filters: MemoryFilters) {
+    filters = omitBy(filters, (item) => item === undefined);
+    if (!isEqual(this.#filters, filters)) {
+      this.#filters = filters;
+      this.clearCache();
+      if (authManager.authenticated) {
+        void this.loadNextPage();
+      }
+    }
+  }
+
+  refresh() {
+    return this.initialize();
+  }
+
+  async refreshMemory(id: string) {
+    const updated = await getMemory({ id });
+    this.memories = this.memories.map((memory) => (memory.id === id ? updated : memory));
+    updateCachedMemories((memories) => memories.map((memory) => (memory.id === id ? updated : memory)));
+    memoryFacts.refresh(id);
+    return updated;
+  }
+
+  applyPreferences() {
+    // Local Omarchy layer: the Memories page's search, as its settings in this browser have it (utils/memory-cards);
+    // Room asks for every memory whatever they say
+    this.setFilters(memoriesPageSearch(userPreferencesManager.memories));
+
+    return this.refresh();
+  }
+
+  isHeld(id: string) {
+    return this.#held.has(id);
+  }
+
+  /** Local Omarchy layer: the card a memory is shown on (by any of its memories' ids). */
+  cardOf(memoryId: string, memories?: MemoryResponseDto[]): MemoryCard | undefined {
+    const cards = memories && memories !== this.memories ? cardsByFacts(memories) : this.cards;
+    return cardOfMemory(cards, memoryId);
+  }
+
+  async loadMemories() {
+    const pages = await loadMemoryPages(this.#filters);
+    const loaded = pages.filter(({ id }) => !this.#held.has(id));
+    this.memories = loaded;
+    return loaded;
+  }
+
+  /** Fetch a memory that is not part of the loaded list, i.e. when opening a link to an older one. */
+  async loadMemory(id: string) {
+    if (this.#held.has(id)) {
+      return;
+    }
+
+    const existing = this.#getMemory(id);
+    if (existing) {
+      return existing;
+    }
+
+    const memories = await this.loadMemories();
+    const memory = memories.find((item) => item.id === id);
+    if (memory) {
+      return memory;
+    }
+
+    const [loaded] = await queryClient.query(searchMemoriesQuery({ id })).catch(() => []);
+    if (!loaded) {
+      return;
+    }
+
+    const placed = await placeLoadedMemory(this.#filters, loaded);
+    // memories are ordered by date, descending
+    if (!this.#lookup.has(placed.id)) {
+      const index = this.memories.findIndex(({ memoryAt }) => memoryAt < placed.memoryAt);
+      this.memories.splice(index === -1 ? this.memories.length : index, 0, placed);
+    }
+    return placed;
+  }
+
+  getCurrent(memories: MemoryResponseDto[] = this.memories): MemoryState | undefined {
     const { memoryId, assetId } = this.#url;
     if (memoryId === undefined || assetId === undefined) {
       return;
     }
 
-    const location = this.#lookup.get(memoryId);
-    if (!location) {
+    const visible = this.#held.size > 0 ? memories.filter(({ id }) => !this.#held.has(id)) : memories;
+    const own = visible.find(({ id }) => id === memoryId);
+    if (!own) {
       return;
     }
 
     // Local Omarchy layer: the url's memory on its card, which may hold others that read the same: the film plays
     // their photos as one, and steps to the cards next to it
-    const cards = this.cards;
+    const cards = visible === this.memories ? this.cards : cardsByFacts(visible);
     const cardIndex = cards.findIndex(({ members }) => members.some(({ id }) => id === memoryId));
     const card = cards[cardIndex];
     if (!card) {
       return;
     }
 
-    const own = this.memories[location.memoryIndex];
     const memory = card.members.length > 1 ? { ...own, assets: card.assets, isSaved: card.isSaved } : own;
     const assetIndex = memory.assets.findIndex(({ id }) => id === assetId);
     if (assetIndex === -1) {
@@ -248,7 +302,7 @@ class MemoryManager {
           : this.#toHref(nextCard?.lead, nextCard?.assets[0]),
       getAssetHref: (assetId: string) => this.#toHref(memory, { id: assetId }),
     };
-  });
+  }
 
   #toHref(memory: { id: string } | undefined, asset: { id: string } | undefined) {
     return memory && asset
@@ -272,12 +326,16 @@ class MemoryManager {
 
   // the memory holding an asset, checking the given memory first, then the ones next to it. Local Omarchy layer: by
   // cards, so a photo of another memory on the same card is the given memory's own (its film plays it)
-  getMemoryWithAsset(assetId: string, memoryId: string) {
-    if (!this.#lookup.has(memoryId)) {
-      return;
-    }
+  getMemoryWithAsset(
+    memoriesOrAssetId: MemoryResponseDto[] | string,
+    assetIdOrMemoryId: string,
+    maybeMemoryId?: string,
+  ) {
+    const memories = Array.isArray(memoriesOrAssetId) ? memoriesOrAssetId : this.memories;
+    const assetId = Array.isArray(memoriesOrAssetId) ? assetIdOrMemoryId : memoriesOrAssetId;
+    const memoryId = Array.isArray(memoriesOrAssetId) ? maybeMemoryId! : assetIdOrMemoryId;
 
-    const cards = this.cards;
+    const cards = memories === this.memories ? this.cards : cardsByFacts(memories);
     const index = cards.findIndex(({ members }) => members.some(({ id }) => id === memoryId));
     if (index === -1) {
       return;
@@ -285,7 +343,7 @@ class MemoryManager {
 
     const holds = (card: MemoryCard | undefined) => !!card?.assets.some(({ id }) => id === assetId);
     if (holds(cards[index])) {
-      return this.#getMemory(memoryId);
+      return memories.find(({ id }) => id === memoryId);
     }
     return [cards[index - 1], cards[index + 1]].find((card) => holds(card))?.lead;
   }
@@ -295,40 +353,26 @@ class MemoryManager {
     return location ? this.memories[location.memoryIndex] : undefined;
   }
 
-  /** Fetch a memory that is not part of the loaded pages, i.e. when opening a link to an older one. */
-  async loadMemory(id: string) {
-    const memory = this.#getMemory(id);
-    if (memory || this.#held.has(id)) {
-      return memory;
-    }
+  async hideAssets(currentOrIds: MemoryState | undefined | string[], maybeIds?: string[]) {
+    const current = Array.isArray(currentOrIds) ? this.current : currentOrIds;
+    const ids = Array.isArray(currentOrIds) ? currentOrIds : (maybeIds ?? []);
 
-    const [loaded] = await searchMemories({ id }).catch(() => []);
-    if (!loaded) {
-      return;
-    }
-
-    // memories are ordered by date, descending
-    const index = this.memories.findIndex(({ memoryAt }) => memoryAt < loaded.memoryAt);
-    this.memories.splice(index === -1 ? this.memories.length : index, 0, loaded);
-
-    return loaded;
-  }
-
-  async hideAssets(ids: string[]) {
-    if (this.current && ids.includes(this.current.asset.id)) {
-      await this.#leaveCurrentAsset();
+    if (current && ids.includes(current.asset.id)) {
+      await this.#leave(current);
     }
 
     const idSet = new Set<string>(ids);
-    for (const memory of this.memories) {
-      memory.assets = memory.assets.filter((asset) => !idSet.has(asset.id));
-    }
-    // if we removed all assets from a memory, then lets remove those memories (we don't show memories with 0 assets)
-    this.memories = this.memories.filter((memory) => memory.assets.length > 0);
+    const filter = (memories: MemoryResponseDto[]) =>
+      memories
+        .map((memory) => ({ ...memory, assets: memory.assets.filter((asset) => !idSet.has(asset.id)) }))
+        .filter((memory) => memory.assets.length > 0);
+
+    this.memories = filter(this.memories);
+    updateCachedMemories(filter);
   }
 
   /** Local Omarchy layer: whether the account may remove the card's memories (with `assetId`, that photo from them):
-   * Gallery lets only a memory's owner change it, and the lane also shows memories others share with them. */
+  Gallery lets only a memory's owner change it, and the lane also shows memories others share with them. */
   removable(card: MemoryCard, assetId?: string) {
     return card.members.some(
       (memory) => this.#mine(memory) && (assetId === undefined || memory.assets.some(({ id }) => id === assetId)),
@@ -339,8 +383,9 @@ class MemoryManager {
   // plays them as one. From a memory with other photos it is taken out at once, and the Undo (its toast's, the bar's,
   // Ctrl+Z) adds it back in its place; a memory it was the last photo of goes as Remove memory's do, held until the
   // toast has gone. `title` names the memory in the toast and the bar's history.
-  async deleteCurrentAsset(title?: string) {
-    const current = this.current;
+  async deleteCurrentAsset(currentOrTitle?: MemoryState | string, maybeTitle?: string) {
+    const current = typeof currentOrTitle === 'object' ? currentOrTitle : this.current;
+    const title = typeof currentOrTitle === 'string' ? currentOrTitle : maybeTitle;
     if (!current) {
       return;
     }
@@ -354,10 +399,11 @@ class MemoryManager {
     if (holders.length === 0) {
       return;
     }
-    await this.#leaveCurrentAsset();
+    await this.#leave(current);
     const left = this.#here();
 
     const taken: Taken[] = [];
+    const emptied = holders.filter(({ assets }) => assets.length === 1);
     let failure: unknown;
     for (const memory of holders) {
       if (memory.assets.length === 1) {
@@ -371,13 +417,18 @@ class MemoryManager {
         if (no) {
           throw no;
         }
-        memory.assets = memory.assets.filter(({ id }) => id !== assetId);
+        const remaining = memory.assets.filter(({ id }) => id !== assetId);
+        memory.assets = remaining;
+        updateCachedMemories((memories) =>
+          memories.map((item) =>
+            item.id === memory.id ? { ...item, assets: item.assets.filter(({ id }) => id !== assetId) } : item,
+          ),
+        );
         taken.push({ memoryId: memory.id, asset, before });
       } catch (error) {
         failure = error;
       }
     }
-    const emptied = holders.filter(({ assets }) => assets.length === 1);
     const removal = emptied.length > 0 ? this.#hold(emptied) : undefined;
     if (failure !== undefined) {
       handleError(failure, translate('errors.unable_to_remove_photo_from_memory'));
@@ -417,8 +468,9 @@ class MemoryManager {
   // account's own). They leave the page at once and Gallery deletes them once the toast has gone (Removal); the Undo
   // (its toast's, the bar's, Ctrl+Z) puts them back, and the film goes back to the photo it was on while nothing has
   // moved since. `title` names the memory in the toast and the bar's history.
-  async deleteCurrentMemory(title?: string) {
-    const current = this.current;
+  async deleteCurrentMemory(currentOrTitle?: MemoryState | string, maybeTitle?: string) {
+    const current = typeof currentOrTitle === 'object' ? currentOrTitle : this.current;
+    const title = typeof currentOrTitle === 'string' ? currentOrTitle : maybeTitle;
     if (!current) {
       return;
     }
@@ -448,29 +500,40 @@ class MemoryManager {
   }
 
   // Local Omarchy layer: the heart keeps, or lets go of, every memory on the card
-  async toggleCurrentMemorySaved() {
-    const current = this.current;
+  async toggleSaved(current: MemoryState | undefined = this.current) {
     if (!current) {
       return;
     }
 
     const isSaved = !current.card.isSaved;
     const members = current.card.members;
+    const memberIds = new Set(members.map(({ id }) => id));
     await Promise.all(members.map(({ id }) => updateMemory({ id, memoryUpdateDto: { isSaved } })));
     for (const member of members) {
       member.isSaved = isSaved;
     }
+    updateCachedMemories((memories) => memories.map((item) => (memberIds.has(item.id) ? { ...item, isSaved } : item)));
+    void queryClient.invalidateQueries({
+      queryKey: QueryKeys.memories(),
+      predicate: ({ queryKey }) =>
+        queryKey.some((part) => typeof part === 'object' && part !== null && 'isSaved' in part),
+      refetchType: 'none',
+    });
     toastManager.primary(get(t)(isSaved ? 'added_to_favorites' : 'removed_from_favorites'));
   }
 
+  toggleCurrentMemorySaved() {
+    return this.toggleSaved(this.current);
+  }
+
   // navigate away before removing something, so the url never points at a deleted position
-  #leaveCurrentAsset() {
-    const { nextHref, previousHref } = this.current ?? {};
-    return this.#goto(nextHref ?? previousHref ?? this.memoriesHref);
+  async #leave({ nextHref, previousHref }: MemoryState) {
+    await this.#goto(nextHref ?? previousHref ?? this.memoriesHref);
+    await navigating.complete;
   }
 
   #goto(href: string) {
-    return goto(href, { replaceState: true, noScroll: true, keepFocus: true });
+    return goto(href, { replace: true, reset: false });
   }
 
   // ---- Local Omarchy layer: removals held from Gallery while their toast offers Undo (Removal) ----
@@ -493,7 +556,14 @@ class MemoryManager {
         kept.push({ memory: $state.snapshot(memory) as MemoryResponseDto, before: this.memories[index + 1]?.id });
       }
     }
+    // fallback if called from query-cached memories not yet in this.memories
+    for (const memory of memories) {
+      if (kept.every((item) => item.memory.id !== memory.id)) {
+        kept.push({ memory: $state.snapshot(memory) as MemoryResponseDto });
+      }
+    }
     this.memories = this.memories.filter(({ id }) => !ids.has(id));
+    updateCachedMemories((list) => list.filter(({ id }) => !ids.has(id)));
     for (const id of ids) {
       this.#held.add(id);
     }
@@ -549,6 +619,9 @@ class MemoryManager {
         left.push(item);
       }
     }
+    if (deleted.size > 0) {
+      void queryClient.invalidateQueries({ queryKey: QueryKeys.memoryStatistics() });
+    }
     if (left.length > 0) {
       // still in Gallery: back on the page, and said
       this.#putBack(left);
@@ -558,10 +631,10 @@ class MemoryManager {
   }
 
   /**
-   * Puts a removal's memories back: as they were while Gallery still holds them; once deleted, each is made again from
-   * what it held (its kind, its rule's data, its dates, its heart and its photos, under a new id). Resolves with how
-   * many photos Gallery did not take back in.
-   */
+  Puts a removal's memories back: as they were while Gallery still holds them; once deleted, each is made again from
+  what it held (its kind, its rule's data, its dates, its heart and its photos, under a new id). Resolves with how
+  many photos Gallery did not take back in.
+  */
   async #undoRemoval(removal: Removal): Promise<number> {
     if (!removal.deletion) {
       clearTimeout(removal.timer);
@@ -597,36 +670,48 @@ class MemoryManager {
 
   /** Memories back in the list where they were: before the memory that came after each, else by date. */
   #putBack(items: Kept[]) {
-    const memories = [...this.memories];
-    for (const { memory, before } of [...items].reverse()) {
-      this.#held.delete(memory.id);
-      if (memories.some(({ id }) => id === memory.id)) {
-        continue;
+    const insertInto = (list: MemoryResponseDto[]) => {
+      const memories = [...list];
+      for (const { memory, before } of [...items].reverse()) {
+        this.#held.delete(memory.id);
+        if (memories.some(({ id }) => id === memory.id)) {
+          continue;
+        }
+        let index = before ? memories.findIndex(({ id }) => id === before) : -1;
+        if (index === -1) {
+          // memories are ordered by date, descending
+          index = memories.findIndex(({ memoryAt }) => memoryAt < memory.memoryAt);
+        }
+        memories.splice(index === -1 ? memories.length : index, 0, memory);
       }
-      let index = before ? memories.findIndex(({ id }) => id === before) : -1;
-      if (index === -1) {
-        // memories are ordered by date, descending
-        index = memories.findIndex(({ memoryAt }) => memoryAt < memory.memoryAt);
-      }
-      memories.splice(index === -1 ? memories.length : index, 0, memory);
-    }
-    this.memories = memories;
+      return memories;
+    };
+
+    this.memories = insertInto(this.memories);
+    updateCachedMemories(insertInto);
   }
 
   /** A photo back in a memory where it was: before the photo that came after it, else by when it was taken. */
   #putPhotoBack({ memoryId, asset, before }: Taken) {
+    const insertPhoto = (memory: MemoryResponseDto) => {
+      if (memory.assets.some(({ id }) => id === asset.id)) {
+        return memory;
+      }
+      const assets = [...memory.assets];
+      let index = before ? assets.findIndex(({ id }) => id === before) : -1;
+      if (index === -1) {
+        // Gallery orders a memory's photos by when they were taken
+        index = assets.findIndex(({ localDateTime }) => localDateTime > asset.localDateTime);
+      }
+      assets.splice(index === -1 ? assets.length : index, 0, asset);
+      return { ...memory, assets };
+    };
+
     const memory = this.#getMemory(memoryId);
-    if (!memory || memory.assets.some(({ id }) => id === asset.id)) {
-      return;
+    if (memory) {
+      memory.assets = insertPhoto(memory).assets;
     }
-    const assets = [...memory.assets];
-    let index = before ? assets.findIndex(({ id }) => id === before) : -1;
-    if (index === -1) {
-      // Gallery orders a memory's photos by when they were taken
-      index = assets.findIndex(({ localDateTime }) => localDateTime > asset.localDateTime);
-    }
-    assets.splice(index === -1 ? assets.length : index, 0, asset);
-    memory.assets = assets;
+    updateCachedMemories((memories) => memories.map((item) => (item.id === memoryId ? insertPhoto(item) : item)));
   }
 
   /** After an Undo, the film goes back to the photo it was on, while the page is where the removal left it. */
@@ -709,7 +794,7 @@ class MemoryManager {
     this.#loading = undefined;
   }
 
-  private scheduleHourlyRefresh() {
+  #scheduleHourlyRefresh() {
     const now = DateTime.utc();
     let nextEvent = now.set({ minute: 0, second: 5 });
 
@@ -717,26 +802,12 @@ class MemoryManager {
       nextEvent = nextEvent.plus({ hours: 1 });
     }
 
-    const initialDelay = nextEvent.diff(now).as('milliseconds');
+    const refresh = () => void queryClient.invalidateQueries({ queryKey: QueryKeys.memories() });
 
     setTimeout(() => {
-      if (this.#page <= 2) {
-        this.clearCache();
-        this.loadNextPage();
-      }
-
-      // Schedule subsequent events hourly
-      setInterval(
-        () => {
-          if (this.#page > 2) {
-            return;
-          }
-          this.clearCache();
-          this.loadNextPage();
-        },
-        60 * 60 * 1000,
-      );
-    }, initialDelay);
+      refresh();
+      setInterval(refresh, 60 * 60 * 1000);
+    }, nextEvent.diff(now).as('milliseconds'));
   }
 }
 

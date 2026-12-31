@@ -1,20 +1,18 @@
-/* eslint-disable unicorn/prefer-https -- Kioku's own page is http on this computer's own names, which this rule takes for
-   a public host */
-import { AssetVisibility } from '@immich/sdk';
-import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/svelte';
-import { tick } from 'svelte';
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import MoveToActions from '$lib/gallery/moves/MoveToActions.svelte';
-import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-import { timelineAssetFactory } from '@test-data/factories/asset-factory';
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
+import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+import { timelineAssetFactory } from '#test/kioku/factories/asset-factory.ts';
 import {
   cleanupLibrary,
   libraryContextFile,
   mainLibrary,
   secondLibrary,
   serving,
-} from '@test-data/factories/library-context-factory';
+} from '#test/kioku/factories/library-context-factory.ts';
+import { AssetVisibility } from '@immich/sdk';
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
 
 // Local Omarchy layer: Move to a vault… in the photo menus, through MoveToActions, the one line each menu registers.
 
@@ -24,8 +22,8 @@ const mocks = vi.hoisted(() => ({
   authManager: { authenticated: true, isSharedLink: false, user: { id: 'owner-id', isAdmin: true } },
   openMoveToVault: vi.fn(),
 }));
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mocks.authManager }));
-vi.mock('$lib/gallery/vaults/move/open', () => ({ openMoveToVault: mocks.openMoveToVault }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.authManager }));
+vi.mock('#lib/gallery/vaults/move/open.ts', () => ({ openMoveToVault: mocks.openMoveToVault }));
 
 let agent: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {

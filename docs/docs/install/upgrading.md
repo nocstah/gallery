@@ -26,11 +26,11 @@ docker image prune
 [breaking]: https://github.com/open-noodle/gallery/releases?q=label%3Abreaking&expanded=true
 [releases]: https://github.com/open-noodle/gallery/releases
 
-## Versioning Policy
+## Versioning policy
 
 Gallery follows [semantic versioning][semver], which tags releases in the format `<major>.<minor>.<patch>`.
 We intend for breaking changes, including those to the API or deployment, to be limited to major version releases.
-You can configure your Docker image to point to the current major version by using a metatag, such as `:v3`. These metatags do not follow release candidates.
+You can configure your Docker image to point to the current major version by using a metatag, such as `:v4`. These metatags do not follow release candidates.
 
 The mobile app is typically compatible with the current and prior major version. However, the server is only compatible with the matching major version.
 Thus, we recommend upgrading all mobile clients before upgrading the server to ensure compatibility.
@@ -43,6 +43,12 @@ Downgrading is not supported in general: an earlier release does not know the da
 ## Rolling back to an earlier release
 
 An earlier Gallery release refuses to start on a database that has Gallery migrations it does not ship. Undo those migrations first, with the release you are leaving, which is the one that knows how to undo them. Each step moves its data back to where the earlier release keeps it, so nothing the earlier release can show is lost. Data for features the earlier release does not have goes with the step that undoes them: going back to a 5.7 release drops favorites set by anyone other than the asset's owner, and the record of who added each face. The procedure was tested going back to `v5.8.0-rc.1` and upgrading again; going back to 5.7 was not tested.
+
+Three older Gallery migrations do not move their data back, so going back to a release from before one of them loses that data:
+
+- `1778000000000-MoveClassificationToConfig`: the classification categories. Undoing it recreates the old classification tables empty and removes the categories from the settings.
+- `1777000000000-AdminScopedClassification`: the owner and tag of each classification category, which come back empty.
+- `1775100000000-DropSpacePersonThumbnailPath`: the thumbnail of each space person, whose path comes back empty.
 
 1. Back up your database.
 2. Stop the stack with `docker compose down`, and keep the current image in your compose file for now.
@@ -66,6 +72,17 @@ An earlier Gallery release refuses to start on a database that has Gallery migra
    ```
 
    This command does not go through the image's start script, so it does not read `*_FILE` secrets. If your compose file passes the database password or URL that way, add `-e DB_PASSWORD=<password>` (or `-e DB_URL=<url>`) to the `run` command.
+
+   The command undoes the most recently applied migration, which is not always the one with the newest name. Before moving on, check that every name the list shows is one the earlier release ships, not only the newest.
+
+   `1790900000000-SplitSharedPersonGroups` is the exception. It splits people that several users share one per user, and while any are split it can only be undone after every Gallery migration applied after it; the command refuses otherwise. If the list still shows it, the earlier release does not ship it, and this query returns a number above 0, delete only its record instead:
+
+   ```bash
+   docker compose exec database psql -U postgres -d immich -c 'SELECT count(*) FROM "person_group_split";'
+   docker compose exec database psql -U postgres -d immich -c "DELETE FROM \"gallery_migrations\" WHERE \"name\" = '1790900000000-SplitSharedPersonGroups';"
+   ```
+
+   The earlier release works with the split people. To run `revert-to-immich.sql` later, upgrade to this release again first: the earlier release's copy of the script does not put shared people back together.
 
 6. Releases before the separate `gallery_migrations` table (all of 5.7 and the 5.8 release candidates) look for their migration records in `kysely_migrations`. For those, copy the records back:
 

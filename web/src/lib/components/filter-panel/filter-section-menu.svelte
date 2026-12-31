@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { clickOutside } from '$lib/actions/click-outside';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
+  import { clickOutside } from '#lib/actions/click-outside.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
   import { Icon } from '@immich/ui';
   import { mdiCheck, mdiCog } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -54,7 +54,7 @@
   clicks inside the node, which is why a second cog click closes via the button's own handler below
   and there is no double-handling to guard against.
 -->
-<div class="relative" use:clickOutside={{ onOutclick: () => (open = false), onEscape: closeAndRefocus }}>
+<div class="relative" {@attach clickOutside({ onOutclick: () => (open = false), onEscape: closeAndRefocus })}>
   <button
     type="button"
     bind:this={trigger}

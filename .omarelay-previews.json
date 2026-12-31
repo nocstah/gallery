@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "key": "web",
+      "name": "Kioku (dev)",
+      "url": "http://kioku-dev.localhost:2284/"
+    },
+    {
+      "key": "live",
+      "name": "Kioku (live)",
+      "url": "http://kioku.localhost:2283/"
+    },
+    {
+      "key": "icloud",
+      "name": "Kioku (iCloud)",
+      "url": "http://kioku-icloud.localhost:2286/"
+    }
+  ]
+}

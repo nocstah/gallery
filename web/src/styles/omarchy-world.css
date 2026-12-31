@@ -88,6 +88,9 @@
   /* the bar's own heading (the month in view, a page's name): the title role, a label rather than a headline */
   --ws-text-bar: 1.25rem;
   --ws-text-title: 1.25rem;
+  /* unified sidebar rhythm: shared by primary nav items, pinned albums, spaces, libraries, and folder/album trees */
+  --ws-nav-row-h: 2.375rem;
+  --ws-nav-row-gap: 0.125rem;
   --ws-text-heading: 1.125rem;
   --ws-text-body: 1rem;
   --ws-text-ui: 0.875rem;
@@ -332,8 +335,14 @@ div:has(> [data-testid='admin-page-header']) {
   box-shadow: inset 0 1px 0 var(--ws-hairline);
 }
 #sidebar a[class~='rounded-e-full'] {
+  min-height: var(--ws-nav-row-h);
   border-radius: var(--ws-radius);
   font-weight: 500;
+}
+@media (pointer: coarse) {
+  :root {
+    --ws-nav-row-h: 2.75rem;
+  }
 }
 #sidebar a[class~='rounded-e-full'][data-active='true'] {
   background-color: var(--immich-ui-dark);
@@ -383,11 +392,295 @@ div:has(> [data-testid='admin-page-header']) {
 [data-thumbnail-focus-container]:focus-visible::after {
   box-shadow: inset 0 0 0 var(--ws-border) var(--ws-accent);
 }
+/* Gallery's hover lift (lib/gallery/motion/motion.css) raises the photo you point at over its neighbours. Kioku lifts
+   it by its size (utils/tile-lift.ts): a small photo grows until it can be made out (the owner, 2026-11-17: "it should
+   then hover a lot bigger so you can see what the photo is"), a large one by about Gallery's tenth, always where it
+   stays on screen. The photo's layer (ws-tile-media) moves and grows by a transform alone (--ws-lift-x/-y, --ws-lift-s),
+   which the compositor runs: grown by its box, every frame of the zoom laid the tile out and painted the photo and its
+   shadow again, and it stuttered (the owner, 2026-11-18: "it doesn't zoom smoothly"). The frame's border (::after) and
+   the raised card's shadow (::before, drawn once and faded in) take the same transform, their widths divided by the
+   scale so they land at their own. The frame and its controls keep their place: the check sits where the tile is, and
+   the pointer goes through the lifted photo to the photos beneath, which lift in turn, a loupe over the grid.
+   While a photo is lifted or settling back, the frame lets it out: its clip-path and overflow step aside (the frame is a
+   layout container, so its overflow would clip that absolute layer), the photo's layer rounds its own corners, and the
+   photo's place in the grid is raised over its neighbours (the frame being a stacking context of its own) */
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling]) {
+  overflow: visible;
+  clip-path: none;
+}
+/* Gallery's scale and raised shadow on the tile's whole layer give way to the photo's own */
+[data-thumbnail-focus-container]:not([data-selected]):hover > div {
+  scale: none;
+  box-shadow: none;
+}
+[data-thumbnail-focus-container] .ws-tile-media,
+[data-thumbnail-focus-container]::after {
+  transform-origin: 0 0;
+}
+[data-thumbnail-focus-container] .ws-tile-media {
+  transition:
+    translate 400ms var(--ease-settle),
+    scale 400ms var(--ease-settle);
+}
+[data-thumbnail-focus-container]::after {
+  transition:
+    box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 400ms var(--ease-settle),
+    scale 400ms var(--ease-settle);
+}
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover .ws-tile-media {
+  transition-duration: 600ms;
+}
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::after {
+  transition-duration: 140ms, 600ms, 600ms;
+}
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling])
+  .ws-tile-media {
+  border-radius: calc(var(--tile-radius, var(--ws-radius)) / var(--ws-lift-s, 1));
+  overflow: clip;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover .ws-tile-media,
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::after {
+    translate: var(--ws-lift-x, 0px) var(--ws-lift-y, 0px);
+    scale: var(--ws-lift-s, 1);
+  }
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::after {
+    border-radius: calc(var(--tile-radius, var(--ws-radius)) / var(--ws-lift-s, 1));
+    box-shadow: inset 0 0 0 calc(var(--ws-border) / var(--ws-lift-s, 1)) var(--ws-accent);
+  }
+  [data-thumbnail-focus-container][data-ws-lift-active][data-stack-member]:not([data-selected]):hover::after {
+    box-shadow:
+      inset 0 0 0 calc(4px / var(--ws-lift-s, 1)) var(--ws-accent),
+      inset 0 0 0 calc(5px / var(--ws-lift-s, 1)) rgb(0 0 0 / 0.35);
+  }
+  /* Gallery's raised card, under the photo: drawn at the lifted size once, then only moved, grown and faded */
+  [data-thumbnail-focus-container]::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    height: 100%;
+    transform-origin: 0 0;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity 400ms var(--ease-settle),
+      translate 400ms var(--ease-settle),
+      scale 400ms var(--ease-settle);
+  }
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(
+      :hover,
+      [data-motion-settling]
+    )::before {
+    border-radius: calc(var(--tile-radius, var(--ws-radius)) / var(--ws-lift-s, 1));
+    box-shadow:
+      0 0 0 calc(1px / var(--ws-lift-s, 1)) rgb(255 255 255 / 0.18),
+      0 calc(3px / var(--ws-lift-s, 1)) calc(6px / var(--ws-lift-s, 1)) rgb(0 0 0 / 0.5),
+      0 calc(12px / var(--ws-lift-s, 1)) calc(24px / var(--ws-lift-s, 1)) calc(-2px / var(--ws-lift-s, 1))
+        rgb(0 0 0 / 0.55),
+      0 calc(32px / var(--ws-lift-s, 1)) calc(64px / var(--ws-lift-s, 1)) calc(-6px / var(--ws-lift-s, 1))
+        rgb(0 0 0 / 0.85);
+  }
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover::before {
+    translate: var(--ws-lift-x, 0px) var(--ws-lift-y, 0px);
+    scale: var(--ws-lift-s, 1);
+    opacity: 1;
+    transition-duration: var(--motion-base), 600ms, 600ms;
+  }
+  /* The hover link (a middle click opens the photo in a new tab) lives on the photo's layer but keeps the tile's place:
+     moved and scaled back by as much as the photo moves and grows */
+  [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover .ws-tile-media > a {
+    translate: calc(-1 * var(--ws-lift-x, 0px) / var(--ws-lift-s, 1))
+      calc(-1 * var(--ws-lift-y, 0px) / var(--ws-lift-s, 1));
+    scale: calc(1 / var(--ws-lift-s, 1));
+    transform-origin: 0 0;
+  }
+  /* On a photo that grows a lot (utils/tile-lift.ts, data-ws-lift), what sits on it keeps its own size: the
+     overlay (the caption, the heart, the gradient) is laid out at the lifted size and scaled back by as much as the
+     photo grows, and the badges are scaled back about the corner they sit in, so each reaches the grown photo's edge
+     at its own size. On the way they would be smaller than that, so they are out of sight while the photo grows or
+     shrinks back, and come in once it stands; the month mark, a mark of the grid, sits the lift out */
+  [data-ws-lift]:not([data-selected]):is(:hover, [data-motion-settling]) .ws-tile-overlay {
+    width: calc(100% * var(--ws-lift-s, 1));
+    height: calc(100% * var(--ws-lift-s, 1));
+    scale: calc(1 / var(--ws-lift-s, 1));
+    transform-origin: 0 0;
+  }
+  [data-ws-lift]:not([data-selected]):is(:hover, [data-motion-settling]) .ws-tile-media > .ws-stack-badge,
+  [data-ws-lift]:not([data-selected]):is(:hover, [data-motion-settling])
+    .ws-tile-media
+    > :not(.ws-tile-overlay)
+    > .ws-tile-corner {
+    scale: calc(1 / var(--ws-lift-s, 1));
+    transform-origin: 100% 0;
+  }
+  [data-ws-lift]:not([data-selected]):is(:hover, [data-motion-settling])
+    .ws-tile-media
+    > .ws-stack-badge.ws-tile-badge-low {
+    transform-origin: 100% -1.5rem;
+  }
+  [data-ws-lift]:not([data-selected]):is(:hover, [data-motion-settling]) .ws-tile-media > .ws-stack-place {
+    scale: calc(1 / var(--ws-lift-s, 1));
+    transform-origin: 0 100%;
+  }
+  [data-ws-lift]:not([data-selected]):hover
+    :is(
+      .ws-tile-overlay,
+      .ws-tile-media > .ws-stack-badge,
+      .ws-tile-media > .ws-stack-place,
+      .ws-tile-media > :not(.ws-tile-overlay) > .ws-tile-corner
+    ) {
+    animation: ws-lift-stands 600ms linear;
+  }
+  [data-ws-lift]:not([data-selected])[data-motion-settling]:not(:hover)
+    :is(
+      .ws-tile-overlay,
+      .ws-tile-media > .ws-stack-badge,
+      .ws-tile-media > .ws-stack-place,
+      .ws-tile-media > :not(.ws-tile-overlay) > .ws-tile-corner
+    ),
+  [data-ws-lift]:not([data-selected]):is(:hover, [data-motion-settling]) .ws-month-mark {
+    opacity: 0;
+    transition: opacity 80ms;
+  }
+  [data-thumbnail-focus-container] :is(.ws-tile-overlay, .ws-stack-place, .ws-tile-corner) {
+    transition: opacity 160ms;
+  }
+}
+@keyframes ws-lift-stands {
+  0%,
+  55% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+/* A lifted photo covers its neighbours without taking the pointer from them: the pointer goes through it to the photo
+   beneath, while the tile's own controls (the check, the hover link, a stack's badge) still answer. A click on the
+   photo itself lands on its frame, which keeps its place */
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling]) > div {
+  pointer-events: none;
+}
+[data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover
+  > div
+  :is(button, a, input, [role='checkbox']) {
+  pointer-events: auto;
+}
+/* Closing the viewer, Gallery flies the photo back into its tile and hides the tile's image until it lands
+   (viewer-zoom.ts). The pointer is often still on that tile, which lifted under the flight: an empty raised card with
+   its caption, the photo landing small inside it. The tile stays at rest until the photo is home (data-motion-landing,
+   set by viewer-zoom.ts: a :has() on the image's style made every inline style change in the page a reason for Chrome to
+   style it all again), then lifts. `:is()` weighs as its heaviest part, the id no element has, so these outrank the
+   hover's rules */
+[data-thumbnail-focus-container]:is([data-motion-landing], #ws-landing) .ws-tile-media,
+[data-thumbnail-focus-container]:is([data-motion-landing], #ws-landing)::after {
+  translate: none;
+  scale: none;
+  transition: none;
+}
+[data-thumbnail-focus-container]:is([data-motion-landing], #ws-landing)::before,
+[data-thumbnail-focus-container]:is([data-motion-landing], #ws-landing) .ws-place {
+  opacity: 0;
+  transition: none;
+}
+[data-thumbnail-focus-container]:is([data-motion-landing], #ws-landing) .ws-tile-overlay {
+  width: 100%;
+  height: 100%;
+}
+[data-thumbnail-focus-container]:is([data-motion-landing], #ws-landing)
+  :is(.ws-tile-overlay, .ws-stack-badge, .ws-stack-place, .ws-tile-corner) {
+  scale: none;
+  animation: none;
+}
+/* The peek (utils/tile-peek): Space shows the photo under the pointer as large as the window allows, over the page
+   dimmed. The photo leaves its tile meanwhile, which stands empty under the dim (data-ws-peeking), and flies back into
+   it. A pointer on the photo can open it (Enter does too), one beside it puts it back */
+[data-thumbnail-focus-container][data-ws-peeking] .ws-tile-media,
+[data-thumbnail-focus-container][data-ws-peeking]::before,
+[data-thumbnail-focus-container][data-ws-peeking]::after {
+  visibility: hidden;
+}
+.ws-peek {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  cursor: zoom-out;
+}
+.ws-peek-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.72);
+}
+.ws-peek-card {
+  position: fixed;
+  overflow: hidden;
+  transform-origin: 0 0;
+  will-change: transform;
+  background: rgb(0 0 0);
+  border-radius: var(--tile-radius, var(--ws-radius));
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    0 12px 24px -2px rgb(0 0 0 / 0.45),
+    0 32px 80px -8px rgb(0 0 0 / 0.75);
+  cursor: zoom-in;
+}
+.ws-peek-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  object-fit: cover;
+}
+/* the preview, and a video's first frames, come in over the thumbnail once they can be shown */
+.ws-peek-layer + .ws-peek-layer {
+  opacity: 0;
+  transition: opacity 240ms var(--ease-standard);
+}
+.ws-peek-layer + .ws-peek-layer[data-shown] {
+  opacity: 1;
+}
+.ws-peek-caption {
+  position: fixed;
+  inset-inline: 1rem;
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: rgb(255 255 255 / 0.82);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-peek-layer + .ws-peek-layer {
+    transition: none;
+  }
+}
+/* Gallery moves a day's date up as a first-row photo grows toward it; Kioku's days have no date row, so its first
+   child is the day's photos themselves, and they stay where they are */
+section[data-group][data-motion-title-lift] > div[data-image-grid]:first-child {
+  translate: none;
+}
+[data-image-grid]
+  > [data-asset-id]:has(
+    [data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):is(:hover, [data-motion-settling])
+  ) {
+  z-index: 1;
+}
+[data-image-grid]
+  > [data-asset-id]:has([data-thumbnail-focus-container][data-ws-lift-active]:not([data-selected]):hover) {
+  z-index: 2;
+}
 [data-thumbnail-focus-container]:focus-visible {
   outline: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-thumbnail-focus-container]::after {
+  [data-thumbnail-focus-container]::after,
+  [data-thumbnail-focus-container] .ws-tile-media {
     transition: none;
   }
 }
@@ -1189,22 +1482,6 @@ section.ws-filter-sheet-panel {
   }
 }
 
-/* ---- grid <-> viewer morph (lib/utils/photo-transition.ts) ---- */
-::view-transition-group(ws-photo) {
-  animation-duration: 340ms;
-  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
-}
-::view-transition-old(ws-photo),
-::view-transition-new(ws-photo) {
-  height: 100%;
-  object-fit: cover;
-  animation-duration: 340ms;
-}
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 240ms;
-}
-
 /* ---- viewer: a stage tinted by the theme's dark ground; controls float on smoked glass over the photo ---- */
 #immich-asset-viewer {
   background: color-mix(in oklab, rgb(var(--immich-dark-bg)) 30%, #000);
@@ -1658,7 +1935,8 @@ section.ws-filter-sheet-panel {
    opacity, measured 3.5 to 4.0:1 in the dark face and 3.6 to 4.2:1 in the light one over Photos, 2.8:1 over the bank
    slips. Worked out for all 79 Omarchy themes in both faces over pure white and black, the worst hint is now 4.6:1
    (sakura-hanagumori, dark); 94% of plain muted ink would leave 157 of 158 under AA, 3.8:1 at worst */
-div.z-70:has(> ul[role='menu']) {
+div.z-70:has(> ul[role='menu']),
+div.ws-submenu-panel:has(> ul[role='menu']) {
   --ws-menu-muted: color-mix(in oklab, var(--immich-ui-muted) 70%, var(--immich-ui-dark));
   background: color-mix(in oklab, var(--immich-ui-light) 94%, transparent);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
@@ -1669,12 +1947,30 @@ div.z-70:has(> ul[role='menu']) {
   padding: 6px;
 }
 /* the list inside the sheet is no second frame (the general [role='menu'] rule would draw one) */
-div.z-70 > ul[role='menu'] {
+div.z-70 > ul[role='menu'],
+div.ws-submenu-panel > ul[role='menu'] {
   border: 0;
   border-radius: 0;
   box-shadow: none;
 }
-ul[role='menu'] > li[role='menuitem'] {
+/* submenu trigger chevron stays quiet at rest and lights up when hovered or open */
+ul[role='menu'] [role='menuitem'] .ws-submenu-chevron {
+  width: 15px;
+  height: 15px;
+  opacity: 0.52;
+  transition:
+    opacity 90ms,
+    color 90ms;
+}
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) .ws-submenu-chevron,
+ul[role='menu'] [role='menuitem'][data-submenu-open='true'] .ws-submenu-chevron {
+  color: var(--ws-accent);
+  opacity: 0.95;
+}
+ul[role='menu'] [role='menuitem'][data-submenu-open='true'] {
+  background: color-mix(in oklab, var(--ws-accent) 14%, transparent);
+}
+ul[role='menu'] [role='menuitem'] {
   gap: 0.6rem;
   padding: 0.36rem 0.55rem;
   border-radius: var(--ws-radius);
@@ -1686,22 +1982,22 @@ ul[role='menu'] > li[role='menuitem'] {
     background-color 90ms,
     color 90ms;
 }
-ul[role='menu'] > li[role='menuitem'] svg {
+ul[role='menu'] [role='menuitem'] svg {
   flex: none;
   width: 16px;
   height: 16px;
   opacity: 0.62;
   transition: opacity 90ms;
 }
-ul[role='menu'] > li[role='menuitem']:not(.bg-slate-100) {
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) {
   background: color-mix(in oklab, var(--ws-accent) 18%, transparent);
 }
-ul[role='menu'] > li[role='menuitem']:not(.bg-slate-100) svg {
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) svg {
   color: var(--ws-accent);
   opacity: 1;
 }
 /* the shortcut hint MenuOption puts after the label */
-ul[role='menu'] > li[role='menuitem'] .text-gray-500 {
+ul[role='menu'] [role='menuitem'] .text-gray-500 {
   color: var(--ws-menu-muted, var(--immich-ui-muted));
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--ws-text-data);
@@ -1709,27 +2005,27 @@ ul[role='menu'] > li[role='menuitem'] .text-gray-500 {
 }
 /* pointed at or reached with the keys, a row's hint takes its words' ink: on the accent's wash the muted hint fell to
    3.2:1 over a white photo (cyanotype, dark) */
-ul[role='menu'] > li[role='menuitem']:not(.bg-slate-100) .text-gray-500 {
+ul[role='menu'] [role='menuitem']:not(.bg-slate-100) .text-gray-500 {
   color: inherit;
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger'] {
+ul[role='menu'] [role='menuitem'][data-tone='danger'] {
   color: var(--ws-danger);
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger'] svg {
+ul[role='menu'] [role='menuitem'][data-tone='danger'] svg {
   color: inherit;
   opacity: 0.9;
 }
 /* pointed at or reached with the keys, a destructive row inverts in the danger role, its words and hint in the
    surface's colour: the same pair as at rest, so it reads as well (a red tint under red words took it under AA) */
-ul[role='menu'] > li[role='menuitem'][data-tone='danger']:not(.bg-slate-100) {
+ul[role='menu'] [role='menuitem'][data-tone='danger']:not(.bg-slate-100) {
   background: var(--ws-danger);
   color: var(--immich-ui-light);
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger']:not(.bg-slate-100) svg {
+ul[role='menu'] [role='menuitem'][data-tone='danger']:not(.bg-slate-100) svg {
   color: inherit;
   opacity: 1;
 }
-ul[role='menu'] > li[role='menuitem'][data-tone='danger']:not(.bg-slate-100) .text-gray-500 {
+ul[role='menu'] [role='menuitem'][data-tone='danger']:not(.bg-slate-100) .text-gray-500 {
   color: inherit;
 }
 /* separators run edge to edge of the sheet (through its 6px padding) */
@@ -1854,7 +2150,9 @@ ul[role='menu'] > hr:last-child {
    pointed at or its stack is open; the inserted frames carry a quiet ink ring ---- */
 .ws-stack-badge {
   cursor: pointer;
-  transition: background-color 120ms;
+  transition:
+    background-color 120ms,
+    opacity 160ms;
 }
 .ws-stack-badge:hover,
 .ws-stack-badge[aria-expanded='true'] {
@@ -1931,9 +2229,9 @@ div.z-70[style*='max-height: 0px']:has(> ul[role='menu']) {
   box-shadow: none;
 }
 
-/* ---- hold to lift, drag to stack (lib/actions/marquee-select.ts) ----
-   A held photo lifts out of the grid in place (scale + shadow + accent ring), glides to the cursor once it
-   moves, and settles into the drop target or back home. Size and position are inline (translate/width/height). */
+/* ---- drag to stack or file (lib/actions/marquee-select.ts) ----
+   A dragged photo lifts out of the grid (scale + shadow + accent ring), glides to the cursor, and settles into the
+   drop target or back home. Size and position are inline (translate/width/height). */
 .ws-drag-ghost {
   position: fixed;
   left: 0;
@@ -2031,11 +2329,6 @@ div.z-70[style*='max-height: 0px']:has(> ul[role='menu']) {
   .ws-drag-ghost {
     transition: none;
   }
-}
-body.ws-lifted,
-body.ws-lifted * {
-  cursor: grab !important;
-  user-select: none;
 }
 body.ws-dragging,
 body.ws-dragging * {
@@ -2706,12 +2999,29 @@ label.ws-sheet-title {
   }
 }
 
+/* ---- @immich/ui's PinInput, its boxes' looks without its group-has utilities (app.css leaves them out: a
+   `.group:has(:disabled) *` made Chrome style the whole page again on any change in it, 2026-11-18). PinInput puts
+   aria-disabled on the boxes' group, so the boxes ask that instead; in the utilities layer, as the utilities were, and
+   never on the active box, whose border is the primary ---- */
+@layer utilities {
+  :where(.group[aria-disabled='true']) .font-mono.border-2 {
+    @apply bg-gray-300 text-dark dark:bg-gray-900 dark:text-gray-200;
+  }
+  :where(.group:not([aria-disabled='true'])) .font-mono.border-2:not([data-active]) {
+    @apply dark:border-gray-700;
+  }
+}
+
 /* ---- glass chrome (Settings > Theme > Chrome, lib/theme/chrome.svelte.ts) ----
    The top bar, a page's title bar and the timeline's header rows turn to smoked glass over the content, which now
    runs to the top of the window and scrolls under them, as the desktop's glass themes do. The space they cover is
    reserved at the top of the content (it scrolls away), so nothing starts hidden. glass-hide slides them up while you
    scroll down and back on the way up; that moves paint only, the reserved space stays where it is. Only with the
-   navbar on screen: pages that swap it for their own bar (selection) keep the solid layout.
+   navbar on screen (data-navbar on the root, markNavbar): pages that swap it for their own bar (selection) keep the
+   solid layout. The timeline marks the column and the row it stands in, and the page that holds it
+   (data-ws-timeline-column / -row / -page, markTimelineColumn): :has() rules asking every div whether a timeline stood
+   below it made Chrome style the whole page again on any change in it, 40ms each time the pointer came onto a photo
+   (2026-11-18).
    Every word on it holds AA over whatever photo comes under it (2026-10-23, the critique's "the returned bar's words
    fail AA over photos": at 64% of the ground 735 of the 963 words measured over photos were under AA, the strip's
    years down to 1.7:1 in the dark face and 2.5:1 in the light one). Its muted words go halfway to the ink
@@ -2725,7 +3035,7 @@ label.ws-sheet-title {
   /* how much of the top of the content the glass covers: the bar, and a page's title bar where it has one */
   --ws-over: var(--navbar-height);
 }
-:root[data-chrome^='glass'] body:has(#dashboard-navbar) {
+:root[data-chrome^='glass'][data-navbar] body {
   header:has(> #dashboard-navbar) {
     position: relative;
     z-index: 40;
@@ -2733,21 +3043,21 @@ label.ws-sheet-title {
   /* the muted words on the glass, a step toward the ink; what has a ground of its own in the bar (its sheets and menus,
      the search field and its list) keeps the muted ink of that ground */
   #dashboard-navbar,
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed) {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed) {
     --immich-ui-muted: var(--ws-glass-muted);
   }
-  :is(#dashboard-navbar, div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed))
+  :is(#dashboard-navbar, [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed))
     :is([data-bar-sheet], .ws-view-sheet, .ws-undo-sheet, .ws-bar-search-field, [role='menu'], [role='dialog']) {
     --immich-ui-muted: var(--ws-ground-muted);
   }
   /* the material sits on a layer behind each bar, not on the bar: a backdrop-filter on the bar itself would make it
      the box its fixed menus are placed in, and they would open in the wrong place */
   #dashboard-navbar,
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed) {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed) {
     background: transparent;
   }
   #dashboard-navbar::before,
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed)::before {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed)::before {
     content: '';
     position: absolute;
     inset: 0;
@@ -2771,30 +3081,30 @@ label.ws-sheet-title {
     padding-top: var(--navbar-height);
   }
   /* pages without a timeline: their content starts below the glass */
-  main > div.absolute.overflow-y-auto:not(:has(#asset-grid)) {
+  main > div.absolute.overflow-y-auto:not([data-ws-timeline-page]) {
     padding-top: calc(var(--ws-over) + 0.5rem);
   }
   /* the timeline: its header rows (month and years, grouping and filters) float over the grid in one cell, the grid
      fills the column, and its top section starts below the bar, the title bar and the header rows (measured into
      --ws-tl-head, lib/theme/chrome.svelte.ts). What floats on its own is no row: the scrubber (.absolute) and a phone's
      Years / Months / All (.fixed), which glass had pulled into the column's grid and laid glass behind */
-  div:has(> #asset-grid) {
+  [data-ws-timeline-column] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr);
     align-content: start;
   }
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed) {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed) {
     position: relative;
     z-index: 20;
     grid-column: 1;
     transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed):first-child {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed):first-child {
     grid-row: 1;
     margin-top: calc(var(--ws-over) - 0.5rem);
   }
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed):nth-child(2) {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed):nth-child(2) {
     grid-row: 2;
   }
   #asset-grid {
@@ -2805,14 +3115,14 @@ label.ws-sheet-title {
     padding-top: calc(var(--ws-over) - 0.5rem + var(--ws-tl-head, 0px));
   }
   /* the filter rail beside the timeline starts below the glass too */
-  div:has(> div > #asset-grid) > :not(:has(#asset-grid)) {
+  [data-ws-timeline-row] > :not([data-ws-timeline-column]) {
     padding-top: calc(var(--ws-over) - 0.5rem);
   }
 }
 /* glass-hide: everything above the content slides up together: the one bar and any timeline header rows */
-:root[data-chrome='glass-hide'][data-bar-hidden] body:has(#dashboard-navbar) {
+:root[data-chrome='glass-hide'][data-bar-hidden][data-navbar] body {
   #dashboard-navbar,
-  div:has(> #asset-grid) > :not(#asset-grid, .absolute, .fixed) {
+  [data-ws-timeline-column] > :not(#asset-grid, .absolute, .fixed) {
     transform: translateY(calc(-1 * (var(--ws-over) + var(--ws-tl-head, 0px))));
   }
   #dashboard-navbar {
@@ -2820,7 +3130,7 @@ label.ws-sheet-title {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-chrome^='glass'] body:has(#dashboard-navbar) :is(#dashboard-navbar, div:has(> #asset-grid) > *) {
+  :root[data-chrome^='glass'][data-navbar] body :is(#dashboard-navbar, [data-ws-timeline-column] > *) {
     transition: none;
   }
 }
@@ -3115,6 +3425,346 @@ label.ws-sheet-title {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+}
+
+/* ---- photos pinned to the top of an album (gallery/AlbumPinnedSection.svelte, gallery/album-pins.svelte.ts) ---- */
+.ws-album-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.25rem 0 1.25rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ws-hairline);
+}
+.ws-album-pinned-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--ws-text-meta);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--immich-ui-muted);
+}
+.ws-album-pinned-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+.ws-album-pinned-grid {
+  position: relative;
+  width: 100%;
+  overflow: clip;
+  user-select: none;
+}
+.ws-album-pinned-tile {
+  position: absolute;
+}
+.ws-pin-badge {
+  transition:
+    inset-inline-start 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms;
+}
+/* past the selection check (24px icon 8px in): 1.75rem + 0.5rem badge margin = 2.25rem, matching .ws-month-mark */
+.ws-pin-badge[data-aside] {
+  inset-inline-start: 1.75rem;
+}
+/* on a month's first tile (e.g. filtered album view), sit right beneath the month mark so both stay visible */
+.ws-pin-badge[data-below-mark] {
+  top: 1.625rem;
+}
+.ws-pin-badge[data-below-mark][data-aside] {
+  inset-inline-start: 0;
+}
+@container (max-width: 7.5rem) {
+  .ws-pin-badge[data-aside]:not([data-below-mark]) {
+    inset-inline-start: 0;
+    opacity: 0;
+  }
+}
+@container (max-width: 5rem) {
+  .ws-pin-badge[data-below-mark] {
+    top: 1.375rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-pin-badge {
+    transition: none;
+  }
+}
+
+/* ---- Villa sub-albums & nested folders (gallery/VillaSubAlbumsSection.svelte) ---- */
+.ws-villa-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.25rem 0 1rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--ws-hairline);
+}
+.ws-villa-sub-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+.ws-villa-sub-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--ws-text-meta);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--immich-ui-muted);
+}
+.ws-villa-sub-count {
+  font-family: var(--ws-font-data);
+  font-size: var(--ws-text-data);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.ws-villa-sub-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.ws-villa-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10.5rem, 12.5rem));
+  gap: var(--ws-gap, 10px);
+}
+.ws-villa-sub-card {
+  position: relative;
+  border-radius: var(--ws-radius);
+  background: color-mix(in oklab, var(--immich-ui-dark) 3%, transparent);
+}
+.ws-villa-sub-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: var(--ws-radius);
+  box-shadow: inset 0 0 0 1px var(--ws-hairline);
+  pointer-events: none;
+  transition: box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ws-villa-sub-card:hover::after,
+.ws-villa-sub-card:focus-within::after {
+  box-shadow: inset 0 0 0 var(--ws-border) var(--ws-accent);
+}
+.ws-villa-sub-card.ws-villa-sub-drop::after,
+.ws-villa-sub-card[data-drop-target]::after {
+  box-shadow: inset 0 0 0 2px var(--ws-accent);
+}
+.ws-villa-sub-card.ws-villa-sub-drop,
+.ws-villa-sub-card[data-drop-target] {
+  background: color-mix(in oklab, var(--ws-accent) 12%, transparent);
+}
+.ws-villa-sub-menu {
+  position: absolute;
+  inset-inline-end: 0.375rem;
+  top: 0.375rem;
+  z-index: 3;
+}
+.ws-villa-sub-link {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: start;
+  color: var(--immich-ui-dark);
+}
+.ws-villa-sub-cover {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--ws-radius) var(--ws-radius) 0 0;
+}
+.ws-villa-sub-cover > .ws-album-icon-cover {
+  box-shadow: none;
+}
+.ws-villa-sub-badge {
+  position: absolute;
+  inset-inline-start: 0.375rem;
+  bottom: 0.375rem;
+  display: grid;
+  place-items: center;
+  padding: 0.25rem;
+  border-radius: var(--ws-radius);
+  background: rgb(0 0 0 / 0.58);
+  color: #ffffff;
+}
+.ws-villa-sub-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.5rem 0.625rem;
+  min-width: 0;
+}
+.ws-villa-sub-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ws-text-ui);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.ws-villa-sub-detail {
+  font-family: var(--ws-font-data);
+  font-size: var(--ws-text-data);
+  font-variant-numeric: tabular-nums;
+  color: var(--immich-ui-muted);
+}
+.ws-villa-sub-empty {
+  padding-block: 0.25rem;
+  font-size: var(--ws-text-meta);
+  color: var(--immich-ui-muted);
+}
+.ws-villa-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0 0.5rem;
+  font-size: var(--ws-text-meta);
+  color: var(--immich-ui-muted);
+}
+.ws-villa-crumb a {
+  padding: 0.15rem 0.375rem;
+  border-radius: var(--ws-radius);
+  color: var(--immich-ui-dark);
+  font-weight: 500;
+}
+.ws-villa-crumb a:first-child {
+  margin-inline-start: -0.375rem;
+}
+.ws-villa-crumb a:hover {
+  background: color-mix(in oklab, var(--immich-ui-dark) 8%, transparent);
+}
+.ws-villa-move {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 28rem;
+}
+.ws-villa-move-input {
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--ws-radius);
+  border: 1px solid var(--ws-hairline);
+  background: color-mix(in oklab, var(--immich-ui-dark) 4%, transparent);
+  color: var(--immich-ui-dark);
+  font-size: 0.9375rem;
+  outline: none;
+}
+.ws-villa-move-input:focus {
+  border-color: var(--ws-accent);
+}
+.ws-villa-move-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  align-self: flex-start;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--ws-radius);
+  background: color-mix(in oklab, var(--ws-accent) 14%, transparent);
+  color: var(--immich-ui-dark);
+  font-size: var(--ws-text-meta);
+}
+.ws-villa-move-scope-clear {
+  display: inline-grid;
+  place-items: center;
+  padding: 0.1rem;
+  border-radius: var(--ws-radius);
+  opacity: 0.75;
+}
+.ws-villa-move-scope-clear:hover {
+  opacity: 1;
+  background: color-mix(in oklab, var(--immich-ui-dark) 10%, transparent);
+}
+.ws-villa-move-folder-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: var(--ws-text-meta);
+  color: var(--immich-ui-muted);
+}
+.ws-villa-move-folder-pick select {
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--ws-radius);
+  border: 1px solid var(--ws-hairline);
+  background: var(--immich-ui-light);
+  color: var(--immich-ui-dark);
+  font-size: var(--ws-text-meta);
+}
+.ws-villa-move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  overflow-y: auto;
+  max-height: 21rem;
+}
+.ws-villa-move-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  padding: 0.4375rem 0.5rem;
+  border-radius: var(--ws-radius);
+  text-align: start;
+  color: var(--immich-ui-dark);
+  cursor: pointer;
+}
+.ws-villa-move-row.is-selected {
+  background: color-mix(in oklab, var(--ws-accent) 16%, transparent);
+}
+.ws-villa-move-thumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  overflow: hidden;
+  border-radius: var(--ws-radius);
+  background: color-mix(in oklab, var(--immich-ui-dark) 7%, transparent);
+  color: var(--immich-ui-muted);
+}
+.ws-villa-move-row.is-create .ws-villa-move-thumb {
+  background: color-mix(in oklab, var(--ws-accent) 18%, transparent);
+  color: var(--ws-accent);
+}
+.ws-villa-move-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.ws-villa-move-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ws-text-ui);
+  font-weight: 500;
+}
+.ws-villa-move-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ws-text-data);
+  color: var(--immich-ui-muted);
+}
+.ws-villa-move-count {
+  flex: none;
+  font-family: var(--ws-font-data);
+  font-size: var(--ws-text-data);
+  font-variant-numeric: tabular-nums;
+  color: var(--immich-ui-muted);
+}
+.ws-villa-move-empty {
+  padding: 1rem 0.5rem;
+  text-align: center;
+  font-size: var(--ws-text-meta);
+  color: var(--immich-ui-muted);
 }
 
 /* ---- special albums (managers/special-albums: To do, Villa): the album says how it works, one muted line under its

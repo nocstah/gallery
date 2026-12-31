@@ -1,6 +1,7 @@
-import { createZodDto } from 'nestjs-zod';
+import { createZodDto } from '@immich/nestjs-standard-schema/zod';
 import z from 'zod';
-import { emptyStringToNull, isoDatetimeToDate, stringToBool } from 'src/validation.js';
+import { withEmptyStringAsNull } from 'src/gallery/validation.js';
+import { isoDatetimeToDate, stringToBool } from 'src/validation.js';
 
 const SpacePeopleQuerySchema = z
   .object({
@@ -32,7 +33,7 @@ const SharedSpacePersonUpdateSchema = z
   .object({
     name: z.string().max(100).optional().describe('Person name'),
     isHidden: z.boolean().optional().describe('Person visibility (hidden)'),
-    birthDate: emptyStringToNull(z.string().nullable())
+    birthDate: withEmptyStringAsNull(z.string().nullable())
       .optional()
       .describe('Person date of birth')
       .meta({ format: 'date' }),
@@ -133,6 +134,7 @@ const SharedSpacePersonResponseSchema = z
     faceCount: z.int().describe('Number of faces assigned to this person'),
     assetCount: z.int().describe('Number of unique assets with this person'),
     alias: z.string().nullable().optional().describe('User-specific alias for this person'),
+    isFavorite: z.boolean().optional().describe('Whether the current user favorited this person'),
     createdAt: z.string().describe('Creation date'),
     updatedAt: z.string().describe('Last update date'),
     type: z.string().optional().describe('Person type (person or pet)'),

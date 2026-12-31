@@ -1,13 +1,20 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Next, Param, Post, Put, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import type { AuthDto } from 'src/dtos/auth.dto.js';
+import { type NextFunction, type Request, type Response } from 'express';
 import { Endpoint, HistoryBuilder } from 'src/decorators.js';
 import { AssetEditableDto, AssetEditableResponseDto, AssetFavoriteUpdateDto } from 'src/dtos/asset.dto.js';
+import type { AuthDto } from 'src/dtos/auth.dto.js';
 import { ApiTag, Permission, RouteKey } from 'src/enum.js';
+import { AssetSpacesDto, AssetSpacesResponseDto } from 'src/gallery/dtos/asset-spaces.dto.js';
 import { AssetImageAdjustDto, AssetImageAdjustResponseDto } from 'src/gallery/dtos/image-adjust.dto.js';
+import { SpatialSceneOfferDto } from 'src/gallery/dtos/spatial-scene.dto.js';
 import { AssetVideoTrimDto, AssetVideoTrimResponseDto } from 'src/gallery/dtos/video-trim.dto.js';
+import { DataSaverVideoService } from 'src/gallery/services/data-saver-video.service.js';
 import { GalleryAssetService } from 'src/gallery/services/gallery-asset.service.js';
-import { Auth, Authenticated } from 'src/middleware/auth.guard.js';
+import { SpatialSceneService } from 'src/gallery/services/spatial-scene.service.js';
+import { Auth, Authenticated, FileResponse } from 'src/middleware/auth.guard.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
+import { sendFile } from 'src/utils/file.js';
 import { UUIDParamDto } from 'src/validation.js';
 
 // Mounted before AssetController (see src/gallery/index.ts), so the literal `PUT /assets/favorites` matches before
@@ -15,7 +22,85 @@ import { UUIDParamDto } from 'src/validation.js';
 @ApiTags(ApiTag.Assets)
 @Controller(RouteKey.Asset)
 export class GalleryAssetController {
-  constructor(private service: GalleryAssetService) {}
+  constructor(
+    private service: GalleryAssetService,
+    private spatialScene: SpatialSceneService,
+    private dataSaverVideo: DataSaverVideoService,
+    private logger: LoggingRepository,
+  ) {}
+
+  @Get(':id/depth')
+  @FileResponse()
+  @Authenticated({ permission: Permission.AssetView, sharedLink: true })
+  @Endpoint({
+    summary: 'View the depth map of a photo',
+    description:
+      'Returns the Spatial Scene depth map of a photo: an 8-bit greyscale PNG, normalised per photo, brighter is nearer. Responds 404 when the photo has none.',
+    history: new HistoryBuilder().added('v1').beta('v1'),
+  })
+  async viewAssetDepth(
+    @Auth() auth: AuthDto,
+    @Param() { id }: UUIDParamDto,
+    @Res() res: Response,
+    @Next() next: NextFunction,
+  ) {
+    await sendFile(res, next, () => this.spatialScene.getDepthMap(auth, id), this.logger);
+  }
+
+  @Post(':id/depth')
+  @Authenticated({ permission: Permission.JobCreate })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Endpoint({
+    summary: 'Refresh the depth map of a photo',
+    description:
+      'Queues a new Spatial Scene depth map for a photo, replacing any earlier one. Needs edit access to the photo. Responds 400 when Spatial Scene is disabled or the asset is not a photo it processes.',
+    history: new HistoryBuilder().added('v1').beta('v1'),
+  })
+  refreshAssetDepth(@Auth() auth: AuthDto, @Param() { id }: UUIDParamDto): Promise<void> {
+    return this.spatialScene.refreshDepthMap(auth, id);
+  }
+
+  @Put(':id/spatial-scene')
+  @Authenticated({ permission: Permission.AssetUpdate })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Endpoint({
+    summary: 'Choose whether Spatial Scene is offered on a photo',
+    description:
+      'Offers Spatial Scene on a photo, or stops offering it, whatever the admin offer mode and thresholds decide; null returns the photo to that automatic choice. Applies to everyone who can view the photo. Offering it on a photo without a depth map queues one. Needs edit access to the photo.',
+    history: new HistoryBuilder().added('v1').beta('v1'),
+  })
+  updateAssetSpatialScene(
+    @Auth() auth: AuthDto,
+    @Param() { id }: UUIDParamDto,
+    @Body() dto: SpatialSceneOfferDto,
+  ): Promise<void> {
+    return this.spatialScene.setOffer(auth, id, dto);
+  }
+
+  @Get(':id/video/data-saver')
+  @FileResponse()
+  @Authenticated({ permission: Permission.AssetView, sharedLink: true })
+  @Endpoint({
+    summary: 'Play the Data Saver copy of a video',
+    description:
+      'Streams the small Data Saver copy of a video, made for playback on mobile data. Without one, streams what /assets/{id}/video/playback does. Supports byte range requests.',
+    history: new HistoryBuilder().added('v1').beta('v1'),
+  })
+  async playAssetVideoDataSaver(
+    @Auth() auth: AuthDto,
+    @Param() { id }: UUIDParamDto,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Next() next: NextFunction,
+  ) {
+    // see AssetMediaController.playAssetVideo: @Headers() would leak a required `range` param into the OpenAPI spec
+    await sendFile(
+      res,
+      next,
+      () => this.dataSaverVideo.playbackDataSaverVideo(auth, id, req.headers.range),
+      this.logger,
+    );
+  }
 
   @Post('editable')
   @Authenticated({ permission: Permission.AssetRead })
@@ -28,6 +113,21 @@ export class GalleryAssetController {
   })
   getEditableAssets(@Auth() auth: AuthDto, @Body() dto: AssetEditableDto): Promise<AssetEditableResponseDto> {
     return this.service.getEditable(auth, dto);
+  }
+
+  @Post('spaces')
+  @Authenticated({ permission: Permission.AssetRead })
+  @HttpCode(HttpStatus.OK)
+  @Endpoint({
+    summary: "Resolve which of the caller's spaces show the given assets",
+    description:
+      "For each given asset the caller can read, the IDs of the caller's spaces that show it by any path: added " +
+      'to the space, in an album linked to it, or in a library linked to it, hidden from the timeline or not. ' +
+      'Assets in none of them are left out, and hidden, locked and trashed assets are in none.',
+    history: new HistoryBuilder().added('v1').beta('v1'),
+  })
+  getAssetSpaces(@Auth() auth: AuthDto, @Body() dto: AssetSpacesDto): Promise<AssetSpacesResponseDto> {
+    return this.service.getSpaces(auth, dto);
   }
 
   @Put('favorites')

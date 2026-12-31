@@ -1,28 +1,24 @@
 <script lang="ts">
+  import { ADMIN_VISIBLE_QUEUES, type AdminVisibleQueue } from '#lib/constants.ts';
+  import { galleryQueueForcePrompts } from '#lib/gallery/utils/queue-jobs.ts';
+  import { createPreloadedQuery, executeMutation } from '#lib/queries/client.ts';
+  import { getUserConfigQuery } from '#lib/queries/config-user.query.ts';
+  import { runQueueCommandLegacyMutation } from '#lib/queries/queue.query.ts';
+  import { asQueueItem } from '#lib/services/queue.service.ts';
+  import { QueueCommand, QueueName, type QueueCommandDto, type QueueResponseDto } from '@immich/sdk';
+  import { toastManager } from '@immich/ui';
+  import type { Component } from 'svelte';
+  import { t, type Translations } from 'svelte-i18n';
   import QueueCard from './QueueCard.svelte';
   import QueueStorageMigrationDescription from './QueueStorageMigrationDescription.svelte';
-  import { ADMIN_VISIBLE_QUEUES, type AdminVisibleQueue } from '$lib/constants';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { queueManager } from '$lib/managers/queue-manager.svelte';
-  import { asQueueItem } from '$lib/services/queue.service';
-  import { handleError } from '$lib/utils/handle-error';
-  import {
-    QueueCommand,
-    type QueueCommandDto,
-    QueueName,
-    type QueueResponseDto,
-    runQueueCommandLegacy,
-  } from '@immich/sdk';
-  import { modalManager, toastManager } from '@immich/ui';
-  import type { Component } from 'svelte';
-  import { t } from 'svelte-i18n';
 
   type Props = {
     queues: QueueResponseDto[];
   };
 
   let { queues }: Props = $props();
-  const featureFlags = featureFlagsManager.value;
+  const query = createPreloadedQuery(getUserConfigQuery);
+  const { machineLearning } = $derived(query.data);
 
   type QueueDetails = {
     description?: Component;
@@ -33,7 +29,7 @@
     handleCommand?: (jobId: QueueName, jobCommand: QueueCommandDto) => Promise<void>;
   };
 
-  const queueDetails: Record<AdminVisibleQueue, QueueDetails> = {
+  const queueDetails: Record<AdminVisibleQueue, QueueDetails> = $derived({
     [QueueName.ThumbnailGeneration]: {
       allText: $t('all'),
       missingText: $t('missing'),
@@ -48,28 +44,27 @@
     [QueueName.Sidecar]: {
       allText: $t('sync'),
       missingText: $t('discover'),
-      disabled: !featureFlags.sidecar,
     },
     [QueueName.SmartSearch]: {
       allText: $t('all'),
       missingText: $t('missing'),
-      disabled: !featureFlags.smartSearch,
+      disabled: !machineLearning.clip.enabled,
     },
     [QueueName.DuplicateDetection]: {
       allText: $t('all'),
       missingText: $t('missing'),
-      disabled: !featureFlags.duplicateDetection,
+      disabled: !machineLearning.duplicateDetection.enabled,
     },
     [QueueName.FaceDetection]: {
       allText: $t('reset'),
       refreshText: $t('refresh'),
       missingText: $t('missing'),
-      disabled: !featureFlags.facialRecognition,
+      disabled: !machineLearning.facialRecognition.enabled,
     },
     [QueueName.FacialRecognition]: {
       allText: $t('reset'),
       missingText: $t('missing'),
-      disabled: !featureFlags.facialRecognition,
+      disabled: !machineLearning.facialRecognition.enabled,
     },
     [QueueName.PeopleBackfill]: {
       missingText: $t('start'),
@@ -77,7 +72,7 @@
     [QueueName.Ocr]: {
       allText: $t('all'),
       missingText: $t('missing'),
-      disabled: !featureFlags.ocr,
+      disabled: !machineLearning.ocr.enabled,
     },
     [QueueName.PetDetection]: {
       allText: $t('reset'),
@@ -88,6 +83,18 @@
       missingText: $t('missing'),
     },
     [QueueName.Classification]: {
+      allText: $t('all'),
+      missingText: $t('missing'),
+    },
+    [QueueName.QualityAnalysis]: {
+      allText: $t('all'),
+      missingText: $t('missing'),
+    },
+    [QueueName.SpatialScene]: {
+      allText: $t('all'),
+      missingText: $t('missing'),
+    },
+    [QueueName.PersonCover]: {
       allText: $t('all'),
       missingText: $t('missing'),
     },
@@ -102,69 +109,35 @@
     [QueueName.Migration]: {
       missingText: $t('start'),
     },
-  };
+  });
 
-  let queueList = ADMIN_VISIBLE_QUEUES.map((name) => [name, queueDetails[name]] as const);
+  const queueList = $derived(ADMIN_VISIBLE_QUEUES.map((name) => [name, queueDetails[name]] as const));
+
+  const forcePrompts: Partial<Record<QueueName, Translations>> = {
+    [QueueName.FaceDetection]: 'admin.confirm_reprocess_all_faces',
+    [QueueName.FacialRecognition]: 'admin.confirm_reprocess_all_faces',
+    ...galleryQueueForcePrompts,
+  };
 
   const handleCommand = async (name: QueueName, dto: QueueCommandDto) => {
     const item = asQueueItem($t, { name });
 
-    switch (name) {
-      case QueueName.FaceDetection:
-      case QueueName.FacialRecognition: {
-        if (dto.force) {
-          const confirmed = await modalManager.showDialog({ prompt: $t('admin.confirm_reprocess_all_faces') });
-          if (!confirmed) {
-            return;
-          }
-        }
-        break;
-      }
+    const forcePrompt = dto.force && forcePrompts[name];
 
-      case QueueName.PetDetection: {
-        if (dto.force) {
-          const confirmed = await modalManager.showDialog({ prompt: $t('admin.confirm_reprocess_all_pets') });
-          if (!confirmed) {
-            return;
-          }
-        }
-        break;
-      }
-
-      case QueueName.PetRecognition: {
-        if (dto.force) {
-          const confirmed = await modalManager.showDialog({
-            prompt: $t('admin.confirm_reprocess_all_pet_recognition'),
-          });
-          if (!confirmed) {
-            return;
-          }
-        }
-        break;
-      }
-      // no default
-    }
-
-    try {
-      await runQueueCommandLegacy({ name, queueCommandDto: dto });
-      await queueManager.refresh();
-
-      switch (dto.command) {
-        case QueueCommand.Empty: {
+    await executeMutation(runQueueCommandLegacyMutation, [{ name, queueCommandDto: dto }], {
+      confirm: !!forcePrompt && { prompt: $t(forcePrompt) },
+      onSuccess: () => {
+        if (dto.command === QueueCommand.Empty) {
           toastManager.primary($t('admin.cleared_jobs', { values: { job: item.title } }));
-          break;
         }
-        // no default
-      }
-    } catch (error) {
-      handleError(error, $t('admin.failed_job_command', { values: { command: dto.command, job: item.title } }));
-    }
+      },
+    });
   };
 </script>
 
 <div class="mt-10 flex flex-col gap-7">
   {#each queueList as [queueName, props] (queueName)}
-    {@const queue = queues.find(({ name }) => name === queueName)}
+    {const queue = $derived(queues.find(({ name }) => name === queueName))}
     {#if queue}
       <QueueCard {queue} onCommand={(command) => handleCommand(queueName, command)} {...props} />
     {/if}

@@ -6,6 +6,8 @@ const String kAppTitle = 'Noodle Gallery';
 
 // Number of log entries to retain on app start
 const int kLogTruncateLimit = 2000;
+// Number of log entries that triggers the trim back to kLogTruncateLimit
+const int kLogTruncateThreshold = 3000;
 
 // Sync
 const int kSyncEventBatchSize = 5000;
@@ -48,12 +50,9 @@ const String kImmichAppStoreLink = "https://apps.apple.com/app/id6761776289";
 const String kImmichPlayStoreLink = "https://play.google.com/store/apps/details?id=de.opennoodle.gallery";
 const String kImmichLatestRelease = "https://github.com/open-noodle/gallery/releases/latest";
 
-// ignore: unused-code
 const int kPhotoTabIndex = 0;
-// ignore: unused-code
 const int kSearchTabIndex = 1;
-// ignore: unused-code
-const int kSpacesTabIndex = 2;
+const int kAlbumTabIndex = 2;
 // ignore: unused-code
 const int kLibraryTabIndex = 3;
 

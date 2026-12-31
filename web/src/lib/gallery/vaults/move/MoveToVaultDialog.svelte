@@ -5,19 +5,19 @@
   // so the browser opens the chooser inside the click; in the same click the offer is handed over (handoff.ts). The
   // chooser shows what the move takes and where it goes, and nothing is removed here before a vault has checked every
   // copy.
-  import { measureMove, type MoveMeasure } from '$lib/gallery/moves/move-set';
+  import { measureMove, type MoveMeasure } from '#lib/gallery/moves/move-set.ts';
   import {
+    VAULT_MOVE_URI,
     createMoveSession,
     dropMoveSession,
     handOffMove,
     unlockMoveSession,
-    VAULT_MOVE_URI,
     type HandOffResult,
     type MoveOffer,
     type MoveSession,
-  } from '$lib/gallery/vaults/move/handoff';
-  import { rememberMove, type MoveRequest } from '$lib/gallery/vaults/move/last-move.svelte';
-  import { getByteUnitString } from '$lib/utils/byte-units';
+  } from '#lib/gallery/vaults/move/handoff.ts';
+  import { rememberMove, type MoveRequest } from '#lib/gallery/vaults/move/last-move.svelte.ts';
+  import { getByteUnitString } from '#lib/utils/byte-units.ts';
   import { Button, HStack, Modal, ModalBody, ModalFooter, PinInput, Text } from '@immich/ui';
   import { mdiSafeSquareOutline } from '@mdi/js';
   import { onDestroy, onMount } from 'svelte';

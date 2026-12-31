@@ -5,10 +5,11 @@
   // with its own play button and position below the frame (native controls would be cut in half by the divider).
   // On an inbox card every control is described by the card (`describedBy`), so a screen reader hears which photo's
   // versions it compares.
-  import { restoredUrl, type Suggestion } from '$lib/utils/curator';
-  import { formatDuration } from '$lib/utils/duration';
+  import { restoredUrl, type Suggestion } from '#lib/utils/curator.ts';
+  import { formatDuration } from '#lib/utils/duration.ts';
   import { Icon } from '@immich/ui';
-  import { mdiArrowLeftRight, mdiPause, mdiPlay, mdiFullscreen } from '@mdi/js';
+  import { mdiArrowLeftRight, mdiFullscreen, mdiPause, mdiPlay } from '@mdi/js';
+  import { onDestroy } from 'svelte';
   import { t } from 'svelte-i18n';
 
   interface Props {
@@ -33,7 +34,7 @@
   const clip = $derived(payload.variant === 'video');
   // Local Omarchy layer: a Live Photo effect (curator/live.py), a straightened document or a collage is shown on its
   // own, a loop or bounce playing on
-  const effect = $derived(
+  const isEffect = $derived(
     ['loop', 'bounce', 'long-exposure', 'key-photo', 'cinematic', 'animation', 'straightened', 'collage'].includes(
       payload.variant ?? '',
     ) ||
@@ -45,7 +46,7 @@
   const across = $derived(size === 'inspect' ? undefined : size === 'stage' ? 2560 : 960);
 
   let split = $state(50);
-  let press: { x: number; y: number; moved: boolean } | undefined;
+  let press: { pointerId: number; x: number; y: number; moved: boolean; active: boolean } | undefined;
   let failed = $state(false);
   let retry = $state(0);
   const inspect = () => {
@@ -54,11 +55,28 @@
     onInspect?.();
   };
   const pointerDown = (event: PointerEvent) => {
-    press = { x: event.clientX, y: event.clientY, moved: false };
+    if (press?.active) {
+      return;
+    }
+    press = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false, active: true };
   };
   const pointerMove = (event: PointerEvent) => {
-    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) {
+    if (
+      press?.active &&
+      press.pointerId === event.pointerId &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6
+    ) {
       press.moved = true;
+    }
+  };
+  const pointerUp = (event: PointerEvent) => {
+    if (press?.pointerId === event.pointerId) {
+      press.active = false;
+    }
+  };
+  const pointerCancel = (event: PointerEvent) => {
+    if (press?.pointerId === event.pointerId) {
+      press = undefined;
     }
   };
   const clickPreview = () => {
@@ -73,6 +91,21 @@
   let playing = $state(false);
   let time = $state(0);
   let duration = $state(0);
+
+  $effect(() => {
+    void suggestion.id;
+    failed = false;
+    clipRatio = undefined;
+    playing = false;
+    time = 0;
+    duration = 0;
+    press = undefined;
+  });
+
+  onDestroy(() => {
+    after?.pause();
+    before?.pause();
+  });
 
   const ratio = $derived(
     clip ? (clipRatio ?? 4 / 3) : payload.width && payload.height ? payload.width / payload.height : 4 / 3,
@@ -119,7 +152,7 @@
   const onMetadata = () => {
     if (after?.videoWidth && after.videoHeight) {
       clipRatio = after.videoWidth / after.videoHeight;
-      duration = after.duration;
+      duration = Number.isFinite(after.duration) ? after.duration : 0;
     }
   };
 
@@ -137,8 +170,10 @@
     onclick={inspect}
     aria-label={$t('ai_inbox_inspect')}
     aria-describedby={describedBy}
-    title={$t('ai_inbox_inspect')}><Icon icon={mdiFullscreen} size="22" /></button
+    title={$t('ai_inbox_inspect')}
   >
+    <Icon icon={mdiFullscreen} size="22" />
+  </button>
 {/snippet}
 
 <figure
@@ -147,7 +182,7 @@
   style:--ratio={ratio}
 >
   {#key retry}
-    {#if effect}
+    {#if isEffect}
       <div class="restore-frame">
         {#if onInspect}<button
             type="button"
@@ -236,7 +271,8 @@
             class="restore-range"
             onpointerdown={pointerDown}
             onpointermove={pointerMove}
-            onpointercancel={() => (press = undefined)}
+            onpointerup={pointerUp}
+            onpointercancel={pointerCancel}
             onclick={clickPreview}
             type="range"
             min="0"
@@ -250,16 +286,16 @@
         {#if onInspect}{@render expand()}{/if}
       </div>
       {#if size === 'inspect'}
-        <label class="restore-compare-control"
-          ><span>{$t('ai_inbox_now')}</span><input
+        <label class="restore-compare-control">
+          <span>{$t('ai_inbox_now')}</span><input
             type="range"
             min="0"
             max="100"
             step="0.5"
             bind:value={split}
             aria-label={$t('ai_inbox_compare')}
-          /><span>{$t('ai_inbox_proposed')}</span></label
-        >
+          /><span>{$t('ai_inbox_proposed')}</span>
+        </label>
       {/if}
       {#if clip}
         <div class="restore-controls">
@@ -299,8 +335,10 @@
         onclick={() => {
           failed = false;
           retry++;
-        }}>{$t('retry')}</button
+        }}
       >
+        {$t('retry')}
+      </button>
     </div>
   {/if}
 </figure>

@@ -11,6 +11,7 @@
 /* Local Omarchy layer: DM Sans is unused and the wght-only Bricolage registered a second face under the family name
    that the browser picked over the layer's full one (omarchy-world.css imports the standard axis set), so nothing
    off the bar ever condensed; both imports are gone */
+@import '../lib/gallery/motion/motion.css';
 
 :root,
 .light {

@@ -1,5 +1,5 @@
-import { buildFilmPlan, type FilmPlan } from '$lib/components/memories/film/film-plan';
-import { CuratorError, type FilmJob, type FilmResult } from '$lib/utils/curator';
+import { buildFilmPlan, type FilmPlan } from '#lib/components/memories/film/film-plan.ts';
+import { CuratorError, type FilmJob, type FilmResult } from '#lib/utils/curator.ts';
 
 // Local Omarchy layer: a memory's film saved as video against a stand-in Curator: Save as video posts the film's plan
 // and the song playing, the job is followed from the queue through its frames to the file, which the browser saves; a
@@ -17,10 +17,10 @@ vi.mock('@immich/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@immich/ui')>()),
   modalManager: { show: showModal },
 }));
-vi.mock('$lib/modals/SharedLinkCreateModal.svelte', () => ({ default: {} }));
+vi.mock('#lib/modals/SharedLinkCreateModal.svelte', () => ({ default: {} }));
 
-vi.mock('$lib/utils/curator', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/utils/curator')>()),
+vi.mock('#lib/utils/curator.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/utils/curator.ts')>()),
   curator: curatorMock,
   curatorIsMine: () => mine.current,
 }));
@@ -28,7 +28,11 @@ vi.mock('$lib/utils/curator', async (importOriginal) => ({
 // a manager of its own for each test (it is a singleton that remembers asking Curator)
 const fresh = async () => {
   vi.resetModules();
-  return import('./film-video-manager.svelte');
+  const [manager, { eventManager }] = await Promise.all([
+    import('./film-video-manager.svelte'),
+    import('#lib/managers/event-manager.svelte.ts'),
+  ]);
+  return { ...manager, eventManager };
 };
 
 const plan = (photos = 3): FilmPlan =>
@@ -305,5 +309,42 @@ describe('saving a film', () => {
     mine.current = true;
     await vi.advanceTimersByTimeAsync(1500);
     expect(filmVideos.items[0]).toMatchObject({ status: 'ready' });
+  });
+
+  it('stops polling, clears items and availability, and aborts prepare() on AuthLogout', async () => {
+    curatorMock.kinds.mockResolvedValue([{ kind: 'film.render', title: '', heavy: false }]);
+    curatorMock.saveFilm.mockResolvedValue({ job: 41 });
+    curatorMock.film.mockResolvedValue(job({ status: 'running' }));
+    const { filmVideos, eventManager } = await fresh();
+    filmVideos.check();
+    await vi.waitFor(() => expect(filmVideos.available).toBe(true));
+
+    const preparing = filmVideos.prepare({ memoryId: 'memory-1', plan: plan() }, 'Siem Reap');
+    await vi.waitFor(() => expect(curatorMock.saveFilm).toHaveBeenCalled());
+
+    eventManager.emit('AuthLogout');
+    await expect(preparing).rejects.toThrow('Cancelled');
+
+    expect(filmVideos.items).toEqual([]);
+    expect(filmVideos.available).toBe(false);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(curatorMock.film).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale keepFilm completion after AuthLogout (M16)', async () => {
+    let resolveKeep!: (value: { assetId: string }) => void;
+    curatorMock.saveFilm.mockResolvedValue({ job: 41 });
+    curatorMock.film.mockResolvedValue(job({ status: 'done', result }));
+    curatorMock.keepFilm.mockReturnValueOnce(new Promise((resolve) => (resolveKeep = resolve)));
+    const { filmVideos, eventManager } = await fresh();
+    filmVideos.start({ memoryId: 'memory-1', plan: plan() }, 'Siem Reap', 'share');
+    await vi.advanceTimersByTimeAsync(1500);
+
+    eventManager.emit('AuthLogout');
+    resolveKeep({ assetId: 'private-film' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(showModal).not.toHaveBeenCalled();
+    expect(filmVideos.shareDialogOpen).toBe(false);
   });
 });

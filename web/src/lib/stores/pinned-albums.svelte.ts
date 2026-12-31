@@ -3,14 +3,32 @@
 // tree) and shown in the order pinned, in a Pinned group above Library (components/sidebar/pinned-albums). Kept per
 // browser: a blocked or broken storage only means nothing stays pinned after a reload. An album that no longer
 // exists (deleted, or no longer shared with me) simply leaves the list.
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
 import { getAlbumInfo, isHttpError, type AlbumResponseDto } from '@immich/sdk';
 
-const KEY = 'gallery.pinnedAlbums';
+const LEGACY_KEY = 'gallery.pinnedAlbums';
+const KEY_PREFIX = 'gallery.pinnedAlbums.v2';
 
-/** The pinned album ids in storage, in the order pinned; anything unreadable counts as none. */
-export const readPins = (): string[] => {
+const storageKeyFor = (userId: string | undefined) => (userId ? `${KEY_PREFIX}.${userId}` : undefined);
+const currentUserId = () => (authManager.authenticated && !authManager.isSharedLink ? authManager.user.id : undefined);
+
+const clearLegacyPins = () => {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    localStorage.removeItem(LEGACY_KEY);
+  } catch {
+    // noop
+  }
+};
+
+/** The pinned album ids in storage for the signed-in account, in the order pinned; anything unreadable counts as none. */
+export const readPins = (userId: string | undefined = currentUserId()): string[] => {
+  const key = storageKeyFor(userId);
+  if (!key) {
+    return [];
+  }
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
     if (!Array.isArray(value)) {
       return [];
     }
@@ -21,9 +39,13 @@ export const readPins = (): string[] => {
   }
 };
 
-const writePins = (ids: string[]) => {
+const writePins = (userId: string | undefined, ids: string[]) => {
+  const key = storageKeyFor(userId);
+  if (!key) {
+    return;
+  }
   try {
-    localStorage.setItem(KEY, JSON.stringify(ids));
+    localStorage.setItem(key, JSON.stringify(ids));
   } catch {
     // storage blocked: the pins last as long as the page
   }
@@ -34,41 +56,91 @@ const isGone = (error: unknown) => isHttpError(error) && [400, 403, 404].include
 
 class PinnedAlbums {
   /** the pinned album ids, in the order pinned */
-  ids = $state<string[]>(readPins());
+  ids = $state<string[]>([]);
   /** what Gallery said of each pinned album (its name and cover), once asked */
   albums = $state.raw<Record<string, AlbumResponseDto>>({});
+  #userId: string | undefined;
+  #epoch = 0;
   // the albums being asked for (not state: nothing shows it)
   #asking: string[] = [];
 
   constructor() {
-    // another tab pinned or unpinned one
+    clearLegacyPins();
+    this.#syncAccount(currentUserId());
+    // another tab pinned or unpinned one for the same account
     globalThis.addEventListener?.('storage', (event: StorageEvent) => {
-      if (event.key === KEY) {
-        this.ids = readPins();
+      const activeKey = storageKeyFor(this.#userId);
+      if (activeKey && event.key === activeKey) {
+        this.ids = readPins(this.#userId);
       }
+    });
+    eventManager.on({
+      AuthLogout: () => this.reset(),
+      AuthUserLoaded: (user) => this.#syncAccount(authManager.isSharedLink ? undefined : user.id),
     });
   }
 
+  reset() {
+    this.#epoch++;
+    this.#userId = undefined;
+    this.ids = [];
+    this.albums = {};
+    this.#asking = [];
+    clearLegacyPins();
+  }
+
+  #syncAccount(userId: string | undefined) {
+    if (userId === this.#userId) {
+      return;
+    }
+    this.#epoch++;
+    this.#userId = userId;
+    this.albums = {};
+    this.#asking = [];
+    this.ids = readPins(userId);
+  }
+
+  #ensureAccount() {
+    const userId = currentUserId();
+    if (userId !== this.#userId) {
+      this.#syncAccount(userId);
+    }
+    return userId;
+  }
+
   has(albumId: string) {
-    return this.ids.includes(albumId);
+    const userId = currentUserId();
+    return !!userId && userId === this.#userId && this.ids.includes(albumId);
   }
 
   pin(albumId: string) {
-    if (!this.has(albumId)) {
+    const userId = this.#ensureAccount();
+    if (!userId) {
+      return;
+    }
+    if (!this.ids.includes(albumId)) {
       this.ids = [...this.ids, albumId];
-      writePins(this.ids);
+      writePins(userId, this.ids);
     }
   }
 
   unpin(albumId: string) {
-    if (this.has(albumId)) {
+    const userId = this.#ensureAccount();
+    if (!userId) {
+      return;
+    }
+    if (this.ids.includes(albumId)) {
       this.ids = this.ids.filter((id) => id !== albumId);
-      writePins(this.ids);
+      writePins(userId, this.ids);
     }
   }
 
   toggle(albumId: string) {
-    if (this.has(albumId)) {
+    const userId = this.#ensureAccount();
+    if (!userId) {
+      return;
+    }
+    if (this.ids.includes(albumId)) {
       this.unpin(albumId);
     } else {
       this.pin(albumId);
@@ -77,18 +149,28 @@ class PinnedAlbums {
 
   /** The pinned albums Gallery has named, in the order pinned. */
   get shown() {
+    const userId = currentUserId();
+    if (!userId || userId !== this.#userId) {
+      return [];
+    }
     return this.ids.flatMap((id) => (Object.hasOwn(this.albums, id) ? [this.albums[id]] : []));
   }
 
   /** What the page already knows of an album (an edit, a rename), kept while it is pinned. */
   remember(album: AlbumResponseDto) {
-    if (this.has(album.id)) {
+    if (!this.#ensureAccount()) {
+      return;
+    }
+    if (this.ids.includes(album.id)) {
       this.albums = { ...this.albums, [album.id]: album };
     }
   }
 
   /** An album that is gone leaves the list. */
   forget(albumId: string) {
+    if (!this.#ensureAccount()) {
+      return;
+    }
     this.unpin(albumId);
     if (Object.hasOwn(this.albums, albumId)) {
       const { [albumId]: _, ...rest } = this.albums;
@@ -98,18 +180,32 @@ class PinnedAlbums {
 
   /** Asks Gallery for each pinned album not known yet; one that is gone is unpinned, one it cannot reach waits. */
   async load() {
+    const userId = this.#ensureAccount();
+    if (!userId) {
+      return;
+    }
+    const epoch = this.#epoch;
     const missing = this.ids.filter((id) => !Object.hasOwn(this.albums, id) && !this.#asking.includes(id));
     await Promise.all(
       missing.map(async (id) => {
         this.#asking.push(id);
         try {
-          this.remember(await getAlbumInfo({ id }));
+          const album = await getAlbumInfo({ id });
+          if (epoch !== this.#epoch || this.#userId !== userId || currentUserId() !== userId) {
+            return;
+          }
+          this.remember(album);
         } catch (error) {
+          if (epoch !== this.#epoch || this.#userId !== userId || currentUserId() !== userId) {
+            return;
+          }
           if (isGone(error)) {
             this.forget(id);
           }
         } finally {
-          this.#asking = this.#asking.filter((asked) => asked !== id);
+          if (epoch === this.#epoch) {
+            this.#asking = this.#asking.filter((asked) => asked !== id);
+          }
         }
       }),
     );

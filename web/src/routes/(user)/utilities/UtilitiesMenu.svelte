@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { vaultEdition } from '$lib/gallery/edition';
-  import { curatorOffers } from '$lib/gallery/libraries/library-context.svelte';
-  import AppDownloadModal from '$lib/modals/AppDownloadModal.svelte';
-  import ObtainiumConfigModal from '$lib/modals/ObtainiumConfigModal.svelte';
-  import { Route } from '$lib/route';
+  import { CleanupRoute } from '#lib/gallery/cleanup/cleanup-route.ts';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
+  import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+  import AppDownloadModal from '#lib/modals/AppDownloadModal.svelte';
+  import ObtainiumConfigModal from '#lib/modals/ObtainiumConfigModal.svelte';
+  import { Route } from '#lib/route.ts';
   import { Icon, modalManager } from '@immich/ui';
   import {
+    mdiBroom,
     mdiCellphoneArrowDownVariant,
     mdiContentDuplicate,
     mdiCrosshairsGps,
@@ -17,6 +19,7 @@
   import { t } from 'svelte-i18n';
 
   const links = [
+    { href: CleanupRoute.utility(), icon: mdiBroom, label: $t('cleanup') },
     { href: Route.duplicatesUtility(), icon: mdiContentDuplicate, label: $t('review_duplicates') },
     { href: Route.largeFileUtility(), icon: mdiImageSizeSelectLarge, label: $t('review_large_files') },
     // Local Omarchy layer: locations are set on a map, which a vault's Gallery has none of (gallery/edition)

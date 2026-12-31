@@ -1,33 +1,27 @@
+import QueryTestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
+import { queryClient } from '#lib/queries/client.ts';
+import { getServerConfigQuery } from '#lib/queries/server-info.query.ts';
+import { sidebarRowsHidden } from '#lib/stores/sidebar-rows.ts';
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { get } from 'svelte/store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { sidebarRowsHidden } from '$lib/stores/sidebar-rows';
 import FeatureSettings from './FeatureSettings.svelte';
 
 const mocks = vi.hoisted(() => ({
   open: ['memories'],
   preferences: {} as Record<string, unknown>,
-  serverConfig: {} as Record<string, unknown>,
   setPreferences: vi.fn(),
   updateMyPreferences: vi.fn(),
 }));
 
-vi.mock(import('$lib/managers/auth-manager.svelte'), () => ({
+vi.mock(import('#lib/managers/auth-manager.svelte.ts'), () => ({
   authManager: {
     get preferences() {
       return mocks.preferences;
     },
     setPreferences: mocks.setPreferences,
-  } as never,
-}));
-
-vi.mock(import('$lib/managers/server-config-manager.svelte'), () => ({
-  serverConfigManager: {
-    get value() {
-      return mocks.serverConfig;
-    },
   } as never,
 }));
 
@@ -38,7 +32,7 @@ vi.mock(import('@immich/sdk'), async (importOriginal) => {
 
 // SettingAccordion drives open/close through accordionManager (which navigates via goto);
 // stub it to keep the memories section open and avoid SvelteKit navigation in tests.
-vi.mock(import('$lib/managers/accordion-manager.svelte'), () => ({
+vi.mock(import('#lib/managers/accordion-manager.svelte.ts'), () => ({
   accordionManager: {
     isOpen: (key: string) => mocks.open.includes(key),
     open: vi.fn(),
@@ -46,6 +40,9 @@ vi.mock(import('$lib/managers/accordion-manager.svelte'), () => ({
   } as never,
 }));
 
+// FeatureSettings reads the server config through createPreloadedQuery; the user config comes from gallery-setup's
+// defaults
+const renderSettings = () => render(QueryTestWrapper, { component: FeatureSettings, componentProps: {} });
 describe('FeatureSettings memory types', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -53,12 +50,14 @@ describe('FeatureSettings memory types', () => {
     mocks.preferences = {
       memories: { enabled: true, duration: 5, types: { on_this_day: true, birthday: false, recent_trip: true } },
     };
-    mocks.serverConfig = { availableMemoryTypes: ['on_this_day', 'birthday', 'recent_trip'] };
+    queryClient.setQueryData(getServerConfigQuery().queryKey, {
+      availableMemoryTypes: ['on_this_day', 'birthday', 'recent_trip'],
+    } as never);
     mocks.updateMyPreferences.mockResolvedValue(mocks.preferences);
   });
 
   it('renders a toggle per available memory type reflecting the preference', () => {
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'memory_type_on_this_day' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'memory_type_birthday' })).not.toBeChecked();
@@ -67,26 +66,30 @@ describe('FeatureSettings memory types', () => {
 
   it('saves memory type changes without altering enabled or duration', async () => {
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
 
     await user.click(screen.getByRole('switch', { name: 'memory_type_birthday' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
-    expect(mocks.updateMyPreferences).toHaveBeenCalledWith({
-      userPreferencesUpdateDto: expect.objectContaining({
-        memories: {
-          enabled: true,
-          duration: 5,
-          types: { on_this_day: true, birthday: true, recent_trip: true },
-          sidebarWeb: true,
-        },
-      }),
+    await waitFor(() => {
+      expect(mocks.updateMyPreferences).toHaveBeenCalledWith({
+        userPreferencesUpdateDto: expect.objectContaining({
+          memories: {
+            enabled: true,
+            duration: 5,
+            types: { on_this_day: true, birthday: true, recent_trip: true },
+            sidebarWeb: true,
+          },
+        }),
+      });
     });
   });
 
   it('does not render a toggle for an unavailable memory type', () => {
-    mocks.serverConfig = { availableMemoryTypes: ['on_this_day', 'birthday'] };
-    render(FeatureSettings);
+    queryClient.setQueryData(getServerConfigQuery().queryKey, {
+      availableMemoryTypes: ['on_this_day', 'birthday'],
+    } as never);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'memory_type_on_this_day' })).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: 'memory_type_recent_trip' })).toBeNull();
@@ -105,12 +108,15 @@ describe('memories preference payload', () => {
     mocks.preferences = {
       memories: { enabled: true, duration: 5, types: { on_this_day: true, birthday: false } },
     };
-    mocks.serverConfig = { availableMemoryTypes: ['on_this_day', 'birthday'] };
+    queryClient.setQueryData(getServerConfigQuery().queryKey, {
+      availableMemoryTypes: ['on_this_day', 'birthday'],
+    } as never);
     mocks.updateMyPreferences.mockResolvedValue(mocks.preferences);
 
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
     await user.click(screen.getByRole('button', { name: 'save' }));
+    await waitFor(() => expect(mocks.updateMyPreferences).toHaveBeenCalled());
 
     const payload = mocks.updateMyPreferences.mock.calls.at(-1)?.[0].userPreferencesUpdateDto;
     expect(payload.memories).toEqual({
@@ -131,38 +137,39 @@ describe("People's sidebar switch", () => {
     vi.clearAllMocks();
     mocks.open = ['people'];
     mocks.preferences = { people: { enabled: true, sidebarWeb: false, minimumFaces: 3 } };
-    mocks.serverConfig = { availableMemoryTypes: [], minFaces: 3 };
+    queryClient.setQueryData(getServerConfigQuery().queryKey, { availableMemoryTypes: [], minFaces: 3 } as never);
     mocks.updateMyPreferences.mockResolvedValue(mocks.preferences);
     sidebarRowsHidden.set({});
   });
 
   it('shows People in the sidebar here, whatever the server preference says', () => {
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'sidebar' })).toBeChecked();
   });
 
   it('hides People in this browser on Save, and sends no sidebar preference', async () => {
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
 
     await user.click(screen.getByRole('switch', { name: 'sidebar' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
+    await waitFor(() => expect(mocks.updateMyPreferences).toHaveBeenCalled());
     const payload = mocks.updateMyPreferences.mock.calls.at(-1)?.[0].userPreferencesUpdateDto;
     expect(payload.people).toEqual({ enabled: true, minimumFaces: 3 });
-    expect(get(sidebarRowsHidden)).toEqual({ people: true });
+    await waitFor(() => expect(get(sidebarRowsHidden)).toEqual({ people: true }));
   });
 
   it('shows it again from the switch', async () => {
     sidebarRowsHidden.set({ people: true });
     const user = userEvent.setup();
-    render(FeatureSettings);
+    renderSettings();
 
     expect(screen.getByRole('switch', { name: 'sidebar' })).not.toBeChecked();
     await user.click(screen.getByRole('switch', { name: 'sidebar' }));
     await user.click(screen.getByRole('button', { name: 'save' }));
 
-    expect(get(sidebarRowsHidden)).toEqual({});
+    await waitFor(() => expect(get(sidebarRowsHidden)).toEqual({}));
   });
 });

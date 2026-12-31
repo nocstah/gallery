@@ -1,12 +1,13 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Writable } from 'node:stream';
+import { TransactionHandle } from 'src/database.js';
 import { AlbumUserRole, AssetVisibility, MemoryType, SyncEntityType, SyncRequestType } from 'src/enum.js';
 import { GallerySyncStreams } from 'src/gallery/utils/gallery-sync.streams.js';
 import { SYNC_TYPES_ORDER, SyncService } from 'src/services/sync.service.js';
 import { ClientDisconnectedError } from 'src/utils/response.js';
 import { send, serialize, toAck } from 'src/utils/sync.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
-import { newUuid } from 'test/small.factory.js';
+import { factory, newUuid } from 'test/small.factory.js';
 import { ServiceMocks, makeStream, newTestService } from 'test/utils.js';
 
 type TestStream = {
@@ -136,9 +137,9 @@ const parseChunks = (chunks: string[]) => {
 };
 
 /**
- * Create mock sub-repos for SyncRepository. The automock doesn't handle
- * nested instance properties created in the constructor, so we wire them up manually.
- */
+Create mock sub-repos for SyncRepository. The automock doesn't handle
+nested instance properties created in the constructor, so we wire them up manually.
+*/
 const makeSub = () => ({
   getDeletes: vi.fn().mockReturnValue(makeStream([])),
   getUpserts: vi.fn().mockReturnValue(makeStream([])),
@@ -200,6 +201,12 @@ const setupSyncMocks = (mocks: ServiceMocks) => {
     sharedSpaceAlbumHidden: makeSub(),
     sharedSpaceAlbumFolder: makeSub(),
     sharedSpaceAlbumToAsset: makeSub(),
+    sharedSpacePerson: makeSub(),
+    sharedSpaceAssetFace: makeSub(),
+    sharedSpacePersonFace: makeSub(),
+    sharedSpacePersonAlias: makeSub(),
+    faceIdentityFavorite: makeSub(),
+    personIdentity: makeSub(),
   };
 
   // Assign onto the mock; the fork streams live on GallerySyncRepository, backed by the same sub-mocks.
@@ -220,6 +227,7 @@ describe('isForkAwareClient', () => {
   const upstreamTypes = [
     'AlbumsV1',
     'AlbumsV2',
+    'AlbumsV3',
     'AlbumUsersV1',
     'AlbumToAssetsV1',
     'AlbumAssetsV1',
@@ -249,6 +257,7 @@ describe('isForkAwareClient', () => {
     'AssetFacesV2',
     'AssetFacesV3',
     'UserMetadataV1',
+    'PendingResetV1',
   ] as SyncRequestType[];
 
   it('should be false for a request made only of upstream types', () => {
@@ -264,6 +273,12 @@ describe('isForkAwareClient', () => {
   });
 });
 
+// Streams read through this handle; the mocked repositories ignore it.
+const trx = {
+  commit: vi.fn(),
+  [Symbol.asyncDispose]: () => Promise.resolve(),
+} as unknown as TransactionHandle;
+
 describe(SyncService.name, () => {
   let sut: SyncService;
   let mocks: ServiceMocks;
@@ -271,6 +286,7 @@ describe(SyncService.name, () => {
 
   beforeEach(() => {
     ({ sut, mocks } = newTestService(SyncService));
+    mocks.database.transaction.mockResolvedValue(trx);
     syncSubs = setupSyncMocks(mocks);
     // These strict mocks need implementations since they're called in test paths
     mocks.syncCheckpoint.upsertAll.mockResolvedValue(undefined as any);
@@ -661,26 +677,6 @@ describe(SyncService.name, () => {
       expect(messages.some((m: any) => m.type === SyncEntityType.AssetEditV1)).toBe(true);
     });
 
-    it('should handle AlbumsV1 sync type', async () => {
-      const { writable, chunks } = makeWritable();
-      const deleteId = newUuid();
-      const updateId = newUuid();
-
-      mocks.session.isPendingSyncReset.mockResolvedValue(false);
-      mocks.syncCheckpoint.getAll.mockResolvedValue([]);
-      mocks.syncCheckpoint.getNow.mockResolvedValue({ nowId: 'now-id' });
-      syncSubs.album.getDeletes.mockReturnValue(makeStream([{ id: deleteId, albumId: 'alb-1' }]));
-      syncSubs.album.getUpserts.mockReturnValue(
-        makeStream([{ updateId, id: 'alb-1', albumName: 'My Album', ownerId: 'u1' }]),
-      );
-
-      await sut.stream(authStub.user1, writable, { types: [SyncRequestType.AlbumsV1] });
-
-      const messages = parseChunks(chunks);
-      expect(messages.some((m: any) => m.type === SyncEntityType.AlbumDeleteV1)).toBe(true);
-      expect(messages.some((m: any) => m.type === SyncEntityType.AlbumV1)).toBe(true);
-    });
-
     it('should handle MemoriesV1 sync type', async () => {
       const { writable, chunks } = makeWritable();
       const deleteId = newUuid();
@@ -752,7 +748,7 @@ describe(SyncService.name, () => {
       expect(memoryMessages).toHaveLength(2);
     });
 
-    it('should omit birthday memory upserts for every client, and still stream their deletes', async () => {
+    it('should omit birthday memory upserts on MemoriesV1 for every client, and still stream their deletes', async () => {
       for (const types of [
         [SyncRequestType.MemoriesV1],
         [SyncRequestType.MemoriesV1, SyncRequestType.SharedSpacesV1],
@@ -800,34 +796,38 @@ describe(SyncService.name, () => {
     });
 
     // immich-32167 added MemoriesV2 / MemoryToAssetsV2 and narrowed V1 to on_this_day. A Gallery
-    // server applies one policy to both versions: a stock Immich app at 3.3+ requests V2 from a
-    // Gallery server (its 5.x version clears upstream's 3.3.0 gate) and cannot decode `rule`, and
+    // server keeps upstream's split for `birthday` (V2 only: a client on V1 cannot decode it, and
+    // that includes every Gallery app before 5.8.0) and sends `rule` to fork-aware clients only: a
+    // stock Immich app at 3.3+ requests V2 from a Gallery server and cannot decode `rule`, and
     // installed Gallery apps stay on V1 yet need their rule memories and those memories' photos.
     describe('memory sync policy across MemoriesV1/V2 and MemoryToAssetsV1/V2', () => {
-      it('should send a stock client on_this_day only, on V1 and on V2', async () => {
+      it('should send a stock client on_this_day on V1, and on_this_day and birthday on V2', async () => {
         await expect(streamMemories(stockClient(SyncRequestType.MemoriesV1), SyncEntityType.MemoryV1)).resolves.toEqual(
           [MemoryType.OnThisDay],
         );
         await expect(streamMemories(stockClient(SyncRequestType.MemoriesV2), SyncEntityType.MemoryV2)).resolves.toEqual(
-          [MemoryType.OnThisDay],
+          [MemoryType.OnThisDay, MemoryType.Birthday],
         );
       });
 
-      it('should send a Gallery client on_this_day and rule, and never birthday, on V1 and on V2', async () => {
+      it('should send a Gallery client on_this_day and rule on V1, and birthday too on V2', async () => {
         await expect(
           streamMemories(galleryClient(SyncRequestType.MemoriesV1), SyncEntityType.MemoryV1),
         ).resolves.toEqual([MemoryType.OnThisDay, MemoryType.Rule]);
         await expect(
           streamMemories(galleryClient(SyncRequestType.MemoriesV2), SyncEntityType.MemoryV2),
-        ).resolves.toEqual([MemoryType.OnThisDay, MemoryType.Rule]);
+        ).resolves.toEqual([MemoryType.OnThisDay, MemoryType.Rule, MemoryType.Birthday]);
       });
 
       it('should scope memory photo links to the memory types the client is sent', async () => {
         for (const [types, expected] of [
           [stockClient(SyncRequestType.MemoryToAssetsV1), [MemoryType.OnThisDay]],
-          [stockClient(SyncRequestType.MemoryToAssetsV2), [MemoryType.OnThisDay]],
+          [stockClient(SyncRequestType.MemoryToAssetsV2), [MemoryType.OnThisDay, MemoryType.Birthday]],
           [galleryClient(SyncRequestType.MemoryToAssetsV1), [MemoryType.OnThisDay, MemoryType.Rule]],
-          [galleryClient(SyncRequestType.MemoryToAssetsV2), [MemoryType.OnThisDay, MemoryType.Rule]],
+          [
+            galleryClient(SyncRequestType.MemoryToAssetsV2),
+            [MemoryType.OnThisDay, MemoryType.Rule, MemoryType.Birthday],
+          ],
         ] as const) {
           syncSubs.memoryToAsset.getUpsertsForTypes.mockClear();
           const { writable } = makeWritable();
@@ -857,9 +857,15 @@ describe(SyncService.name, () => {
 
           await streamTypes([...types], SyncEntityType.PersonV1);
 
-          expect(syncSubs.person.getUpserts).toHaveBeenCalledWith(expect.anything(), withPets);
-          expect(syncSubs.assetFace.getUpsertsV2).toHaveBeenCalledWith(expect.anything(), withPets);
-          expect(syncSubs.assetFace.getUpsertsV3).toHaveBeenCalledWith(expect.anything(), withPets);
+          expect(syncSubs.person.getUpserts).toHaveBeenCalledWith(
+            expect.objectContaining({ forkAwareClient: withPets }),
+          );
+          expect(syncSubs.assetFace.getUpsertsV2).toHaveBeenCalledWith(
+            expect.objectContaining({ forkAwareClient: withPets }),
+          );
+          expect(syncSubs.assetFace.getUpsertsV3).toHaveBeenCalledWith(
+            expect.objectContaining({ forkAwareClient: withPets }),
+          );
         }
       });
     });
@@ -938,19 +944,6 @@ describe(SyncService.name, () => {
       const messages = parseChunks(chunks);
       expect(messages.some((m: any) => m.type === SyncEntityType.AssetFaceDeleteV1)).toBe(true);
       expect(messages.some((m: any) => m.type === SyncEntityType.AssetFaceV3)).toBe(true);
-    });
-
-    it('should reject deprecated AssetFacesV1 sync type', async () => {
-      const { writable, chunks } = makeWritable();
-
-      mocks.session.isPendingSyncReset.mockResolvedValue(false);
-      mocks.syncCheckpoint.getAll.mockResolvedValue([]);
-      mocks.syncCheckpoint.getNow.mockResolvedValue({ nowId: 'now-id' });
-
-      await expect(sut.stream(authStub.user1, writable, { types: [SyncRequestType.AssetFacesV1] })).rejects.toThrow(
-        BadRequestException,
-      );
-      expect(chunks).toEqual([]);
     });
 
     it('should handle UserMetadataV1 sync type', async () => {
@@ -1465,11 +1458,8 @@ describe(SyncService.name, () => {
   describe('SYNC_TYPES_ORDER', () => {
     // Every request type whose mobile handler writes into `remote_asset_entity`.
     const assetBearingTypes = [
-      SyncRequestType.AssetsV1,
       SyncRequestType.AssetsV2,
-      SyncRequestType.PartnerAssetsV1,
       SyncRequestType.PartnerAssetsV2,
-      SyncRequestType.AlbumAssetsV1,
       SyncRequestType.AlbumAssetsV2,
       SyncRequestType.SharedSpaceAssetsV1,
       SyncRequestType.LibraryAssetsV1,
@@ -1526,10 +1516,30 @@ describe(SyncService.name, () => {
       expect(syncSubs.sharedSpaceAlbumLink.cleanupAuditTable).toHaveBeenCalledWith(31);
       expect(syncSubs.sharedSpaceAlbumHidden.cleanupAuditTable).toHaveBeenCalledWith(31);
       expect(syncSubs.sharedSpaceAlbumFolder.cleanupAuditTable).toHaveBeenCalledWith(31);
+      expect(syncSubs.sharedSpacePerson.cleanupAuditTable).toHaveBeenCalledWith(31);
+      expect(syncSubs.sharedSpacePersonFace.cleanupAuditTable).toHaveBeenCalledWith(31);
+      expect(syncSubs.sharedSpacePersonAlias.cleanupAuditTable).toHaveBeenCalledWith(31);
+      expect(syncSubs.faceIdentityFavorite.cleanupAuditTable).toHaveBeenCalledWith(31);
+      expect(syncSubs.personIdentity.cleanupAuditTable).toHaveBeenCalledWith(31);
       expect(syncSubs.sharedSpaceAlbumToAsset.cleanupAuditTable).toHaveBeenCalledWith(31);
     });
   });
 
   // Removed: fork-era getFullSync/getDeltaSync tests — upstream PR #27804 "remove old timeline sync endpoints"
   // deleted AssetRepository.getAllForUserFullSync / getChangedDeltaSync and the corresponding service methods.
+});
+
+describe(SyncService.name, () => {
+  describe('setAcks', () => {
+    it('should reject a pending reset ack for a type that cannot reset', async () => {
+      const { sut, mocks } = newTestService(SyncService);
+      const auth = factory.auth({ session: {} });
+
+      await expect(sut.setAcks(auth, { acks: ['SyncPendingResetV1|AssetsV2'] })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+
+      expect(mocks.syncCheckpoint.deletePendingReset).not.toHaveBeenCalled();
+    });
+  });
 });

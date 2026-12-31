@@ -1,9 +1,10 @@
+import { undoManager } from '#lib/managers/undo-manager.svelte.ts';
+import type { JobRow } from '#lib/utils/curator.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { undoManager } from '$lib/managers/undo-manager.svelte';
-import type { JobRow } from '$lib/utils/curator';
-import { assetFactory } from '@test-data/factories/asset-factory';
 import AdjustPhoto from './AdjustPhoto.svelte';
+import { AdjustPreview } from './adjust-gl';
 
 // Local Omarchy layer: the photo viewer's Adjust panel against a stand-in Curator. happy-dom has no WebGL, so the panel
 // shows the photo as it is and says the preview needs WebGL 2; everything else works the same: the sliders, filters
@@ -23,8 +24,8 @@ const { curatorMock, sdkMock, toastMock, dialogMock } = vi.hoisted(() => ({
   dialogMock: vi.fn(),
 }));
 
-vi.mock('$lib/utils/curator', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/utils/curator')>()),
+vi.mock('#lib/utils/curator.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/utils/curator.ts')>()),
   curator: curatorMock,
 }));
 vi.mock('@immich/sdk', async (importOriginal) => ({
@@ -158,5 +159,135 @@ describe('AdjustPhoto', () => {
     await fireEvent.keyDown(document.body, { key: 'ArrowRight' });
     expect(outside).not.toHaveBeenCalled();
     document.removeEventListener('keydown', outside);
+  });
+
+  it('never accepts or closes when Cancel is clicked mid-follow', async () => {
+    let resolveJobs: ((rows: JobRow[]) => void) | undefined;
+    curatorMock.jobs.mockImplementationOnce(
+      () =>
+        new Promise<JobRow[]>((resolve) => {
+          resolveJobs = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    render(AdjustPhoto, { asset: original, onClose });
+    await fireEvent.input(slider('adjust_exposure'), { target: { value: '25' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'keep' }));
+    await waitFor(() => expect(curatorMock.jobs).toHaveBeenCalledTimes(1));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
+    expect(curatorMock.cancelJob).toHaveBeenCalledWith(7);
+
+    // Late resolution of the cancelled poll must not accept or close
+    resolveJobs?.([job({ status: 'done', result: { suggestion_id: 99 } })]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(curatorMock.decide).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('prevents re-entering the discard confirmation dialog on double cancel', async () => {
+    let resolveDialog: ((confirmed: boolean) => void) | undefined;
+    dialogMock.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveDialog = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    render(AdjustPhoto, { asset: original, onClose });
+    await fireEvent.input(slider('adjust_tint'), { target: { value: '15' } });
+
+    const cancelButton = screen.getByRole('button', { name: 'cancel' });
+    await fireEvent.click(cancelButton);
+    await fireEvent.click(cancelButton);
+    expect(dialogMock).toHaveBeenCalledTimes(1);
+
+    resolveDialog?.(false);
+    await Promise.resolve();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('AdjustPreview WebGL2 lifecycle', () => {
+  const makeFakeGl = (overrides: Record<string, unknown> = {}) => {
+    const loseContext = vi.fn();
+    const gl = {
+      MAX_TEXTURE_SIZE: 1,
+      VERTEX_SHADER: 2,
+      FRAGMENT_SHADER: 3,
+      COMPILE_STATUS: 4,
+      LINK_STATUS: 5,
+      TEXTURE_2D: 6,
+      TEXTURE_3D: 7,
+      LINEAR_MIPMAP_LINEAR: 8,
+      LINEAR: 9,
+      TEXTURE_MIN_FILTER: 10,
+      TEXTURE_MAG_FILTER: 11,
+      TEXTURE_WRAP_S: 12,
+      TEXTURE_WRAP_T: 13,
+      TEXTURE_WRAP_R: 14,
+      CLAMP_TO_EDGE: 15,
+      getParameter: vi.fn(() => 4096),
+      createShader: vi.fn((type: number) => ({ type })),
+      shaderSource: vi.fn(),
+      compileShader: vi.fn(),
+      getShaderParameter: vi.fn(() => true),
+      getShaderInfoLog: vi.fn(() => 'compile error'),
+      deleteShader: vi.fn(),
+      createProgram: vi.fn(() => ({ id: 'program' })),
+      attachShader: vi.fn(),
+      linkProgram: vi.fn(),
+      getProgramParameter: vi.fn(() => true),
+      getProgramInfoLog: vi.fn(() => 'link error'),
+      deleteProgram: vi.fn(),
+      getUniformLocation: vi.fn(() => ({})),
+      createTexture: vi.fn(() => ({ id: 'tex' })),
+      bindTexture: vi.fn(),
+      texParameteri: vi.fn(),
+      deleteTexture: vi.fn(),
+      isContextLost: vi.fn(() => false),
+      getExtension: vi.fn(() => ({ loseContext })),
+      ...overrides,
+    };
+    return { gl, loseContext };
+  };
+
+  it('deletes shaders immediately after link and removes context-lost listener on destroy', () => {
+    const { gl, loseContext } = makeFakeGl();
+    const canvas = document.createElement('canvas');
+    vi.spyOn(canvas, 'getContext').mockReturnValue(gl as unknown as WebGL2RenderingContext);
+    const onContextLost = vi.fn();
+
+    const instance = new AdjustPreview(canvas, { onContextLost });
+    expect(gl.deleteShader).toHaveBeenCalledTimes(2);
+
+    const lostEvent = new Event('webglcontextlost', { cancelable: true });
+    canvas.dispatchEvent(lostEvent);
+    expect(lostEvent.defaultPrevented).toBe(true);
+    expect(onContextLost).toHaveBeenCalledTimes(1);
+
+    instance.destroy();
+    expect(loseContext).toHaveBeenCalledTimes(1);
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    expect(onContextLost).toHaveBeenCalledTimes(1);
+  });
+
+  it('cleans up partial resources and loses context when init fails', () => {
+    let textureCount = 0;
+    const { gl, loseContext } = makeFakeGl({
+      createTexture: vi.fn(() => {
+        textureCount += 1;
+        return textureCount === 1 ? { id: 'photo' } : null;
+      }),
+    });
+    const canvas = document.createElement('canvas');
+    vi.spyOn(canvas, 'getContext').mockReturnValue(gl as unknown as WebGL2RenderingContext);
+
+    expect(() => new AdjustPreview(canvas)).toThrow('the preview texture could not be created');
+    expect(gl.deleteShader).toHaveBeenCalledTimes(2);
+    expect(gl.deleteTexture).toHaveBeenCalledTimes(1);
+    expect(gl.deleteProgram).toHaveBeenCalledTimes(1);
+    expect(loseContext).toHaveBeenCalledTimes(1);
   });
 });

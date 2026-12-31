@@ -4,6 +4,7 @@ on:
 
 env:
   TG_NON_INTERACTIVE: 'true'
+  MISE_ENV: ci
 
 jobs:
   checks:
@@ -126,7 +127,7 @@ jobs:
       - uses: ./.github/actions/apply-branding
 
       - name: Setup Mise
-        uses: immich-app/devtools/actions/use-mise@06a9ef925332c91be647d6256642b86b398592c8 # use-mise-action-v3.2.1
+        uses: immich-app/devtools/actions/use-mise@e92a4508ccceb1df90266909c3d6a11346af1ca3 # use-mise-action-v3.2.5
         with:
           github_token: ${{ github.token }}
 
@@ -183,8 +184,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TF_STATE_POSTGRES_CONN_STR: ${{ secrets.TF_STATE_POSTGRES_CONN_STR }}
         working-directory: 'deployment/modules/cloudflare/docs'
+        shell: bash
         run: |
-          mise run //deployment:tf output -- -json | jq -r '
+          mise run //deployment:tf output -json | jq -r '
             "projectName=\(.pages_project_name.value)",
             "subdomain=\(.immich_app_branch_subdomain.value)"
           ' >> $GITHUB_OUTPUT

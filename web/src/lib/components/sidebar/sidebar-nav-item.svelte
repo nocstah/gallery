@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { page } from '$app/state';
-  import { dropSpring, dropTarget, type DropTarget } from '$lib/managers/sidebar-drop.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
+  import { dropSpring, dropTarget, type DropTarget } from '#lib/managers/sidebar-drop.svelte.ts';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
   // @immich/ui re-exports its types (dist/index.d.ts: `export * from './types.js'`),
   // so IconLike / IconProps come from the package rather than being redeclared here.
   import { Icon, Link, type IconLike, type IconProps } from '@immich/ui';
   import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
   import type { Snippet } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { page } from '$app/state';
 
   interface Props {
     title: string;
@@ -66,7 +66,7 @@
   // valid identifier there - so the active tint is composed into the class string.
   const linkClass = $derived(
     [
-      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-3 transition-[padding,margin,width] delay-100 duration-100',
+      'hover:bg-subtle hover:text-primary flex place-items-center gap-4 rounded-e-full py-2 transition-[padding,margin,width] delay-100 duration-100',
       // Collapsed the row is a 3rem indicator inset 1rem, matching the navigation rail Google
       // Photos uses, rather than `w-full`. Full width made the highlight run flush to the rail's
       // start edge with the scrollbar gutter's width left over at the end - visibly lopsided,

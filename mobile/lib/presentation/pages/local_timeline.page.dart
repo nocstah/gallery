@@ -13,9 +13,6 @@ class LocalTimelinePage extends StatelessWidget {
 
   const LocalTimelinePage({super.key, required this.album});
 
-  // ignore: unused-code
-  static const timelineOverviewControlsEnabled = true;
-
   @override
   Widget build(BuildContext context) {
     return TimelineRouteScope(
@@ -23,6 +20,7 @@ class LocalTimelinePage extends StatelessWidget {
           ref.watch(timelineFactoryProvider).localAlbum(albumId: album.id, groupBy: groupBy, temporalScope: scope),
       child: Timeline(
         withGroupingPill: true,
+        justified: true,
         appBar: MesmerizingSliverAppBar(title: album.name),
         bottomSheet: const LocalAlbumBottomSheet(),
         showStorageIndicator: true,

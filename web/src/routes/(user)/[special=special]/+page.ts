@@ -1,9 +1,9 @@
+import { specialAlbums } from '#lib/managers/special-albums.svelte.ts';
+import { Route } from '#lib/route.ts';
+import { authenticate } from '#lib/utils/auth.ts';
+import { getFormatter } from '#lib/utils/i18n.ts';
 import { getAllAlbums } from '@immich/sdk';
 import { error, redirect } from '@sveltejs/kit';
-import { specialAlbums } from '$lib/managers/special-albums.svelte';
-import { Route } from '$lib/route';
-import { authenticate } from '$lib/utils/auth';
-import { getFormatter } from '$lib/utils/i18n';
 import type { PageLoad } from './$types';
 
 // Local Omarchy layer: a special album's sidebar row (/todo, /villa: managers/special-albums) opens the album, or, before
@@ -20,7 +20,11 @@ export const load = (async ({ params, url }) => {
   }
   const [album] = await getAllAlbums({ name: special.name, isOwned: true });
   if (album) {
-    redirect(307, Route.viewAlbum({ id: album.id }));
+    const folder = url.searchParams.get('folder');
+    const target = folder
+      ? `${Route.viewAlbum({ id: album.id })}?folder=${encodeURIComponent(folder)}`
+      : Route.viewAlbum({ id: album.id });
+    redirect(307, target);
   }
   const $t = await getFormatter();
 

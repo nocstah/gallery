@@ -1,28 +1,40 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { ShallowDehydrateObject } from 'kysely';
 import type { AssetFace } from 'src/database.js';
-import type { AuthDto } from 'src/dtos/auth.dto.js';
-import type { LinkedSpacePerson, SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { AssetResponseDto } from 'src/dtos/asset-response.dto.js';
-import { Permission } from 'src/enum.js';
+import type { AuthDto } from 'src/dtos/auth.dto.js';
+import type { SystemConfig } from 'src/dtos/config.dto.js';
+import type { SpatialSceneRepository } from 'src/gallery/repositories/spatial-scene.repository.js';
+import { checkAssetEditAccess } from 'src/gallery/utils/access-grants.js';
+import { isSpatialSceneEnabled, isSpatialSceneOffered } from 'src/gallery/utils/spatial-scene.js';
+import {
+  fillFromUploader,
+  forOtherMember,
+  lacksDetails,
+  mayFillFromUploader,
+} from 'src/gallery/utils/uploader-person-details.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { FaceIdentityRepository } from 'src/repositories/face-identity.repository.js';
-import { checkAccess } from 'src/utils/access.js';
-import { asDateTimeString } from 'src/utils/date.js';
+import type { LinkedSpacePerson, SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
+import { asDateString, asDateTimeString } from 'src/utils/date.js';
 import { applyResolvedIdentityMetadata } from 'src/utils/person-identity.js';
 
 type AssetResponseOverlayDependencies = {
   access: AccessRepository;
   faceIdentity: FaceIdentityRepository;
   sharedSpace: SharedSpaceRepository;
+  spatialScene: SpatialSceneRepository;
+  getConfig: () => Promise<SystemConfig>;
 };
 
 /**
- * Fork overlay on GET /assets/:id (AssetService.get), applied after upstream maps the asset: space-scoped people
- * (named in `spaceId`, or the space the server finds for the viewer), the owner's identity-resolved names and
- * birthdays, hidden-people filtering for album and partner viewers, and `canEdit`. Shared-link sessions are left as
- * upstream returns them.
- */
+Fork overlay on GET /assets/:id (AssetService.get), applied after upstream maps the asset: space-scoped people
+(named in `spaceId`, or the space the server finds for the viewer; the uploader's names fill in for a viewer who also
+reads the photo through an album or partner sharing), the owner's identity-resolved names and
+birthdays, hidden-people filtering for album and partner viewers, `canEdit`, and `spatialScene` with
+`spatialSceneChoice`. Shared-link sessions get only the two Spatial Scene fields; the rest is left as upstream
+returns them.
+*/
 export const applyAssetResponseOverlay = async (
   deps: AssetResponseOverlayDependencies,
   {
@@ -39,6 +51,9 @@ export const applyAssetResponseOverlay = async (
     faces: ShallowDehydrateObject<AssetFace>[];
   },
 ): Promise<void> => {
+  // Before the shared-link return: a link viewer may open the depth map like any other view of the photo.
+  Object.assign(data, await resolveSpatialScene(deps, id, faces));
+
   if (auth.sharedLink) {
     return;
   }
@@ -61,10 +76,7 @@ export const applyAssetResponseOverlay = async (
     if (hasSpaceAccess.size === 0 || !data.people) {
       data.people = [];
     } else {
-      const globalPersonIds = data.people.map((p) => p.id);
-      const spacePersonMap = await deps.sharedSpace.findSpacePersonsByLinkedPersonIds(spaceId, globalPersonIds);
-      applySpacePeople(data, spacePersonMap);
-      data.people = data.people.filter((p) => p.spacePersonId && !spacePersonMap.get(p.id)?.isHidden);
+      await resolveSpacePeople(deps, { auth, id, spaceId, data });
     }
   } else if (data.ownerId === auth.user.id) {
     // The owner is viewing their own asset with no space context. A name or birthday set in a
@@ -76,13 +88,7 @@ export const applyAssetResponseOverlay = async (
     // No spaceId — try to find a space containing this asset for this user
     const spaceForAsset = await deps.sharedSpace.findSpaceForAssetAndUser(id, auth.user.id);
     if (spaceForAsset) {
-      const globalPersonIds = (data.people || []).map((p) => p.id);
-      const spacePersonMap = await deps.sharedSpace.findSpacePersonsByLinkedPersonIds(
-        spaceForAsset.spaceId,
-        globalPersonIds,
-      );
-      applySpacePeople(data, spacePersonMap);
-      data.people = (data.people || []).filter((p) => p.spacePersonId && !spacePersonMap.get(p.id)?.isHidden);
+      await resolveSpacePeople(deps, { auth, id, spaceId: spaceForAsset.spaceId, data });
       data.resolvedSpaceId = spaceForAsset.spaceId;
     } else {
       // #796: no space contains this asset for the viewer, so they reach it through an album
@@ -94,8 +100,29 @@ export const applyAssetResponseOverlay = async (
 
   // #734: resolve editability once, here, where the space context already is. Never in
   // mapAsset — it has no AuthDto and feeds list endpoints, where this would be N+1.
-  const editable = await checkAccess(deps.access, { auth, permission: Permission.AssetUpdate, ids: [id] });
+  const editable = await checkAssetEditAccess(deps.access, { auth, ids: [id] });
   data.canEdit = editable.has(id);
+};
+
+const resolveSpatialScene = async (
+  deps: AssetResponseOverlayDependencies,
+  id: string,
+  faces: ShallowDehydrateObject<AssetFace>[],
+): Promise<Pick<AssetResponseDto, 'spatialScene' | 'spatialSceneChoice' | 'spatialSceneDepthMapCreatedAt'>> => {
+  const { machineLearning } = await deps.getConfig();
+  if (!isSpatialSceneEnabled(machineLearning)) {
+    return { spatialScene: false };
+  }
+  const scene = await deps.spatialScene.get(id);
+  if (!scene) {
+    // A choice can come before the map: offering it on a photo without one queues the map.
+    return { spatialScene: false, spatialSceneChoice: await deps.spatialScene.getOffer(id) };
+  }
+  return {
+    spatialScene: isSpatialSceneOffered(scene, machineLearning.spatialScene, faces),
+    spatialSceneChoice: scene.offered,
+    spatialSceneDepthMapCreatedAt: asDateTimeString(scene.createdAt),
+  };
 };
 
 const applyResolvedPersonMetadata = async (
@@ -125,6 +152,41 @@ const applyResolvedPersonMetadata = async (
   });
 };
 
+/**
+Replaces `data.people` with the people `spaceId` shows. A viewer who also reads the photo through a shared album or
+partner sharing keeps the uploader's name, birthday or person where the space has none (#917), unless the uploader turned
+off sharing person names there.
+*/
+const resolveSpacePeople = async (
+  deps: AssetResponseOverlayDependencies,
+  { auth, id, spaceId, data }: { auth: AuthDto; id: string; spaceId: string; data: AssetResponseDto },
+) => {
+  const people = data.people ?? [];
+  const spacePersonMap = await deps.sharedSpace.findSpacePersonsByLinkedPersonIds(
+    spaceId,
+    people.map((person) => person.id),
+  );
+  // Copied before the space's profile, its `isHidden` included, replaces what the uploader set.
+  const uploaderPeople = new Map(
+    people.filter((person) => !person.isHidden).map((person) => [person.id, { ...person }]),
+  );
+  applySpacePeople(data, spacePersonMap);
+
+  const candidates = people.filter((person) => !spacePersonMap.get(person.id)?.isHidden);
+  const isLacking = candidates.some(
+    (person) => uploaderPeople.has(person.id) && (!person.spacePersonId || lacksDetails(person)),
+  );
+  const canFill = isLacking && data.ownerId !== auth.user.id && (await mayFillFromUploader(deps, auth.user.id, id));
+
+  data.people = candidates.flatMap((person) => {
+    const uploader = canFill ? uploaderPeople.get(person.id) : undefined;
+    if (!person.spacePersonId) {
+      return uploader ? [forOtherMember(uploader, uploader)] : [];
+    }
+    return [uploader ? { ...person, ...fillFromUploader(person, uploader) } : person];
+  });
+};
+
 const applySpacePeople = (data: AssetResponseDto, spacePersonMap: Map<string, LinkedSpacePerson>) => {
   for (const person of data.people || []) {
     const spacePerson = spacePersonMap.get(person.id);
@@ -143,7 +205,7 @@ const applySpacePeople = (data: AssetResponseDto, spacePersonMap: Map<string, Li
     person.thumbnailPath = '';
 
     if (spacePerson.birthDate !== undefined) {
-      person.birthDate = spacePerson.birthDate ?? null;
+      person.birthDate = asDateString(spacePerson.birthDate);
     }
 
     if (spacePerson.updatedAt !== undefined) {

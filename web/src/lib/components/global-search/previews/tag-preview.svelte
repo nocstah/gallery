@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { offeredSpecialAlbums } from '$lib/managers/special-albums.svelte';
-  import { getAssetMediaUrl } from '$lib/utils';
-  import { shownAmongPhotos } from '$lib/utils/slips';
+  import type { PaletteTag } from '#lib/managers/global-search-manager.svelte.ts';
+  import { offeredSpecialAlbums } from '#lib/managers/special-albums.svelte.ts';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
+  import { tagSubtitle } from '#lib/utils/palette-tag.ts';
+  import { shownAmongPhotos } from '#lib/utils/slips.ts';
   import {
     AssetMediaSize,
     AssetVisibility,
@@ -13,9 +15,10 @@
   import { t } from 'svelte-i18n';
 
   interface Props {
-    tag: TagResponseDto;
+    tag: PaletteTag;
   }
   let { tag }: Props = $props();
+  const subtitle = $derived(tagSubtitle(tag, $t('shared')));
 
   let photos = $state<AssetResponseDto[]>([]);
   let loaded = $state(false);
@@ -65,6 +68,9 @@
 
 <div data-cmdk-preview-tag class="p-5">
   <div class="text-base font-semibold">{tag.name}</div>
+  {#if subtitle}
+    <div class="text-xs text-gray-500 dark:text-gray-400" data-testid="tag-preview-subtitle">{subtitle}</div>
+  {/if}
   {#if special}
     <div class="ws-album-icon-cover mt-3 size-[72px] rounded-md" aria-hidden="true" data-testid="tag-preview-special">
       <Icon icon={special.icon} size="36%" />

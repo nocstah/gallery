@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { type Expression, type ExpressionBuilder, type Kysely, type SqlBool } from 'kysely';
 import { InjectKysely } from 'nestjs-kysely';
-import type { SyncAck } from 'src/types.js';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
+import {
+  FaceIdentityFavoriteSync,
+  PersonIdentitySync,
+  SharedSpaceAssetFaceSync,
+  SharedSpacePersonAliasSync,
+  SharedSpacePersonFaceSync,
+  SharedSpacePersonSync,
+} from 'src/gallery/repositories/space-people-sync.repository.js';
 import {
   BaseSync,
   type SyncBackfillOptions,
@@ -11,24 +18,33 @@ import {
   type SyncQueryOptions,
 } from 'src/repositories/sync.repository.js';
 import { DB } from 'src/schema/index.js';
+import type { SyncAck } from 'src/types.js';
 import { asUuid } from 'src/utils/database.js';
 import { favoriteExistsFor } from 'src/utils/favorite.js';
-import { accessibleSpaceAlbums, accessibleSpaces, spaceVisibilityGate } from 'src/utils/shared-space-album-scope.js';
+import {
+  accessibleSpaceAlbums,
+  accessibleSpaces,
+  spaceAssetPathBranches,
+  spaceVisibilityGate,
+} from 'src/utils/shared-space-album-scope.js';
 
 // Same dummy arguments as sync.repository.ts, so the SQL docs render identical queries.
 const dummyBackfillOptions = {
+  trx: DummyValue.TRANSACTION,
   nowId: DummyValue.UUID,
   beforeUpdateId: DummyValue.UUID,
   afterUpdateId: DummyValue.UUID,
 };
 
 const dummyCreateAfterOptions = {
+  trx: DummyValue.TRANSACTION,
   nowId: DummyValue.UUID,
   userId: DummyValue.UUID,
   afterCreateId: DummyValue.UUID,
 };
 
 const dummyQueryOptions = {
+  trx: DummyValue.TRANSACTION,
   nowId: DummyValue.UUID,
   userId: DummyValue.UUID,
   ack: {
@@ -37,9 +53,9 @@ const dummyQueryOptions = {
 };
 
 /**
- * Gallery's sync streams (favorites overlay, shared spaces, libraries, space albums), kept out of
- * the upstream SyncRepository. SyncService reaches them through GallerySyncStreams.
- */
+Gallery's sync streams (favorites overlay, shared spaces, libraries, space albums), kept out of
+the upstream SyncRepository. SyncService reaches them through GallerySyncStreams.
+*/
 @Injectable()
 export class GallerySyncRepository {
   assetFavorite: AssetFavoriteSync;
@@ -48,6 +64,7 @@ export class GallerySyncRepository {
   sharedSpaceAsset: SharedSpaceAssetSync;
   sharedSpaceAssetExif: SharedSpaceAssetExifSync;
   sharedSpaceToAsset: SharedSpaceToAssetSync;
+  sharedSpaceStack: SharedSpaceStackSync;
   library: LibrarySync;
   libraryAsset: LibraryAssetSync;
   libraryAssetExif: LibraryAssetExifSync;
@@ -59,6 +76,12 @@ export class GallerySyncRepository {
   sharedSpaceAlbumToAsset: SharedSpaceAlbumToAssetSync;
   sharedSpaceAlbumAsset: SharedSpaceAlbumAssetSync;
   sharedSpaceAlbumAssetExif: SharedSpaceAlbumAssetExifSync;
+  sharedSpacePerson: SharedSpacePersonSync;
+  sharedSpaceAssetFace: SharedSpaceAssetFaceSync;
+  sharedSpacePersonFace: SharedSpacePersonFaceSync;
+  sharedSpacePersonAlias: SharedSpacePersonAliasSync;
+  faceIdentityFavorite: FaceIdentityFavoriteSync;
+  personIdentity: PersonIdentitySync;
 
   constructor(@InjectKysely() private db: Kysely<DB>) {
     this.assetFavorite = new AssetFavoriteSync(this.db);
@@ -67,6 +90,7 @@ export class GallerySyncRepository {
     this.sharedSpaceAsset = new SharedSpaceAssetSync(this.db);
     this.sharedSpaceAssetExif = new SharedSpaceAssetExifSync(this.db);
     this.sharedSpaceToAsset = new SharedSpaceToAssetSync(this.db);
+    this.sharedSpaceStack = new SharedSpaceStackSync(this.db);
     this.library = new LibrarySync(this.db);
     this.libraryAsset = new LibraryAssetSync(this.db);
     this.libraryAssetExif = new LibraryAssetExifSync(this.db);
@@ -78,6 +102,12 @@ export class GallerySyncRepository {
     this.sharedSpaceAlbumToAsset = new SharedSpaceAlbumToAssetSync(this.db);
     this.sharedSpaceAlbumAsset = new SharedSpaceAlbumAssetSync(this.db);
     this.sharedSpaceAlbumAssetExif = new SharedSpaceAlbumAssetExifSync(this.db);
+    this.sharedSpacePerson = new SharedSpacePersonSync(this.db);
+    this.sharedSpaceAssetFace = new SharedSpaceAssetFaceSync(this.db);
+    this.sharedSpacePersonFace = new SharedSpacePersonFaceSync(this.db);
+    this.sharedSpacePersonAlias = new SharedSpacePersonAliasSync(this.db);
+    this.faceIdentityFavorite = new FaceIdentityFavoriteSync(this.db);
+    this.personIdentity = new PersonIdentitySync(this.db);
   }
 }
 
@@ -154,8 +184,9 @@ export class SharedSpaceSync extends BaseSync {
   // Relies on the SharedSpaceService.create invariant that the creator is
   // always added as a member.
   @GenerateSql({ params: [dummyCreateAfterOptions] })
-  getCreatedAfter({ nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
-    return this.db
+  getCreatedAfter({ trx, nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
+    return trx
+      .unwrap()
       .selectFrom('shared_space_member')
       .select(['shared_space_member.spaceId as id', 'shared_space_member.createId'])
       .where('shared_space_member.userId', '=', userId)
@@ -475,8 +506,9 @@ export class LibrarySync extends BaseSync {
   //
   // See specs/2026-04-11-library-user-access-backfill-design.md.
   @GenerateSql({ params: [dummyCreateAfterOptions] })
-  getCreatedAfter({ nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
-    return this.db
+  getCreatedAfter({ trx, nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
+    return trx
+      .unwrap()
       .selectFrom('library_user')
       .select(['library_user.libraryId as id', 'library_user.createId'])
       .where('library_user.userId', '=', userId)
@@ -587,7 +619,8 @@ export class LibraryAssetSync extends BaseSync {
 
     // Existing arm: per-asset deletes from library_asset_audit (triggered when an
     // asset row is physically deleted from the DB — not a visibility flip).
-    const libraryAssetArm = this.db
+    const libraryAssetArm = options.trx
+      .unwrap()
       .selectFrom('library_asset_audit')
       .select(['library_asset_audit.id as id', 'library_asset_audit.assetId as assetId'])
       .where('library_asset_audit.id', '<', nowId)
@@ -598,7 +631,8 @@ export class LibraryAssetSync extends BaseSync {
     // when the owner flips a library-linked space asset to Hidden/Locked.
     // Owner-gated: the library owner never receives a visibility purge for their
     // own asset — only non-owner space members are purged.
-    const spaceLibraryAssetArm = this.db
+    const spaceLibraryAssetArm = options.trx
+      .unwrap()
       .selectFrom('shared_space_library_asset_audit')
       .innerJoin('asset', 'asset.id', 'shared_space_library_asset_audit.assetId')
       .select(['shared_space_library_asset_audit.id as id', 'shared_space_library_asset_audit.assetId as assetId'])
@@ -744,8 +778,9 @@ export class SharedSpaceAlbumSync extends BaseSync {
   // to a space the user belongs to, or when the user joins a space with
   // existing album links.
   @GenerateSql({ params: [dummyCreateAfterOptions] })
-  getCreatedAfter({ nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
-    return this.db
+  getCreatedAfter({ trx, nowId, userId, afterCreateId }: SyncCreatedAfterOptions) {
+    return trx
+      .unwrap()
       .selectFrom('shared_space_album_user')
       .select(['albumId as id', 'createId'])
       .where('userId', '=', userId)
@@ -989,7 +1024,8 @@ class SharedSpaceAlbumToAssetSync extends BaseSync {
   getBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
     const { nowId, beforeUpdateId, afterUpdateId } = options;
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .select(['album_asset.assetId as assetId', 'album_asset.albumId as albumId', 'album_asset.updateId'])
@@ -1003,7 +1039,8 @@ class SharedSpaceAlbumToAssetSync extends BaseSync {
       .where('asset.deletedAt', 'is', null);
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset')
       .innerJoin('asset', 'asset.id', 'album_space_asset.assetId')
       .select([
@@ -1032,14 +1069,16 @@ class SharedSpaceAlbumToAssetSync extends BaseSync {
     // (cross-owner contribution removals / delete / Hidden purge — #764). All arms are checkpoint-gated by
     // the same nowId/ack bounds and scoped to albums accessible to this user via the space. A single
     // ORDER BY id is applied over the whole union — per-arm ordering is invalid SQL.
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset_audit')
       .select(['id', 'assetId', 'albumId'])
       .where('id', '<', nowId)
       .$if(!!ack, (qb) => qb.where('id', '>', ack!.updateId))
       .where('albumId', 'in', (eb) => accessibleSpaceAlbums(eb, userId));
 
-    const spaceAlbumAssetArm = this.db
+    const spaceAlbumAssetArm = options.trx
+      .unwrap()
       .selectFrom('shared_space_album_asset_audit')
       // gaps-5: owner-gate the album visibility-purge arm to match the library arm — the album owner must
       // never receive a delete for their OWN hidden asset (over-purge). This table is purge-only (no delete
@@ -1059,7 +1098,8 @@ class SharedSpaceAlbumToAssetSync extends BaseSync {
     // asset row may already be gone on FK cascade → NO asset join. A contribution is never also an
     // owner's album_asset row (spec §5.1), so the owner has no independent path → NO ownerId filter:
     // every member, including the asset's owner, drops the edge on removal/delete/Hidden-purge.
-    const contributedAuditArm = this.db
+    const contributedAuditArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset_audit')
       .select(['id', 'assetId', 'albumId'])
       .where('id', '<', nowId)
@@ -1072,7 +1112,8 @@ class SharedSpaceAlbumToAssetSync extends BaseSync {
   @GenerateSql({ params: [dummyQueryOptions], stream: true })
   getUpserts(options: SyncQueryOptions) {
     const { userId, nowId, ack } = options;
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_asset.albumId')
@@ -1085,7 +1126,8 @@ class SharedSpaceAlbumToAssetSync extends BaseSync {
       // now-Hidden asset after the delete tombstone (resurrection); also blocks the metadata leak.
       .where((eb) => spaceVisibilityGate(eb));
 
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset')
       .innerJoin('asset', 'asset.id', 'album_space_asset.assetId')
       .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_space_asset.albumId')
@@ -1129,7 +1171,8 @@ class SharedSpaceAlbumAssetSync extends BaseSync {
     const { nowId, beforeUpdateId, afterUpdateId } = options;
 
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .innerJoin('album', 'album.id', 'album_asset.albumId')
@@ -1146,7 +1189,8 @@ class SharedSpaceAlbumAssetSync extends BaseSync {
       .where('asset.deletedAt', 'is', null);
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset')
       .innerJoin('asset', 'asset.id', 'album_space_asset.assetId')
       .innerJoin('album', 'album.id', 'album_space_asset.albumId')
@@ -1172,7 +1216,8 @@ class SharedSpaceAlbumAssetSync extends BaseSync {
     const { userId, nowId, ack } = options;
 
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('asset')
       .innerJoin('album_asset', 'album_asset.assetId', 'asset.id')
       .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_asset.albumId')
@@ -1187,7 +1232,8 @@ class SharedSpaceAlbumAssetSync extends BaseSync {
       .where((eb) => spaceVisibilityGate(eb));
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('asset')
       .innerJoin('album_space_asset', 'album_space_asset.assetId', 'asset.id')
       .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_space_asset.albumId')
@@ -1211,7 +1257,8 @@ class SharedSpaceAlbumAssetSync extends BaseSync {
     const { userId, nowId, ack } = options;
 
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
       .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_asset.albumId')
@@ -1227,7 +1274,8 @@ class SharedSpaceAlbumAssetSync extends BaseSync {
       .where('asset.deletedAt', 'is', null);
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset')
       .innerJoin('asset', 'asset.id', 'album_space_asset.assetId')
       .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_space_asset.albumId')
@@ -1259,7 +1307,8 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
     const { nowId, beforeUpdateId, afterUpdateId } = options;
 
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset')
       .innerJoin('asset_exif', 'asset_exif.assetId', 'album_asset.assetId')
       .innerJoin('album', 'album.id', 'album_asset.albumId')
@@ -1276,7 +1325,8 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
       .where('asset.deletedAt', 'is', null);
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset')
       .innerJoin('asset_exif', 'asset_exif.assetId', 'album_space_asset.assetId')
       .innerJoin('album', 'album.id', 'album_space_asset.albumId')
@@ -1302,7 +1352,8 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
     const { userId, nowId, ack } = options;
 
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('asset_exif')
       .innerJoin('album_asset', 'album_asset.assetId', 'asset_exif.assetId')
       .innerJoin('asset', 'asset.id', 'asset_exif.assetId')
@@ -1317,7 +1368,8 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
       .where((eb) => spaceVisibilityGate(eb));
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('asset_exif')
       .innerJoin('album_space_asset', 'album_space_asset.assetId', 'asset_exif.assetId')
       .innerJoin('asset', 'asset.id', 'asset_exif.assetId')
@@ -1341,7 +1393,8 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
     const { userId, nowId, ack } = options;
 
     // album_asset arm — the album owner's own membership (unchanged).
-    const albumAssetArm = this.db
+    const albumAssetArm = options.trx
+      .unwrap()
       .selectFrom('album_asset')
       .innerJoin('asset_exif', 'asset_exif.assetId', 'album_asset.assetId')
       .innerJoin('asset', 'asset.id', 'album_asset.assetId')
@@ -1357,7 +1410,8 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
       .where('asset.deletedAt', 'is', null);
 
     // album_space_asset arm — cross-owner contributions (#764). Mechanical mirror keyed on updateId.
-    const contributedArm = this.db
+    const contributedArm = options.trx
+      .unwrap()
       .selectFrom('album_space_asset')
       .innerJoin('asset_exif', 'asset_exif.assetId', 'album_space_asset.assetId')
       .innerJoin('asset', 'asset.id', 'album_space_asset.assetId')
@@ -1375,5 +1429,186 @@ class SharedSpaceAlbumAssetExifSync extends BaseSync {
       .where('asset.deletedAt', 'is', null);
 
     return albumAssetArm.union(contributedArm).orderBy('updateId', 'asc').stream();
+  }
+}
+
+// #1243: the stacks of other members' photos that reach the user through a space; mobile shows a stacked photo only
+// once it knows its stack. A stack follows its cover, along the paths SharedSpaceAssetSync, SharedSpaceAlbumAssetSync
+// and LibraryAssetSync take, and is not sent while its cover reaches none of the user's spaces. The trash is not a
+// filter: restoring a cover bumps only asset.updateId, which the space and album arms do not watch, so a stack held
+// back while its cover was trashed would never be sent.
+class SharedSpaceStackSync extends BaseSync {
+  @GenerateSql({ params: [dummyQueryOptions], stream: true })
+  getDeletes(options: SyncQueryOptions) {
+    // Like PartnerStackSync: every stack a fellow member deletes, since the audit row no longer says where it was.
+    const userId = options.userId;
+    return this.auditQuery('stack_audit', options)
+      .select(['stack_audit.id', 'stack_audit.stackId'])
+      .where('stack_audit.userId', '!=', userId)
+      .where('stack_audit.userId', 'in', (eb) =>
+        eb
+          .selectFrom('shared_space_member')
+          .select('shared_space_member.userId')
+          .where('shared_space_member.spaceId', 'in', (eb) => accessibleSpaces(eb, userId)),
+      )
+      .stream();
+  }
+
+  // Whatever brings a stack, each arm keyed on its own row: the stack changed (new stack, new cover); its cover was
+  // added to a space or a linked album, or shown again (the visibility restores bump these rows); a library cover
+  // changed, as LibraryAssetSync.getUpserts.
+  @GenerateSql({ params: [dummyQueryOptions], stream: true })
+  getUpserts(options: SyncQueryOptions) {
+    const { userId, nowId, ack } = options;
+
+    const stackArm = options.trx
+      .unwrap()
+      .selectFrom('stack')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('stack.updateId')
+      .where('stack.updateId', '<', nowId)
+      .$if(!!ack, (qb) => qb.where('stack.updateId', '>', ack!.updateId))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb))
+      .where((eb) =>
+        eb.or(
+          spaceAssetPathBranches(eb, {
+            correlateAssetId: 'asset.id',
+            correlateLibraryId: 'asset.libraryId',
+            scope: { memberUserId: userId },
+            albumTimelineGate: 'none',
+          }),
+        ),
+      );
+
+    const spaceArm = options.trx
+      .unwrap()
+      .selectFrom('shared_space_asset')
+      .innerJoin('stack', 'stack.primaryAssetId', 'shared_space_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('shared_space_asset.updateId')
+      .where('shared_space_asset.updateId', '<', nowId)
+      .$if(!!ack, (qb) => qb.where('shared_space_asset.updateId', '>', ack!.updateId))
+      .where('shared_space_asset.spaceId', 'in', (eb) => accessibleSpaces(eb, userId))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb));
+
+    const albumArm = options.trx
+      .unwrap()
+      .selectFrom('album_asset')
+      .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_asset.albumId')
+      .innerJoin('stack', 'stack.primaryAssetId', 'album_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('album_asset.updateId')
+      .where('album_asset.updateId', '<', nowId)
+      .$if(!!ack, (qb) => qb.where('album_asset.updateId', '>', ack!.updateId))
+      .where('shared_space_album_user.userId', '=', userId)
+      .where('album_asset.albumId', 'in', (eb) => accessibleSpaceAlbums(eb, userId))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb));
+
+    const contributedArm = options.trx
+      .unwrap()
+      .selectFrom('album_space_asset')
+      .innerJoin('shared_space_album_user', 'shared_space_album_user.albumId', 'album_space_asset.albumId')
+      .innerJoin('stack', 'stack.primaryAssetId', 'album_space_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('album_space_asset.updateId')
+      .where('album_space_asset.updateId', '<', nowId)
+      .$if(!!ack, (qb) => qb.where('album_space_asset.updateId', '>', ack!.updateId))
+      .where('shared_space_album_user.userId', '=', userId)
+      .where('album_space_asset.albumId', 'in', (eb) => accessibleSpaceAlbums(eb, userId))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb))
+      .where((eb) => contributionVisibleToMember(eb, userId));
+
+    const libraryArm = options.trx
+      .unwrap()
+      .selectFrom('asset')
+      .innerJoin('stack', 'stack.primaryAssetId', 'asset.id')
+      .select(columns.syncStack)
+      .select('asset.updateId')
+      .where('asset.updateId', '<', nowId)
+      .$if(!!ack, (qb) => qb.where('asset.updateId', '>', ack!.updateId))
+      .where('asset.libraryId', 'in', (eb) => accessibleLibraries(eb, userId))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb));
+
+    return stackArm
+      .union(spaceArm)
+      .union(albumArm)
+      .union(contributedArm)
+      .union(libraryArm)
+      .orderBy('updateId', 'asc')
+      .stream();
+  }
+
+  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
+  getSpaceBackfill(options: SyncBackfillOptions, spaceId: string, userId: string) {
+    return this.backfillQuery('shared_space_asset', options)
+      .innerJoin('stack', 'stack.primaryAssetId', 'shared_space_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('shared_space_asset.updateId')
+      .where('shared_space_asset.spaceId', '=', spaceId)
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb))
+      .stream();
+  }
+
+  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
+  getAlbumBackfill(options: SyncBackfillOptions, albumId: string, userId: string) {
+    const { nowId, beforeUpdateId, afterUpdateId } = options;
+
+    const albumArm = options.trx
+      .unwrap()
+      .selectFrom('album_asset')
+      .innerJoin('album', 'album.id', 'album_asset.albumId')
+      .innerJoin('stack', 'stack.primaryAssetId', 'album_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('album_asset.updateId')
+      .where('album_asset.albumId', '=', albumId)
+      .where('album.deletedAt', 'is', null)
+      .where('album_asset.updateId', '<', nowId)
+      .where('album_asset.updateId', '<=', beforeUpdateId)
+      .$if(!!afterUpdateId, (qb) => qb.where('album_asset.updateId', '>', afterUpdateId!))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb));
+
+    const contributedArm = options.trx
+      .unwrap()
+      .selectFrom('album_space_asset')
+      .innerJoin('album', 'album.id', 'album_space_asset.albumId')
+      .innerJoin('stack', 'stack.primaryAssetId', 'album_space_asset.assetId')
+      .innerJoin('asset', 'asset.id', 'stack.primaryAssetId')
+      .select(columns.syncStack)
+      .select('album_space_asset.updateId')
+      .where('album_space_asset.albumId', '=', albumId)
+      .where('album.deletedAt', 'is', null)
+      .where('album_space_asset.updateId', '<', nowId)
+      .where('album_space_asset.updateId', '<=', beforeUpdateId)
+      .$if(!!afterUpdateId, (qb) => qb.where('album_space_asset.updateId', '>', afterUpdateId!))
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb))
+      .where((eb) => contributionVisibleToMember(eb, userId));
+
+    return albumArm.union(contributedArm).orderBy('updateId', 'asc').stream();
+  }
+
+  @GenerateSql({ params: [dummyBackfillOptions, DummyValue.UUID, DummyValue.UUID], stream: true })
+  getLibraryBackfill(options: SyncBackfillOptions, libraryId: string, userId: string) {
+    return this.backfillQuery('asset', options)
+      .innerJoin('stack', 'stack.primaryAssetId', 'asset.id')
+      .select(columns.syncStack)
+      .select('asset.updateId')
+      .where('asset.libraryId', '=', libraryId)
+      .where('stack.ownerId', '!=', userId)
+      .where((eb) => spaceVisibilityGate(eb))
+      .stream();
   }
 }

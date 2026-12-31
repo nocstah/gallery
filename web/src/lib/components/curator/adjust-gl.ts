@@ -52,15 +52,17 @@ export type Draw = {
 
 export class AdjustPreview {
   readonly maxSize: number;
+  #canvas: HTMLCanvasElement;
   #gl: WebGL2RenderingContext;
   #program: WebGLProgram;
   #photo: WebGLTexture;
   #table: WebGLTexture;
   #points = 0;
   #uniforms: Record<'photo' | 'table' | 'frame' | 'points' | 'vignette' | 'original', WebGLUniformLocation | null>;
+  #onContextLost: (event: Event) => void;
 
   /** throws when the browser has no WebGL2 */
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options?: { onContextLost?: () => void }) {
     const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -71,47 +73,104 @@ export class AdjustPreview {
     if (!gl) {
       throw new Error('WebGL2 is not available');
     }
+    this.#canvas = canvas;
     this.#gl = gl;
-    this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-    this.#program = this.#link();
-    this.#uniforms = {
-      photo: gl.getUniformLocation(this.#program, 'photo'),
-      table: gl.getUniformLocation(this.#program, 'table'),
-      frame: gl.getUniformLocation(this.#program, 'frame'),
-      points: gl.getUniformLocation(this.#program, 'points'),
-      vignette: gl.getUniformLocation(this.#program, 'vignette'),
-      original: gl.getUniformLocation(this.#program, 'original'),
+
+    let program: WebGLProgram | null = null;
+    let photo: WebGLTexture | null = null;
+    let table: WebGLTexture | null = null;
+    try {
+      this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+      program = this.#link();
+      this.#program = program;
+      this.#uniforms = {
+        photo: gl.getUniformLocation(program, 'photo'),
+        table: gl.getUniformLocation(program, 'table'),
+        frame: gl.getUniformLocation(program, 'frame'),
+        points: gl.getUniformLocation(program, 'points'),
+        vignette: gl.getUniformLocation(program, 'vignette'),
+        original: gl.getUniformLocation(program, 'original'),
+      };
+      photo = this.#texture(gl.TEXTURE_2D, gl.LINEAR_MIPMAP_LINEAR);
+      table = this.#texture(gl.TEXTURE_3D, gl.LINEAR);
+      this.#photo = photo;
+      this.#table = table;
+    } catch (error) {
+      if (table) {
+        gl.deleteTexture(table);
+      }
+      if (photo) {
+        gl.deleteTexture(photo);
+      }
+      if (program) {
+        gl.deleteProgram(program);
+      }
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      throw error;
+    }
+
+    this.#onContextLost = (event: Event) => {
+      event.preventDefault();
+      options?.onContextLost?.();
     };
-    this.#photo = this.#texture(gl.TEXTURE_2D, gl.LINEAR_MIPMAP_LINEAR);
-    this.#table = this.#texture(gl.TEXTURE_3D, gl.LINEAR);
+    canvas.addEventListener('webglcontextlost', this.#onContextLost);
   }
 
-  #compile(type: number, source: string) {
+  #compile(type: number, source: string): WebGLShader {
     const gl = this.#gl;
-    const shader = gl.createShader(type)!;
+    const shader = gl.createShader(type);
+    if (!shader) {
+      throw new Error('the preview shader could not be created');
+    }
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      throw new Error(gl.getShaderInfoLog(shader) ?? 'the preview shader does not compile');
+      const info = gl.getShaderInfoLog(shader) ?? 'the preview shader does not compile';
+      gl.deleteShader(shader);
+      throw new Error(info);
     }
     return shader;
   }
 
-  #link() {
+  #link(): WebGLProgram {
     const gl = this.#gl;
     const program = gl.createProgram();
-    gl.attachShader(program, this.#compile(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(program, this.#compile(gl.FRAGMENT_SHADER, FRAGMENT));
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) ?? 'the preview shader does not link');
+    if (!program) {
+      throw new Error('the preview program could not be created');
     }
-    return program;
+    let vertex: WebGLShader | undefined;
+    let fragment: WebGLShader | undefined;
+    let linked = false;
+    try {
+      vertex = this.#compile(gl.VERTEX_SHADER, VERTEX);
+      fragment = this.#compile(gl.FRAGMENT_SHADER, FRAGMENT);
+      gl.attachShader(program, vertex);
+      gl.attachShader(program, fragment);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(program) ?? 'the preview shader does not link');
+      }
+      linked = true;
+      return program;
+    } finally {
+      if (vertex) {
+        gl.deleteShader(vertex);
+      }
+      if (fragment) {
+        gl.deleteShader(fragment);
+      }
+      if (!linked) {
+        gl.deleteProgram(program);
+      }
+    }
   }
 
-  #texture(target: number, minify: number) {
+  #texture(target: number, minify: number): WebGLTexture {
     const gl = this.#gl;
     const texture = gl.createTexture();
+    if (!texture) {
+      throw new Error('the preview texture could not be created');
+    }
     gl.bindTexture(target, texture);
     gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, minify);
     gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -124,9 +183,12 @@ export class AdjustPreview {
   }
 
   /** The photo, its pixels taken as they are: the caller drew it into an sRGB canvas, which converted its colours
-   * from the profile it carries, as Curator converts the full-size photo. */
+  from the profile it carries, as Curator converts the full-size photo. */
   photo(source: HTMLCanvasElement) {
     const gl = this.#gl;
+    if (gl.isContextLost()) {
+      return;
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.#photo);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
@@ -139,6 +201,9 @@ export class AdjustPreview {
   /** the colour table: `points` a side, four floats a point (lutData) */
   table(data: Float32Array, points: number) {
     const gl = this.#gl;
+    if (gl.isContextLost()) {
+      return;
+    }
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, this.#table);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
@@ -168,10 +233,13 @@ export class AdjustPreview {
 
   /** gives the GPU memory back at once instead of when the canvas is collected */
   destroy() {
+    this.#canvas.removeEventListener('webglcontextlost', this.#onContextLost);
     const gl = this.#gl;
-    gl.deleteTexture(this.#photo);
-    gl.deleteTexture(this.#table);
-    gl.deleteProgram(this.#program);
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!gl.isContextLost()) {
+      gl.deleteTexture(this.#photo);
+      gl.deleteTexture(this.#table);
+      gl.deleteProgram(this.#program);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
   }
 }

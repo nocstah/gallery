@@ -1,6 +1,6 @@
-import { getFilterSuggestions, getSearchSuggestions, Type } from '@immich/sdk';
+import { buildMapFilterConfig } from '#lib/utils/map-filter-config.ts';
+import { Type, getFilterSuggestions, getSearchSuggestions } from '@immich/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { buildMapFilterConfig } from '$lib/utils/map-filter-config';
 
 vi.mock('@immich/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@immich/sdk')>();
@@ -40,6 +40,7 @@ describe('buildMapFilterConfig', () => {
       'media',
       'favorites',
       'albums',
+      'aspect',
       'text',
     ]);
   });

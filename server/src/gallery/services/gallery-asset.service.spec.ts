@@ -1,10 +1,11 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { AssetType, JobName } from 'src/enum.js';
 import { GalleryAssetService } from 'src/gallery/services/gallery-asset.service.js';
+import { Resource } from 'src/resource-paths.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
 import { authStub } from 'test/fixtures/auth.stub.js';
 import { newUuid } from 'test/small.factory.js';
-import { ServiceMocks, newTestService } from 'test/utils.js';
+import { ServiceMocks, expectResourceEvents, newTestService } from 'test/utils.js';
 
 const video = (overrides: Record<string, unknown> = {}) => ({
   type: AssetType.Video,
@@ -60,6 +61,7 @@ describe(GalleryAssetService.name, () => {
       );
 
       expect(mocks.assetFavorite.addAll).not.toHaveBeenCalled();
+      expect(mocks.resource.send).not.toHaveBeenCalled();
     });
 
     it('calls addAll for the CALLER only when isFavorite is true', async () => {
@@ -70,6 +72,7 @@ describe(GalleryAssetService.name, () => {
 
       expect(mocks.assetFavorite.addAll).toHaveBeenCalledWith(auth.user.id, ['asset-1', 'asset-2']);
       expect(mocks.assetFavorite.removeAll).not.toHaveBeenCalled();
+      expectResourceEvents(mocks, { userIds: [auth.user.id], changed: [Resource.assets(), Resource.mapMarkers()] });
     });
 
     it('calls removeAll for the CALLER only when isFavorite is false', async () => {
@@ -134,6 +137,49 @@ describe(GalleryAssetService.name, () => {
     });
   });
 
+  describe('getSpaces', () => {
+    it("groups the caller's spaces by asset, keeping the assets it can read", async () => {
+      const auth = AuthFactory.create();
+      const [readable, unreadable, inNoSpace] = [newUuid(), newUuid(), newUuid()];
+      const [family, trips] = [newUuid(), newUuid()];
+      mocks.sharedSpace.getMemberSpaceIdsByAssetIds.mockResolvedValue([
+        { assetId: readable, spaceId: family },
+        { assetId: readable, spaceId: trips },
+        { assetId: unreadable, spaceId: family },
+      ]);
+      mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([readable]));
+
+      const result = await sut.getSpaces(auth, { assetIds: [readable, unreadable, inNoSpace] });
+
+      expect(mocks.sharedSpace.getMemberSpaceIdsByAssetIds).toHaveBeenCalledWith(auth.user.id, [
+        readable,
+        unreadable,
+        inNoSpace,
+      ]);
+      expect(mocks.access.asset.checkOwnerAccess).toHaveBeenCalledWith(
+        auth.user.id,
+        new Set([readable, unreadable]),
+        undefined,
+      );
+      expect(result).toEqual({ assets: [{ assetId: readable, spaceIds: [family, trips] }] });
+    });
+
+    it('checks no access when no asset is in a space', async () => {
+      const auth = AuthFactory.create();
+      mocks.sharedSpace.getMemberSpaceIdsByAssetIds.mockResolvedValue([]);
+
+      await expect(sut.getSpaces(auth, { assetIds: [newUuid()] })).resolves.toEqual({ assets: [] });
+      expect(mocks.access.asset.checkOwnerAccess).not.toHaveBeenCalled();
+    });
+
+    it("never lists a shared link owner's spaces", async () => {
+      const auth = AuthFactory.from().sharedLink().build();
+
+      await expect(sut.getSpaces(auth, { assetIds: [newUuid()] })).resolves.toEqual({ assets: [] });
+      expect(mocks.sharedSpace.getMemberSpaceIdsByAssetIds).not.toHaveBeenCalled();
+    });
+  });
+
   describe('video trim', () => {
     let assetId: string;
     beforeEach(() => {
@@ -142,7 +188,7 @@ describe(GalleryAssetService.name, () => {
     });
 
     describe('setTrim', () => {
-      it('stores the trim, marks the asset edited and queues the edit job', async () => {
+      it('stores the trim, marks the asset edited and queues the trim job', async () => {
         mocks.videoTrim.getForTrim.mockResolvedValue(video());
         mocks.media.probe.mockResolvedValue(videoStream);
 
@@ -155,7 +201,7 @@ describe(GalleryAssetService.name, () => {
         expect(mocks.videoTrim.upsert).toHaveBeenCalledWith(assetId, 5, 25);
         expect(mocks.asset.update).toHaveBeenCalledWith({ id: assetId, isEdited: true });
         expect(mocks.job.queue).toHaveBeenCalledWith({
-          name: JobName.AssetEditThumbnailGeneration,
+          name: JobName.AssetVideoTrimGenerate,
           data: { id: assetId },
         });
       });
@@ -193,7 +239,7 @@ describe(GalleryAssetService.name, () => {
         expect(mocks.videoTrim.delete).toHaveBeenCalledWith(assetId);
         expect(mocks.asset.update).toHaveBeenCalledWith({ id: assetId, isEdited: false });
         expect(mocks.job.queue).toHaveBeenCalledWith({
-          name: JobName.AssetEditThumbnailGeneration,
+          name: JobName.AssetVideoTrimGenerate,
           data: { id: assetId },
         });
       });
@@ -317,7 +363,7 @@ describe(GalleryAssetService.name, () => {
     });
 
     describe('removeTrim', () => {
-      it('deletes the trim, clears isEdited and queues the edit job', async () => {
+      it('deletes the trim, clears isEdited and queues the trim job', async () => {
         mocks.videoTrim.delete.mockResolvedValue(true);
 
         await sut.removeTrim(authStub.admin, assetId);
@@ -325,7 +371,7 @@ describe(GalleryAssetService.name, () => {
         expect(mocks.videoTrim.delete).toHaveBeenCalledWith(assetId);
         expect(mocks.asset.update).toHaveBeenCalledWith({ id: assetId, isEdited: false });
         expect(mocks.job.queue).toHaveBeenCalledWith({
-          name: JobName.AssetEditThumbnailGeneration,
+          name: JobName.AssetVideoTrimGenerate,
           data: { id: assetId },
         });
       });

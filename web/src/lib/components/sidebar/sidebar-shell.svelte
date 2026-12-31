@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { beforeNavigate } from '$app/navigation';
-  import { clickOutside } from '$lib/actions/click-outside';
-  import { focusTrap } from '$lib/actions/focus-trap';
-  import { menuButtonId } from '$lib/components/shared-components/navigation-bar/NavigationBar.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
-  import { sidebarStore } from '$lib/stores/sidebar.svelte';
+  import { clickOutside } from '#lib/actions/click-outside.ts';
+  import { focusTrap } from '#lib/actions/focus-trap.ts';
+  import { menuButtonId } from '#lib/components/shared-components/navigation-bar/NavigationBar.svelte';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
+  import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
   import type { Snippet } from 'svelte';
+  import { beforeNavigate } from '$app/navigation';
 
   interface Props {
     ariaLabel?: string;
@@ -117,8 +117,8 @@
     const next = event.relatedTarget;
     sidebarModeStore.focusInside = next instanceof Node && event.currentTarget.contains(next);
   }}
-  use:clickOutside={{ onOutclick: handleOutclick, onEscape: collapse }}
-  use:focusTrap={{ active: isOverlay && sidebarStore.isOpen }}
+  {@attach clickOutside({ onOutclick: handleOutclick, onEscape: collapse })}
+  {@attach focusTrap({ active: isOverlay && sidebarStore.isOpen })}
 >
   <!--
     The nav is the grid item and carries no width of its own, so nothing here can resize
@@ -134,7 +134,7 @@
   -->
   <div
     data-testid="sidebar-panel"
-    class="absolute inset-s-0 top-0 flex h-full flex-col gap-1 overflow-x-hidden overflow-y-auto bg-light pt-8 transition-[width] duration-200 motion-reduce:transition-none"
+    class="absolute inset-s-0 top-0 flex h-full flex-col gap-0.5 overflow-x-hidden overflow-y-auto bg-light pt-5 transition-[width] duration-200 motion-reduce:transition-none"
     class:immich-scrollbar={isExpanded}
     class:scrollbar-hidden={!isExpanded}
     class:w-64={isExpanded}

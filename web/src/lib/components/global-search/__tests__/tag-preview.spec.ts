@@ -12,10 +12,10 @@ vi.mock('@immich/sdk', async () => {
 });
 
 // Local Omarchy layer: the owner, who has QR, and one of QR's bank slips as the palette reads them (managers/slip-covers)
-vi.mock('$lib/managers/auth-manager.svelte', () => ({
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({
   authManager: { authenticated: true, user: { id: 'owner', isAdmin: true } },
 }));
-vi.mock('$lib/managers/slip-covers.svelte', () => ({
+vi.mock('#lib/managers/slip-covers.svelte.ts', () => ({
   slipCovers: { isSlip: (assetId: string | null | undefined) => assetId === 'a-slip', known: true },
 }));
 
@@ -43,6 +43,31 @@ describe('tag-preview', () => {
     await vi.advanceTimersByTimeAsync(400);
     await Promise.resolve();
     expect(screen.getByText(/cmdk_no_tagged_photos|no photos tagged/i)).toBeInTheDocument();
+  });
+
+  it("names the parent path and owner of someone else's nested tag (#915)", () => {
+    vi.mocked(searchAssets).mockResolvedValue({ assets: { items: [], nextPage: null } } as never);
+    render(TagPreview, {
+      props: {
+        tag: {
+          id: 't2',
+          name: 'japan',
+          value: 'travel/japan',
+          isOthers: true,
+          ownerName: 'Anna',
+          color: null,
+        } as never,
+      },
+    });
+    expect(screen.getByTestId('tag-preview-subtitle')).toHaveTextContent('travel · Anna');
+  });
+
+  it("shows no subtitle for the viewer's own top-level tag", () => {
+    vi.mocked(searchAssets).mockResolvedValue({ assets: { items: [], nextPage: null } } as never);
+    const { container } = render(TagPreview, {
+      props: { tag: { id: 't1', name: 'beach', value: 'beach', color: null } as never },
+    });
+    expect(container.querySelector('[data-testid="tag-preview-subtitle"]')).toBeNull();
   });
 
   it('renders the tag name in the header', () => {

@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import { type ExpressionBuilder, type Insertable, type Kysely, type Updateable, sql } from 'kysely';
+import { sql, type ExpressionBuilder, type Insertable, type Kysely, type Updateable } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import { DateTime } from 'luxon';
 import { InjectKysely } from 'nestjs-kysely';
-import type { UserMetadata, UserMetadataItem } from 'src/types.js';
 import { columns } from 'src/database.js';
 import { DummyValue, GenerateSql } from 'src/decorators.js';
 import { AssetType, AssetVisibility, UserStatus } from 'src/enum.js';
 import { DB } from 'src/schema/index.js';
 import { UserTable } from 'src/schema/tables/user.table.js';
+import type { UserMetadata, UserMetadataItem } from 'src/types.js';
 import { asUuid } from 'src/utils/database.js';
 
 export interface UserListFilter {
@@ -74,6 +74,18 @@ export class UserRepository {
       .where('user.isAdmin', '=', true)
       .where('user.deletedAt', 'is', null)
       .executeTakeFirst();
+  }
+
+  @GenerateSql()
+  async getAdminIds() {
+    const admins = await this.db
+      .selectFrom('user')
+      .select('user.id')
+      .where('user.isAdmin', '=', true)
+      .where('user.deletedAt', 'is', null)
+      .execute();
+
+    return admins.map(({ id }) => id);
   }
 
   @GenerateSql()
@@ -312,31 +324,24 @@ export class UserRepository {
       .updateTable('user')
       .set({
         quotaUsageInBytes: (eb) =>
-          eb
-            .selectFrom('asset')
-            .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
-            .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
-            .where('asset.libraryId', 'is', null)
-            .where('asset.ownerId', '=', eb.ref('user.id')),
+          eb(
+            eb
+              .selectFrom('asset')
+              .leftJoin('asset_exif', 'asset_exif.assetId', 'asset.id')
+              .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_exif.fileSizeInByte'), eb.lit(0)).as('usage'))
+              .where('asset.libraryId', 'is', null)
+              .where('asset.ownerId', '=', eb.ref('user.id')),
+            '+',
+            eb
+              .selectFrom('asset_upload')
+              .select((eb) => eb.fn.coalesce(eb.fn.sum<number>('asset_upload.size'), eb.lit(0)).as('usage'))
+              .where('asset_upload.ownerId', '=', eb.ref('user.id')),
+          ).$notNull(),
         updatedAt: new Date(),
       })
       .where('user.deletedAt', 'is', null)
       .$if(id !== undefined, (eb) => eb.where('user.id', '=', asUuid(id!)));
 
     await query.execute();
-  }
-
-  // Gallery-fork: writes an already-computed figure into the same column syncUsage above fills,
-  // so nothing downstream has to know which of the two produced it. Used when the admin has opted
-  // into counting server-generated files, where the number comes from a disk/S3 walk rather than
-  // from summing exif file sizes.
-  @GenerateSql({ params: [DummyValue.UUID, DummyValue.NUMBER] })
-  async setUsage(id: string, usage: number): Promise<void> {
-    await this.db
-      .updateTable('user')
-      .set({ quotaUsageInBytes: usage, updatedAt: new Date() })
-      .where('id', '=', asUuid(id))
-      .where('user.deletedAt', 'is', null)
-      .execute();
   }
 }

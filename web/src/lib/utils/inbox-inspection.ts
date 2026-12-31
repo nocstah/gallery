@@ -1,7 +1,7 @@
+import { getAssetMediaUrl } from '#lib/utils.ts';
+import { reelUrl, videoPersonUrl, type Suggestion } from '#lib/utils/curator.ts';
+import { videoOf, videoPeopleOf, videoPersonCaption } from '#lib/utils/inbox-video-people.ts';
 import { AssetMediaSize } from '@immich/sdk';
-import { getAssetMediaUrl } from '$lib/utils';
-import { reelUrl, videoPersonUrl, type Suggestion } from '$lib/utils/curator';
-import { videoOf, videoPeopleOf, videoPersonCaption } from '$lib/utils/inbox-video-people';
 
 export type InspectionItem = {
   src?: string;
@@ -24,7 +24,7 @@ export const inspectionItems = (suggestion: Suggestion): InspectionItem[] => {
     turn,
     src: getAssetMediaUrl({ id: assetId, size: AssetMediaSize.Preview }),
   });
-  const face = (id: string): InspectionItem => ({ src: `/api/people/${id}/thumbnail` });
+  const face = (id: string): InspectionItem => ({ src: `/api/people/${encodeURIComponent(id)}/thumbnail` });
   if (suggestion.status === 'pending') {
     if (suggestion.kind === 'restore.publish') {
       return [{ restore: suggestion }];
@@ -56,7 +56,10 @@ export const inspectionItems = (suggestion: Suggestion): InspectionItem[] => {
   if (suggestion.kind === 'person.portrait') {
     return [
       { ...face(suggestion.target_id), label: 'ai_inbox_now' },
-      { src: `/api/people/${suggestion.target_id}/faces/${payload.face_id}/thumbnail`, label: 'ai_inbox_proposed' },
+      {
+        src: `/api/people/${encodeURIComponent(suggestion.target_id)}/faces/${encodeURIComponent(String(payload.face_id))}/thumbnail`,
+        label: 'ai_inbox_proposed',
+      },
       ...photos.map((id) => photo(id)),
     ];
   }

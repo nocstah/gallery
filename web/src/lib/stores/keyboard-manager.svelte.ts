@@ -15,7 +15,7 @@ class KeyboardManager {
     // (Super+Shift+…) or another surface had the keyboard never reaches the page as a keyup, which left Shift "held"
     // until the next key press, so every video under the pointer played with sound; the next pointer event (moving
     // onto a tile is one) puts it right.
-    for (const type of ['pointermove', 'pointerdown', 'mouseover'] as const) {
+    for (const type of ['pointermove', 'pointerdown', 'mouseover', 'click'] as const) {
       addEventListener(type, this.#update, { capture: true, passive: true });
     }
     document.addEventListener('visibilitychange', () => document.hidden && this.#clear());

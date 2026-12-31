@@ -2,15 +2,15 @@
 // photos into the timeline beside its cover (they sort in by capture time); clicking again takes them
 // back out. Nothing is changed on the server: the stack stays a stack. Any expanded photo can be made
 // the cover (right-click > Make stack cover), which folds the stack back up around it.
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import { updateGeometry } from '#lib/managers/timeline-manager/internal/layout-support.svelte.ts';
+import type { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+import { handleError } from '#lib/utils/handle-error.ts';
+import { getFormatter } from '#lib/utils/i18n.ts';
+import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+import { coverDone } from '#lib/utils/undoable.ts';
 import { AssetOrder, getAssetInfo, getStack, updateStack } from '@immich/sdk';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { eventManager } from '$lib/managers/event-manager.svelte';
-import { updateGeometry } from '$lib/managers/timeline-manager/internal/layout-support.svelte';
-import type { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-import { handleError } from '$lib/utils/handle-error';
-import { getFormatter } from '$lib/utils/i18n';
-import { toTimelineAsset } from '$lib/utils/timeline-util';
-import { coverDone } from '$lib/utils/undoable';
 
 class StackExpandManager {
   /** stack id -> ids of the photos inserted for it (everything but the cover) */
@@ -22,6 +22,8 @@ class StackExpandManager {
   #order = new SvelteMap<string, string[]>();
   /** cover id -> its stack id, while expanded */
   #covers = new SvelteMap<string, string>();
+  /** bumped on every reset / logout so stale async expansions and recounts are ignored */
+  #epoch = 0;
   /** the expanded stack under the pointer: the rest of the timeline dims so the stack's photos stand out */
   spotlight = $state<string | undefined>();
   timelineManager: TimelineManager | undefined;
@@ -30,6 +32,7 @@ class StackExpandManager {
     // a stack that changes anywhere (here, the viewer's menu, a drag onto it) is folded back up by the
     // timeline, so its expansion is over; inserted ids must not be removed again on the next collapse
     eventManager.on({
+      AuthLogout: () => this.reset(undefined),
       AssetsDelete: (ids) => void this.#recount(ids),
       StackUpdate: (stack) => this.#forget(stack.id),
       StackDelete: (stack) => this.#forget(stack.id),
@@ -103,10 +106,13 @@ class StackExpandManager {
       return;
     }
     this.#pending.add(stackId);
+    const epoch = this.#epoch;
     const generation = manager.reloadToken;
+    const isCurrent = () =>
+      epoch === this.#epoch && manager === this.timelineManager && generation === manager.reloadToken;
     try {
       const stack = await getStack({ id: stackId });
-      if (manager !== this.timelineManager || generation !== manager.reloadToken) {
+      if (!isCurrent()) {
         return;
       }
       const allowed = manager.personStackMembers(stackId);
@@ -118,7 +124,7 @@ class StackExpandManager {
           members.map((asset) => [`${asset.localDateTime.year}-${asset.localDateTime.month}`, asset.localDateTime]),
         );
         await Promise.all([...months.values()].map((month) => manager.loadTimelineMonth(month, { cancelable: false })));
-        if (manager !== this.timelineManager || generation !== manager.reloadToken) {
+        if (!isCurrent()) {
           return;
         }
       }
@@ -140,15 +146,19 @@ class StackExpandManager {
         .map((asset) => asset.id);
       this.#order.set(stackId, byTime);
     } catch (error) {
-      handleError(error, 'Could not expand the stack');
+      if (isCurrent()) {
+        handleError(error, 'Could not expand the stack');
+      }
     } finally {
-      this.#pending.delete(stackId);
+      if (epoch === this.#epoch) {
+        this.#pending.delete(stackId);
+      }
     }
   }
 
   /** Photos went to the trash (here, the viewer, another tab): the stacks they were in count again, so a cover whose
-   * stack is down to itself loses its badge at once rather than at the next reload. Stacks that are expanded here are
-   * known; for a handful of other photos the server says which stack each was in (a big bulk delete skips those). */
+  stack is down to itself loses its badge at once rather than at the next reload. Stacks that are expanded here are
+  known; for a handful of other photos the server says which stack each was in (a big bulk delete skips those). */
   async #recount(ids: string[]) {
     const manager = this.timelineManager;
     if (!manager || ids.length === 0) {
@@ -157,6 +167,10 @@ class StackExpandManager {
     if (manager.refreshPersonStacks()) {
       return;
     }
+    const epoch = this.#epoch;
+    const generation = manager.reloadToken;
+    const isCurrent = () =>
+      epoch === this.#epoch && manager === this.timelineManager && generation === manager.reloadToken;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup for this request
     const stackIds = new Set<string>();
     const unknown: string[] = [];
@@ -170,6 +184,9 @@ class StackExpandManager {
     }
     if (unknown.length <= 20) {
       const infos = await Promise.allSettled(unknown.map((id) => getAssetInfo({ id })));
+      if (!isCurrent()) {
+        return;
+      }
       for (const info of infos) {
         if (info.status === 'fulfilled' && info.value.stack) {
           stackIds.add(info.value.stack.id);
@@ -177,9 +194,15 @@ class StackExpandManager {
       }
     }
     for (const stackId of stackIds) {
+      if (!isCurrent()) {
+        return;
+      }
       try {
         // the server lists only the stack's photos outside the trash
         const stack = await getStack({ id: stackId });
+        if (!isCurrent()) {
+          return;
+        }
         const left = stack.assets.length;
         const inserted = this.#expanded.get(stackId);
         if (inserted) {
@@ -209,23 +232,34 @@ class StackExpandManager {
 
   /** Make a photo its stack's cover. The timeline's StackUpdate handler collapses the stack onto it. */
   async makeCover(stackId: string, assetId: string) {
+    const epoch = this.#epoch;
     try {
       // A person page's displayed representative can differ from the stack's real cover.
       const previous = await getStack({ id: stackId });
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const before = previous.primaryAssetId;
       const stack = await updateStack({ id: stackId, stackUpdateDto: { primaryAssetId: assetId } });
+      if (epoch !== this.#epoch) {
+        return;
+      }
       eventManager.emit('StackUpdate', stack);
       // the old cover can be had back from the bar's undo (utils/undoable)
       coverDone(stackId, before);
     } catch (error) {
-      const translate = await getFormatter();
-      handleError(error, translate('errors.something_went_wrong'));
+      if (epoch === this.#epoch) {
+        const translate = await getFormatter();
+        handleError(error, translate('errors.something_went_wrong'));
+      }
     }
   }
 
   /** a fresh timeline starts collapsed */
   reset(manager: TimelineManager | undefined) {
+    this.#epoch++;
     this.timelineManager = manager;
+    this.#pending.clear();
     this.#expanded.clear();
     this.#members.clear();
     this.#order.clear();

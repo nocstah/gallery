@@ -21,18 +21,10 @@
   // asset, asked for once the card comes within a screen of the view, a few at a time; until then it keeps Curator's
   // heading, its line reserved. Every button and photo on a card is described by its heading and that line, so a screen
   // reader hears which clip a Delete is for.
-  import ReviewMode from '$lib/components/curator/ReviewMode.svelte';
-  import StoryText from '$lib/components/curator/StoryText.svelte';
-  import SuggestionVisual from '$lib/components/curator/SuggestionVisual.svelte';
-  import {
-    curator,
-    waitForJob,
-    type GroupPage,
-    type JobRow,
-    type Suggestion,
-    type SuggestionStatus,
-    type UndoJobResult,
-  } from '$lib/utils/curator';
+  import ReviewMode from '#lib/components/curator/ReviewMode.svelte';
+  import StoryText from '#lib/components/curator/StoryText.svelte';
+  import SuggestionVisual from '#lib/components/curator/SuggestionVisual.svelte';
+  import { locale as dateLocale } from '#lib/stores/preferences.store.ts';
   import {
     confidenceMarks,
     kindAction,
@@ -42,16 +34,24 @@
     runsOf,
     seriesOf,
     waitingIn,
-  } from '$lib/utils/curator-inbox';
-  import { locale as dateLocale } from '$lib/stores/preferences.store';
-  import { cardWords, InboxFactsLoader, nearScreen, photoSubject } from '$lib/utils/inbox-facts';
+  } from '#lib/utils/curator-inbox.ts';
+  import {
+    curator,
+    waitForJob,
+    type GroupPage,
+    type JobRow,
+    type Suggestion,
+    type SuggestionStatus,
+    type UndoJobResult,
+  } from '#lib/utils/curator.ts';
+  import { InboxFactsLoader, cardWords, nearScreen, photoSubject } from '#lib/utils/inbox-facts.ts';
   import { deleteAssets, restoreAssets } from '@immich/sdk';
   import { Icon } from '@immich/ui';
   import { mdiArrowLeft } from '@mdi/js';
   import { onDestroy, onMount, tick } from 'svelte';
+  import { locale, t, type Translations } from 'svelte-i18n';
   import { flip } from 'svelte/animate';
   import { SvelteSet } from 'svelte/reactivity';
-  import { locale, t, type Translations } from 'svelte-i18n';
 
   interface Props {
     /** the kind's batches */
@@ -84,6 +84,9 @@
   let loaded = $state<Record<string, number>>({});
   let items = $state<Suggestion[]>([]);
   let busy = $state(false);
+  let loadingMore = $state(false);
+  let loadEpoch = 0;
+  let destroyed = false;
   let working = $state<{ note: string; done: number; total: number }>();
   let message = $state<string>();
   /** what the kind's action for all of it (or Reject all) just did: its receipt and Undo all */
@@ -110,7 +113,7 @@
   const more = $derived(pages.some((page) => (loaded[page.group.key] ?? 0) < page.total));
   const anyDeletable = $derived(items.some((item) => item.status === 'pending' && deletable(item)));
   /** how sure Curator is, said once where it changes in the queue (utils/curator-inbox confidenceMarks): the cards
-   * not yet decided since the list was loaded, a decided one having sunk to the bottom */
+  not yet decided since the list was loaded, a decided one having sunk to the bottom */
   const marks = $derived(confidenceMarks(items.filter((item) => !decided.has(item.id))));
 
   const closeReview = async () => {
@@ -120,13 +123,32 @@
   };
 
   const load = async (append = false) => {
+    if (destroyed) {
+      return;
+    }
+    if (append) {
+      if (loadingMore) {
+        return;
+      }
+      loadingMore = true;
+    } else {
+      loadingMore = false;
+    }
+    const epoch = ++loadEpoch;
+    const activeFilter = filter;
     try {
       const wanted = append
         ? pages.filter((page) => (loaded[page.group.key] ?? 0) < page.total).map((page) => page.group.key)
         : keys;
+      if (append && wanted.length === 0) {
+        return;
+      }
       const next = await Promise.all(
-        wanted.map((key) => curator.group(key, filter, PAGE, append ? (loaded[key] ?? 0) : 0)),
+        wanted.map((key) => curator.group(key, activeFilter, PAGE, append ? (loaded[key] ?? 0) : 0)),
       );
+      if (destroyed || epoch !== loadEpoch) {
+        return;
+      }
       const counts = append ? { ...loaded } : {};
       if (!append) {
         decided.clear();
@@ -137,16 +159,27 @@
       loaded = counts;
       pages = append ? pages.map((page) => next.find((fresh) => fresh.group.key === page.group.key) ?? page) : next;
       const fresh = queueOrder(next.flatMap((page) => page.items));
-      // the next page joins the queue in its order, so the cards Curator is as sure of stay together (another batch's
-      // may come before the ones in the list); the cards decided since stay at the bottom
-      items = append
-        ? [
-            ...queueOrder([...items.filter((item) => !decided.has(item.id)), ...fresh]),
-            ...items.filter((item) => decided.has(item.id)),
-          ]
-        : fresh;
+      if (append) {
+        const existingIds = new Set(items.map((item) => item.id));
+        const uniqueFresh = fresh.filter((item) => !existingIds.has(item.id));
+        // the next page joins the queue in its order, so the cards Curator is as sure of stay together (another batch's
+        // may come before the ones in the list); the cards decided since stay at the bottom
+        items = [
+          ...queueOrder([...items.filter((item) => !decided.has(item.id)), ...uniqueFresh]),
+          ...items.filter((item) => decided.has(item.id)),
+        ];
+      } else {
+        items = fresh;
+      }
     } catch (error) {
+      if (destroyed || epoch !== loadEpoch) {
+        return;
+      }
       message = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (append && epoch === loadEpoch) {
+        loadingMore = false;
+      }
     }
   };
 
@@ -210,6 +243,9 @@
 
   /** every waiting one of the kind at once: what accepting does (Archive all 42), or Reject all; a receipt after it */
   const decideAll = async (decision: 'accept' | 'reject') => {
+    if (busy) {
+      return;
+    }
     busy = true;
     message = undefined;
     bulk = undefined;
@@ -240,9 +276,13 @@
       } else if (failed > 0) {
         message = $t('ai_inbox_some_failed', { values: { count: failed } });
       }
-      await load();
+      if (!destroyed) {
+        await load();
+      }
     } catch (error) {
-      message = failure(error);
+      if (!destroyed) {
+        message = failure(error);
+      }
     } finally {
       busy = false;
       onChange();
@@ -253,7 +293,7 @@
   const reopen = async (ids: number[]) => {
     const back: number[] = [];
     for (let start = 0; start < ids.length; start += MOST) {
-      const { reopened } = await curator.reopen(ids.slice(start, start + MOST));
+      const { reopened = [] } = (await curator.reopen(ids.slice(start, start + MOST))) ?? {};
       back.push(...reopened);
     }
     return ids.filter((id) => !back.includes(id));
@@ -262,12 +302,13 @@
   /** Undo all: exactly what the action for all of it did, taken back in one call, and all of them waiting again */
   const undoAll = async () => {
     const last = bulk;
-    if (!last) {
+    if (!last || busy) {
       return;
     }
     busy = true;
     message = undefined;
     try {
+      let failedJob = false;
       if (last.decision === 'reject') {
         const left = await reopen(last.ids);
         if (left.length > 0) {
@@ -282,6 +323,7 @@
           const job = await follow(result.job, $t('ai_inbox_undoing', { values: { count: last.done } }), last.done);
           const outcome = job?.result as UndoJobResult | null | undefined;
           if (job?.status === 'failed') {
+            failedJob = true;
             message = job.error?.split('\n', 1)[0] ?? $t('failed');
           }
           problems = outcome?.problems ?? [];
@@ -290,14 +332,23 @@
           problems = [...(result.conflicts ?? []), ...(result.failed ?? [])];
           count = problems.length;
         }
-        if (count > 0 && problems.length > 0) {
-          message = $t('ai_inbox_undo_all_left', { values: { count, reason: problems[0].reason } });
+        if (!failedJob && count > 0) {
+          message =
+            problems.length > 0
+              ? $t('ai_inbox_undo_all_left', { values: { count, reason: problems[0].reason } })
+              : $t('ai_inbox_some_failed', { values: { count } });
         }
       }
-      bulk = undefined;
-      await load();
+      if (!failedJob) {
+        bulk = undefined;
+      }
+      if (!destroyed) {
+        await load();
+      }
     } catch (error) {
-      message = failure(error);
+      if (!destroyed) {
+        message = failure(error);
+      }
     } finally {
       busy = false;
       onChange();
@@ -305,18 +356,28 @@
   };
 
   const trash = async (item: Suggestion) => {
-    if (deciding.has(item.id) || item.status !== 'pending' || !deletable(item)) {
+    if (deciding.has(item.id) || trashed.has(item.id) || item.status !== 'pending' || !deletable(item)) {
       return;
     }
     deciding.add(item.id);
     sink([item.id]);
     message = undefined;
+    bulk = undefined;
     try {
       await deleteAssets({ assetBulkDeleteDto: { ids: [item.asset_ids[0]] } });
+    } catch (error) {
+      message = failure(error);
+      deciding.delete(item.id);
+      onChange();
+      return;
+    }
+    // Gallery already moved the photo to Trash: mark trashed + decided immediately so Undo stays available
+    // even if Curator fails to mark the suggestion rejected.
+    trashed.add(item.id);
+    decided.add(item.id);
+    try {
       await curator.decide([item.id], 'reject');
       item.status = 'rejected';
-      trashed.add(item.id);
-      decided.add(item.id);
     } catch (error) {
       message = failure(error);
     } finally {
@@ -326,14 +387,34 @@
   };
 
   const untrash = async (item: Suggestion) => {
+    if (busy || deciding.has(item.id) || !trashed.has(item.id)) {
+      return;
+    }
     busy = true;
     message = undefined;
     try {
       await restoreAssets({ bulkIdsDto: { ids: [item.asset_ids[0]] } });
-      await curator.reopen([item.id]);
-      item.status = 'pending';
-      trashed.delete(item.id);
-      decided.delete(item.id);
+    } catch (error) {
+      message = failure(error);
+      busy = false;
+      onChange();
+      return;
+    }
+    // Gallery already restored the photo from Trash: drop trashed immediately so a Curator reopen error does
+    // not leave the card stuck claiming the photo is still in Trash (Put back remains available if rejected).
+    trashed.delete(item.id);
+    try {
+      if (item.status === 'pending') {
+        decided.delete(item.id);
+      } else {
+        const result = await curator.reopen([item.id]);
+        if (result?.reopened && !result.reopened.includes(item.id)) {
+          message = $t('ai_inbox_put_back_failed', { values: { count: 1 } });
+        } else {
+          item.status = 'pending';
+          decided.delete(item.id);
+        }
+      }
     } catch (error) {
       message = failure(error);
     } finally {
@@ -343,6 +424,9 @@
   };
 
   const putBack = async (item: Suggestion) => {
+    if (busy) {
+      return;
+    }
     busy = true;
     message = undefined;
     try {
@@ -363,6 +447,9 @@
 
   /** an accepted card taken back: the change undone, and the card waiting again, as before it was accepted */
   const undo = async (item: Suggestion) => {
+    if (busy) {
+      return;
+    }
     busy = true;
     message = undefined;
     try {
@@ -433,7 +520,9 @@
     // a held A, R, D or U acts once: the next card moves up into this place, and a repeat would decide it too (J, K
     // and the arrows keep repeating, moving on)
     // eslint-disable-next-line tscompat/tscompat -- before Chrome 137, repeat is wrong only while two keys are held
-    const open = item && item.status === 'pending' && !deciding.has(item.id) && !busy && !event.repeat;
+    const repeated = event.repeat;
+    const open =
+      item && item.status === 'pending' && !trashed.has(item.id) && !deciding.has(item.id) && !busy && !repeated;
     if (key === 'j' || key === 'ArrowDown') {
       move(index + 1);
     } else if (key === 'k' || key === 'ArrowUp') {
@@ -447,8 +536,7 @@
     } else if (open && key === 'd' && deletable(item)) {
       void trash(item);
       void tick().then(() => move(index));
-      // eslint-disable-next-line tscompat/tscompat -- as above
-    } else if (!(item && key === 'u' && !busy && !event.repeat && takeBack(item))) {
+    } else if (!(item && key === 'u' && !busy && !deciding.has(item.id) && !repeated && takeBack(item))) {
       return;
     }
     event.preventDefault();
@@ -469,6 +557,8 @@
     void load();
   });
   onDestroy(() => {
+    destroyed = true;
+    loadEpoch++;
     near.disconnect();
     facts.close();
   });
@@ -579,13 +669,13 @@
   aria-describedby={items.length > 0 ? 'group-keys' : undefined}
 >
   {#each items as item, index (item.id)}
-    {@const level = marks.levels.get(item.id)}
-    {@const run = marks.runOf.get(item.id)}
+    {const level = $derived(marks.levels.get(item.id))}
+    {const run = $derived(marks.runOf.get(item.id))}
     <!-- a card about one photo or clip: when and where, from Gallery (utils/inbox-facts) -->
-    {@const subject = photoSubject(item)}
-    {@const said = cardWords(item.title, subject ? facts.get(subject) : undefined, $t, $dateLocale)}
+    {const subject = $derived(photoSubject(item))}
+    {const said = $derived(cardWords(item.title, subject ? facts.get(subject) : undefined, $t, $dateLocale))}
     <!-- what each of the card's buttons and photos is for, to a screen reader: the card's heading and its line -->
-    {@const about = said.line ? `item-${item.id}-title item-${item.id}-facts` : `item-${item.id}-title`}
+    {const about = $derived(said.line ? `item-${item.id}-title item-${item.id}-facts` : `item-${item.id}-title`)}
     <li animate:flip={{ duration: 180 }}>
       {#if level}
         <!-- one quiet line where Curator's confidence changes, over the cards it holds (each hears it as its own) -->
@@ -629,7 +719,19 @@
           {/if}
           <!-- the decision sits under the words it decides, beside the photos -->
           <div class="item-actions">
-            {#if item.status === 'pending'}
+            {#if trashed.has(item.id)}
+              <span class="ws-inbox-meta">{$t('moved_to_trash')}</span>
+              <button
+                type="button"
+                class="ws-btn-quiet"
+                aria-keyshortcuts="U"
+                aria-describedby={about}
+                disabled={busy || deciding.has(item.id)}
+                onclick={() => untrash(item)}
+              >
+                {$t('undo')}
+              </button>
+            {:else if item.status === 'pending'}
               <button
                 type="button"
                 class="ws-btn"
@@ -666,18 +768,6 @@
                   </button>
                 </span>
               {/if}
-            {:else if trashed.has(item.id)}
-              <span class="ws-inbox-meta">{$t('moved_to_trash')}</span>
-              <button
-                type="button"
-                class="ws-btn-quiet"
-                aria-keyshortcuts="U"
-                aria-describedby={about}
-                disabled={busy}
-                onclick={() => untrash(item)}
-              >
-                {$t('undo')}
-              </button>
             {:else}
               <span class="ws-inbox-meta">{$t(STATUS_LABEL[item.status])}</span>
               {#if item.status === 'applied'}
@@ -716,7 +806,9 @@
 {/if}
 
 {#if more}
-  <button type="button" class="ws-btn-quiet more" onclick={() => load(true)}>{$t('show_more')}</button>
+  <button type="button" class="ws-btn-quiet more" disabled={busy || loadingMore} onclick={() => load(true)}>
+    {$t('show_more')}
+  </button>
 {/if}
 
 <style>

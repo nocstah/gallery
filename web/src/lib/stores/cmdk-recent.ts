@@ -1,5 +1,5 @@
-import { authManager } from '$lib/managers/auth-manager.svelte';
-import type { SearchMode } from '$lib/managers/global-search-manager.svelte';
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import type { SearchMode } from '#lib/managers/global-search-manager.svelte.ts';
 
 // Recents are scoped per logged-in user so multi-account browsers (user A logs
 // out, user B logs in on the same device) never leak each other's palette
@@ -14,7 +14,17 @@ export type RecentEntry =
   | { kind: 'photo'; id: string; assetId: string; label: string; lastUsed: number }
   | { kind: 'person'; id: string; personId: string; label: string; lastUsed: number }
   | { kind: 'place'; id: string; latitude: number; longitude: number; label: string; lastUsed: number }
-  | { kind: 'tag'; id: string; tagId: string; label: string; lastUsed: number }
+  // value / isOthers / ownerName: what tells same-named tags apart (#915); absent on entries saved before.
+  | {
+      kind: 'tag';
+      id: string;
+      tagId: string;
+      label: string;
+      lastUsed: number;
+      value?: string;
+      isOthers?: boolean;
+      ownerName?: string;
+    }
   | {
       kind: 'album';
       id: string;

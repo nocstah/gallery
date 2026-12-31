@@ -1,16 +1,16 @@
 <script lang="ts">
-  import { page } from '$app/state';
-  import SidebarNavItem from '$lib/components/sidebar/sidebar-nav-item.svelte';
-  import { canLaunchVaultChooser, VAULT_CHOOSER_URI } from '$lib/gallery/vaults/launcher';
-  import { lastMove } from '$lib/gallery/vaults/move/last-move.svelte';
-  import { openMoveToVault } from '$lib/gallery/vaults/move/open';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
+  import SidebarNavItem from '#lib/components/sidebar/sidebar-nav-item.svelte';
+  import { VAULT_CHOOSER_URI, canLaunchVaultChooser } from '#lib/gallery/vaults/launcher.ts';
+  import { lastMove } from '#lib/gallery/vaults/move/last-move.svelte.ts';
+  import { openMoveToVault } from '#lib/gallery/vaults/move/open.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
   import { Icon } from '@immich/ui';
   import { mdiRepeat, mdiSafeSquareOutline, mdiTrayArrowUp } from '@mdi/js';
   import { onMount } from 'svelte';
-  import { persisted } from 'svelte-persisted-store';
   import { t } from 'svelte-i18n';
+  import { persisted } from 'svelte-persisted-store';
+  import { page } from '$app/state';
 
   // Local Omarchy layer: Vaults opens the vault chooser. Beneath it, Continue a move picks up a move into the vault
   // unlocked there (it carries no selection, so it says nothing about any photo), and Move again hands the last

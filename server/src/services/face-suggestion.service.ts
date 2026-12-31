@@ -4,6 +4,7 @@ import { OnJob } from 'src/decorators.js';
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { PersonFaceSuggestionPageQueryDto, PersonFaceSuggestionPageResponseDto } from 'src/dtos/person.dto.js';
 import { JobName, JobStatus, Permission, QueueName, SystemMetadataKey } from 'src/enum.js';
+import { frameTimeForPlayer } from 'src/gallery/utils/video-faces.js';
 import { PersonId } from 'src/repositories/person.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { JobItem, type JobOf } from 'src/types.js';
@@ -16,18 +17,18 @@ const PERSON_SUGGESTION_EMBEDDING_SAMPLE = 20;
 const PERSON_SUGGESTION_NUM_RESULTS = 100;
 
 /**
- * Slice 13 (fork isolation): the fork's face-suggestion engine, extracted out of `person.service.ts`
- * — the same isolation `face-repair.service.ts`, `classification.service.ts` and
- * `shared-space.service.ts` already get. This code never interleaves with upstream `PersonService`
- * logic, so keeping it here means an upstream rebase touching `person.service.ts` never conflicts
- * with it. Mechanical move only: every route path, DTO and job name is unchanged, and the OpenAPI
- * output is byte-identical to before the move (verified by the zero-diff gate in the slice 13 commit).
- *
- * `person.service.ts` keeps only the in-place hook this engine needs from upstream code it cannot
- * own outright: the re-scan queue in `update()`. The backfill-completion queue
- * (`handleFaceIdentityBackfill`) and the bootstrap sweep (`queueInitialFaceSuggestionSweep`,
- * `onConfigValidate`, `onConfigUpdate`) live in `src/gallery/services/face-identity-maintenance.service.ts`.
- */
+Slice 13 (fork isolation): the fork's face-suggestion engine, extracted out of `person.service.ts`
+— the same isolation `face-repair.service.ts`, `classification.service.ts` and
+`shared-space.service.ts` already get. This code never interleaves with upstream `PersonService`
+logic, so keeping it here means an upstream rebase touching `person.service.ts` never conflicts
+with it. Mechanical move only: every route path, DTO and job name is unchanged, and the OpenAPI
+output is byte-identical to before the move (verified by the zero-diff gate in the slice 13 commit).
+
+`person.service.ts` keeps only the in-place hook this engine needs from upstream code it cannot
+own outright: the re-scan queue in `update()`. The backfill-completion queue
+(`handleFaceIdentityBackfill`) and the bootstrap sweep (`queueInitialFaceSuggestionSweep`,
+`onConfigValidate`, `onConfigUpdate`) live in `src/gallery/services/face-identity-maintenance.service.ts`.
+*/
 @Injectable()
 export class FaceSuggestionService extends BaseService {
   private async findOrFail(id: string) {
@@ -97,6 +98,7 @@ export class FaceSuggestionService extends BaseService {
         boundingBoxY1: item.boundingBoxY1,
         boundingBoxY2: item.boundingBoxY2,
         fileCreatedAt: asDateTimeString(item.fileCreatedAt) ?? undefined,
+        videoFrameTime: frameTimeForPlayer(item),
       })),
     };
   }
@@ -131,7 +133,7 @@ export class FaceSuggestionService extends BaseService {
     // re-flagging this face and asking an admin to undo the confirmation. A failure anywhere in the chain
     // rolls the whole transaction back — including the claim — so a retried confirm sees the row still
     // pending (R4: strictly safer than a claimed-but-never-applied row).
-    const claimed = await this.databaseRepository.transaction(async (trx) => {
+    const claimed = await this.databaseRepository.runInTransaction(async (trx) => {
       const claimed = await this.facePersonVerdictRepository.claimPending(
         personId,
         assetFaceId,
@@ -232,7 +234,10 @@ export class FaceSuggestionService extends BaseService {
       return JobStatus.Skipped;
     }
 
-    const embeddings = await this.personRepository.getAssignedFaceEmbeddings(id, PERSON_SUGGESTION_EMBEDDING_SAMPLE);
+    const embeddings = await this.galleryPersonRepository.getAssignedFaceEmbeddings(
+      id,
+      PERSON_SUGGESTION_EMBEDDING_SAMPLE,
+    );
     if (embeddings.length === 0) {
       return JobStatus.Skipped;
     }
@@ -306,7 +311,7 @@ export class FaceSuggestionService extends BaseService {
     }
 
     let jobs: { name: JobName.PersonSuggestionScan; data: { id: string } }[] = [];
-    for await (const person of this.personRepository.getScannablePeopleWithUnassignedFaces()) {
+    for await (const person of this.galleryPersonRepository.getScannablePeopleWithUnassignedFaces()) {
       jobs.push({ name: JobName.PersonSuggestionScan, data: { id: person.personGroupId } });
       if (jobs.length !== JOBS_ASSET_PAGINATION_SIZE) {
         continue;

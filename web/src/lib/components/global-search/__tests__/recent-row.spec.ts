@@ -13,7 +13,7 @@ describe('recent-row', () => {
     // Load the real en bundle so SpaceRow's `$t('cmdk_preview_member_count', ...)` and
     // AlbumRow's `$t('items_count', ...)` resolve to English ICU output instead of the
     // raw key (global test setup uses `fallbackLocale: 'dev'` which returns keys).
-    register('en-US', () => import('$i18n/en.json'));
+    register('en-US', () => import('#i18n/en.json'));
     await init({ fallbackLocale: 'en-US' });
     await waitLocale('en-US');
   });
@@ -65,6 +65,24 @@ describe('recent-row', () => {
       },
     });
     expect(screen.getByText('Paris')).toBeInTheDocument();
+  });
+
+  it("keeps a tag recent's parent path and owner, so two recents named alike differ (#915)", () => {
+    render(RecentRow, {
+      props: {
+        entry: {
+          kind: 'tag',
+          id: 'tag:t2',
+          tagId: 't2',
+          label: 'japan',
+          lastUsed: 1,
+          value: 'travel/japan',
+          isOthers: true,
+          ownerName: 'Anna',
+        },
+      },
+    });
+    expect(screen.getByTestId('tag-subtitle')).toHaveTextContent('travel · Anna');
   });
 
   it('dispatches to TagRow for tag kind', () => {

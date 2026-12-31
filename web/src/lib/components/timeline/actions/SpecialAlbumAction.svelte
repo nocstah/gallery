@@ -1,10 +1,10 @@
 <script lang="ts">
   // Local Omarchy layer: Move to a special album (To do, Villa: managers/special-albums) for the selection, or take the
   // selection out inside that album (Mark done); the album's key does the same from the keyboard (TimelineKeyboardActions)
-  import MenuOption from '$lib/components/shared-components/context-menu/MenuOption.svelte';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import type { SpecialAlbumManager } from '$lib/managers/special-albums.svelte';
-  import type { OnArchive } from '$lib/utils/actions';
+  import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import type { OnArchive } from '#lib/gallery/actions/on-archive.ts';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import type { SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
   import { AssetVisibility } from '@immich/sdk';
   import { IconButton } from '@immich/ui';
   import { mdiTimerSand } from '@mdi/js';
@@ -17,9 +17,11 @@
     menuItem?: boolean;
     /** inside the album: take the photos out */
     done?: boolean;
+    /** when inside a Villa sub-album, pass its ID so removing takes photos out of this sub-album */
+    fromAlbumId?: string;
   };
 
-  let { special, onArchive, menuItem = false, done = false }: Props = $props();
+  let { special, onArchive, menuItem = false, done = false, fromAlbumId }: Props = $props();
 
   const text = $derived($t(done ? special.words.done : special.words.move));
   const icon = $derived(done ? special.doneIcon : special.icon);
@@ -34,7 +36,7 @@
     loading = true;
     try {
       if (done) {
-        if (await special.done(assets)) {
+        if (await special.done(assets, { fromAlbumId })) {
           assetMultiSelectManager.clear();
         }
         return;

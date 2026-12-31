@@ -2,7 +2,7 @@
 // focus is, as long as it is not in a field, a menu or a dialog, or in something else that scrolls (the browser pages
 // that one itself). Without this they only worked while the photo grid itself had focus: after a click in the sidebar or
 // the bar, or once the button that had focus went away (a selection action), they did nothing.
-import { isModalOpen } from '@immich/ui';
+import { modalManager } from '@immich/ui';
 
 const OWN_KEYS =
   'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"], dialog';
@@ -29,7 +29,7 @@ export const onPageKey = (event: KeyboardEvent) => {
     return;
   }
   const focus = document.activeElement;
-  if (isModalOpen() || focus?.closest(OWN_KEYS)) {
+  if (modalManager.isOpen() || focus?.closest(OWN_KEYS)) {
     return;
   }
   const inside = focus && focus !== document.body ? scrollerOf(focus) : undefined;

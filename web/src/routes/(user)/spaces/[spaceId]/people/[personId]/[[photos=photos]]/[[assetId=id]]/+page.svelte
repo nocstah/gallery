@@ -1,53 +1,53 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
-  import { clickOutside } from '$lib/actions/click-outside';
-  import { listNavigation } from '$lib/actions/list-navigation';
-  import ImageThumbnail from '$lib/components/assets/thumbnail/ImageThumbnail.svelte';
-  import PeopleMergeSelector from '$lib/components/people/people-merge-selector.svelte';
-  import ControlAppBar from '$lib/components/shared-components/ControlAppBar.svelte';
-  import SelectionToolbar from '$lib/components/timeline/SelectionToolbar.svelte';
-  import SpacePhotoMenu from '$lib/gallery/photo-menu/SpacePhotoMenu.svelte';
-  import Timeline from '$lib/components/timeline/Timeline.svelte';
-  import TimelineRouteGroupingBar from '$lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-  import type { TimelineAsset, TimelineGrouping, TimelineTemporalAnchor } from '$lib/managers/timeline-manager/types';
-  import { timeBeforeShowLoadingSpinner } from '$lib/constants';
-  import PersonEditBirthDateModal from '$lib/modals/PersonEditBirthDateModal.svelte';
-  import PersonSuggestionBanner from '$lib/components/faces-page/person-suggestion-banner.svelte';
-  import PersonSuggestionReviewModal from '$lib/gallery/people/PersonSuggestionReviewModal.svelte';
-  import RepresentativeFacePickerModal from '$lib/modals/RepresentativeFacePickerModal.svelte';
-  import { Route } from '$lib/route';
+  import { clickOutside } from '#lib/actions/click-outside.ts';
+  import { listNavigation } from '#lib/actions/list-navigation.ts';
+  import ImageThumbnail from '#lib/components/assets/thumbnail/ImageThumbnail.svelte';
+  import PersonSuggestionBanner from '#lib/components/faces-page/person-suggestion-banner.svelte';
+  import PeopleMergeSelector from '#lib/components/people/people-merge-selector.svelte';
+  import ControlAppBar from '#lib/components/shared-components/ControlAppBar.svelte';
+  import SelectionToolbar from '#lib/components/timeline/SelectionToolbar.svelte';
+  import Timeline from '#lib/components/timeline/Timeline.svelte';
+  import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
+  import { timeBeforeShowLoadingSpinner } from '#lib/constants.ts';
+  import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
+  import PersonSuggestionReviewModal from '#lib/gallery/people/PersonSuggestionReviewModal.svelte';
+  import { confirmAndMergeSpacePerson, findSpacePersonNamed } from '#lib/gallery/people/space-person-name-merge.ts';
+  import SpacePhotoMenu from '#lib/gallery/photo-menu/SpacePhotoMenu.svelte';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { featureFlagsManager } from '#lib/managers/feature-flags-manager.svelte.ts';
+  import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+  import PersonEditBirthDateModal from '#lib/modals/PersonEditBirthDateModal.svelte';
+  import RepresentativeFacePickerModal from '#lib/modals/RepresentativeFacePickerModal.svelte';
+  import { Route } from '#lib/route.ts';
+  import { locale } from '#lib/stores/preferences.store.ts';
   import {
     createCrossOwnerMergeHandlers,
     runMergeWithCrossOwnerConfirmation,
     runScopedMergeWithCrossOwnerConfirmation,
-  } from '$lib/utils/cross-owner-merge';
-  import { getGlobalPersonThumbnailUrl, getSpacePersonThumbnailUrl } from '$lib/utils/global-person-route';
-  import { handleError } from '$lib/utils/handle-error';
-  import { locale } from '$lib/stores/preferences.store';
-  import { getSpacePersonFaceThumbnailUrl } from '$lib/utils/people-utils';
-  import { confirmAndMergeSpacePerson, findSpacePersonNamed } from '$lib/gallery/people/space-person-name-merge';
-  import { toScopedPersonRef as toPersonScopedRef } from '$lib/utils/scoped-person-ref';
-  import { getTimelineBucketZoomTarget, type ActivatableTimelineBucket } from '$lib/utils/timeline-zoom-navigation';
-  import { getTimelineTopVisibleAnchor } from '$lib/managers/timeline-manager/timeline-anchor';
+  } from '#lib/utils/cross-owner-merge.ts';
+  import { getGlobalPersonThumbnailUrl, getSpacePersonThumbnailUrl } from '#lib/utils/global-person-route.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import { getSpacePersonFaceThumbnailUrl } from '#lib/utils/people-utils.ts';
+  import { toScopedPersonRef as toPersonScopedRef } from '#lib/utils/scoped-person-ref.ts';
   import {
+    RepresentativeFaceSource,
+    ScopedPersonProfileType,
+    SharedSpaceRole,
     confirmSpacePersonFaceSuggestion,
     detachScopedPerson,
     dismissSpacePersonFaceSuggestion,
-    getSpacePersonFaces,
-    getSpacePersonFaceSuggestions,
-    ignoreSpacePersonFaceSuggestion,
+    favoriteSpacePerson,
     getSpacePeople,
+    getSpacePersonFaceSuggestions,
+    getSpacePersonFaces,
+    ignoreSpacePersonFaceSuggestion,
     mergeSpacePeople,
-    RepresentativeFaceSource,
     searchPerson,
-    SharedSpaceRole,
-    Type2 as ScopedPersonProfileType,
-    updateSpacePersonRepresentativeFace,
+    unfavoriteSpacePerson,
     updateSpacePerson,
+    updateSpacePersonRepresentativeFace,
     type PersonFaceResponseDto,
     type PersonFaceSuggestionResponseDto,
     type PersonResponseDto,
@@ -63,10 +63,13 @@
     mdiArrowLeft,
     mdiCalendarEditOutline,
     mdiEyeOffOutline,
+    mdiHeartMinusOutline,
+    mdiHeartOutline,
   } from '@mdi/js';
   import { DateTime } from 'luxon';
   import { tick } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { goto, invalidateAll } from '$app/navigation';
   import type { PageData } from './$types';
 
   interface Props {
@@ -74,26 +77,32 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && !!next.person && !!next.statistics && Array.isArray(next.members),
+  );
+  const current = $derived(routeData.current);
 
   const PAGE_SIZE = 100;
 
-  const space = $derived(data.space);
-  const members: SharedSpaceMemberResponseDto[] = $derived(data.members);
-  const routeStateKey = $derived(`${data.space.id}:${data.person.id}:${data.person.updatedAt}:${data.action ?? ''}`);
+  const space = $derived(current.space);
+  const members: SharedSpaceMemberResponseDto[] = $derived(current.members);
+  const routeStateKey = $derived(
+    `${current.space.id}:${current.person.id}:${current.person.updatedAt}:${current.action ?? ''}`,
+  );
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
-  let timelineGrouping = $state<TimelineGrouping>('day');
-  let temporalAnchor = $state<TimelineTemporalAnchor | undefined>();
+  const timelineGrouping = timelineGroupingProps(() => timelineManager);
   let personOverride = $state<SharedSpacePersonResponseDto>();
   let personOverrideKey = $state('');
-  const person = $derived(personOverrideKey === routeStateKey && personOverride ? personOverride : data.person);
+  const person = $derived(personOverrideKey === routeStateKey && personOverride ? personOverride : current.person);
   let statisticsOverride = $state<PersonStatisticsResponseDto>();
   let statisticsOverrideKey = $state('');
   const statistics = $derived(
-    statisticsOverrideKey === routeStateKey && statisticsOverride ? statisticsOverride : data.statistics,
+    statisticsOverrideKey === routeStateKey && statisticsOverride ? statisticsOverride : current.statistics,
   );
-  const previousRoute = $derived(data.previousRoute ?? `/spaces/${space.id}/people`);
-  const previousRouteParams = $derived(data.previousRoute ? { previousRoute: data.previousRoute } : undefined);
+  const previousRoute = $derived(current.previousRoute ?? `/spaces/${space.id}/people`);
+  const previousRouteParams = $derived(current.previousRoute ? { previousRoute: current.previousRoute } : undefined);
   let isEditingName = $state(false);
   let editedName = $state('');
   let nameInput = $state<HTMLInputElement>();
@@ -107,7 +116,7 @@
 
   let actionOverride = $state<string | null>();
   let actionOverrideKey = $state('');
-  const action = $derived(actionOverrideKey === routeStateKey ? actionOverride : data.action);
+  const action = $derived(actionOverrideKey === routeStateKey ? actionOverride : current.action);
 
   const baseTimelineOptions = $derived({
     spaceId: space.id,
@@ -116,10 +125,10 @@
   });
   const options = $derived({
     ...baseTimelineOptions,
-    grouping: timelineGrouping,
+    grouping: timelineGrouping.grouping,
   });
 
-  const currentMember = $derived(members.find((member) => member.userId === authManager.user.id));
+  const currentMember = $derived(members.find((member) => member.userId === authUser()?.id));
   const isEditor = $derived(
     currentMember?.role === SharedSpaceRole.Owner || currentMember?.role === SharedSpaceRole.Editor,
   );
@@ -280,6 +289,7 @@
   const isSharedSpacePerson = (person: ScopedMergeCandidate): person is SharedSpacePersonResponseDto =>
     'assetCount' in person;
 
+  // eslint-disable-next-line unicorn/no-unnecessary-parameters
   const toScopedPersonRef = (person: ScopedMergeCandidate, fallbackSpaceId = space.id): ScopedPersonProfileRefDto => {
     if (!isSharedSpacePerson(person)) {
       return toPersonScopedRef(person);
@@ -375,29 +385,9 @@
     timelineManager.upsertAssets(assets);
   };
 
-  function handleTimelineGroupingChange(grouping: TimelineGrouping) {
-    const anchor = getTimelineTopVisibleAnchor(timelineManager);
-    timelineGrouping = grouping;
-    temporalAnchor = anchor;
-  }
-
-  function handleTimelineBucketActivate(bucket: ActivatableTimelineBucket) {
-    if (assetMultiSelectManager.selectionActive) {
-      return;
-    }
-
-    const result = getTimelineBucketZoomTarget(bucket);
-    if (!result) {
-      return;
-    }
-
-    timelineGrouping = result.grouping;
-    temporalAnchor = result.anchor;
-  }
-
   async function closeMergeFlow() {
     setAction(null);
-    if (data.action === 'merge') {
+    if (current.action === 'merge') {
       await goto(getSpacePersonRoute(person.id), { replaceState: true });
     }
   }
@@ -530,6 +520,17 @@
     }
   }
 
+  async function handleFavoritePerson(isFavorite: boolean) {
+    try {
+      const request = { id: space.id, personId: person.id };
+      await (isFavorite ? favoriteSpacePerson(request) : unfavoriteSpacePerson(request));
+      setPerson({ ...person, isFavorite });
+      toastManager.primary($t(isFavorite ? 'added_to_favorites' : 'removed_from_favorites'));
+    } catch (error) {
+      handleError(error, $t('errors.unable_to_add_remove_favorites', { values: { favorite: isFavorite } }));
+    }
+  }
+
   async function handleHidePerson() {
     try {
       await updateSpacePerson({
@@ -564,7 +565,20 @@
   }
 
   const actionItems = $derived.by(() => {
-    const items: ActionItem[] = [];
+    const items: ActionItem[] = [
+      {
+        title: $t('to_favorite'),
+        icon: mdiHeartOutline,
+        $if: () => !person.isFavorite,
+        onAction: () => void handleFavoritePerson(true),
+      },
+      {
+        title: $t('unfavorite'),
+        icon: mdiHeartMinusOutline,
+        $if: () => !!person.isFavorite,
+        onAction: () => void handleFavoritePerson(false),
+      },
+    ];
 
     if (isEditor) {
       items.push(
@@ -616,10 +630,9 @@
   <!-- Sticky grouping switcher: lives outside the scrolling timeline so it stays visible (see Tags).
        mt-12 clears the taller ControlAppBar, which exceeds the --control-bar-height padding reserve. -->
   <TimelineRouteGroupingBar
-    grouping={timelineGrouping}
+    {...timelineGrouping.barProps}
     hidden={assetMultiSelectManager.selectionActive || action === 'merge'}
     class="mt-12 shrink-0"
-    onGroupingChange={handleTimelineGroupingChange}
   />
   <div class="relative min-h-0 flex-1">
     {#key person.id}
@@ -633,19 +646,15 @@
         onEscape={handleBack}
         spaceId={space.id}
         space={{ id: space.id, canWrite: isEditor }}
-        {temporalAnchor}
-        onTimelineBucketActivate={handleTimelineBucketActivate}
-        onTemporalAnchorResolved={() => (temporalAnchor = undefined)}
-        grouping={timelineGrouping}
-        onGroupingChange={handleTimelineGroupingChange}
+        {...timelineGrouping.timelineProps}
       >
         <div
           class="relative p-4 pt-12 sm:px-6"
-          use:clickOutside={{
+          {@attach clickOutside({
             onOutclick: () => void saveName(),
             onEscape: cancelEditingName,
-          }}
-          use:listNavigation={suggestionContainer}
+          })}
+          {@attach listNavigation(suggestionContainer)}
         >
           <div class="flex flex-wrap items-center gap-4" data-testid="person-timeline-header">
             <section class="flex w-fit place-items-center border-black" data-testid="person-timeline-identity">
@@ -704,7 +713,7 @@
                     {person.name || $t('add_a_name')}
                   </button>
                 {:else}
-                  <p class="w-40 truncate font-medium">{person.name || $t('add_a_name')}</p>
+                  <p class="w-40 truncate font-medium">{person.name || $t('person')}</p>
                 {/if}
                 <p class="text-sm text-gray-500 dark:text-gray-400">
                   {$t('assets_count', { values: { count: statistics.assets } })}
@@ -832,7 +841,7 @@
   {:else}
     <ControlAppBar backIcon={mdiArrowLeft} onClose={handleBack}>
       {#snippet trailing()}
-        {#if isEditor && action !== 'merge'}
+        {#if action !== 'merge'}
           <ContextMenuButton items={actionItems} aria-label={$t('show_person_options')} />
         {/if}
       {/snippet}

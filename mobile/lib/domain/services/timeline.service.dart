@@ -10,6 +10,7 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/models/timeline_grouping.model.dart';
 import 'package:immich_mobile/domain/models/timeline_temporal_scope.model.dart';
 import 'package:immich_mobile/domain/utils/event_stream.dart';
+import 'package:immich_mobile/gallery/library_view.model.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/timeline.repository.dart';
 import 'package:immich_mobile/utils/async_mutex.dart';
@@ -58,8 +59,15 @@ class TimelineFactory {
     String currentUserId, {
     GroupAssetsBy? groupBy,
     TimelineTemporalScope temporalScope = const TimelineTemporalScope.none(),
+    LibraryViewMode libraryView = LibraryViewMode.both,
   }) => TimelineService(
-    _timelineRepository.main(timelineUsers, currentUserId, groupBy ?? this.groupBy, temporalScope: temporalScope),
+    _timelineRepository.main(
+      timelineUsers,
+      currentUserId,
+      groupBy ?? this.groupBy,
+      temporalScope: temporalScope,
+      libraryView: libraryView,
+    ),
   );
 
   TimelineService localAlbum({
@@ -97,7 +105,8 @@ class TimelineFactory {
     TimelineTemporalScope temporalScope = const TimelineTemporalScope.none(),
   }) => TimelineService(_timelineRepository.remote(userId, groupBy ?? this.groupBy, temporalScope: temporalScope));
 
-  TimelineService recentlyAdded(String userId) => TimelineService(_timelineRepository.recentlyAdded(userId, groupBy));
+  TimelineService recentlyAdded(String userId, {GroupAssetsBy? groupBy}) =>
+      TimelineService(_timelineRepository.recentlyAdded(userId, groupBy ?? this.groupBy));
 
   TimelineService favorite(
     String userId, {
@@ -334,6 +343,15 @@ class TimelineService {
   int? getIndex(String heroTag) {
     final index = _buffer.indexWhere((a) => a.heroTag == heroTag);
     return index >= 0 ? _bufferOffset + index : null;
+  }
+
+  Set<BaseAsset> refreshAssets(Set<BaseAsset> assets) {
+    final byId = {
+      for (final asset in assets) ?asset.remoteId: asset,
+      for (final asset in assets) ?asset.localId: asset,
+    };
+    final reloaded = {for (final asset in _buffer) ?(byId[asset.remoteId] ?? byId[asset.localId]): asset};
+    return {for (final asset in assets) reloaded[asset] ?? asset};
   }
 
   Future<void> dispose() async {

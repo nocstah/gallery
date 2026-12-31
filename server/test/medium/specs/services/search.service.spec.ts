@@ -18,9 +18,10 @@ import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.
 import { TagRepository } from 'src/repositories/tag.repository.js';
 import { DB } from 'src/schema/index.js';
 import { SearchService } from 'src/services/search.service.js';
+import { SmartCursor } from 'src/utils/search-cursor.js';
 import { upsertTags } from 'src/utils/tag.js';
-import { createTwoOwnerSpace } from 'test/medium/fixtures/two-owner-space.js';
 import { newMediumService } from 'test/medium.factory.js';
+import { createTwoOwnerSpace } from 'test/medium/fixtures/two-owner-space.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
@@ -28,6 +29,13 @@ let defaultDatabase: Kysely<DB>;
 
 const unitVector = (index: number) => JSON.stringify(Array.from({ length: 512 }, (_, i) => (i === index ? 1 : 0)));
 
+// unit vectors at increasing angles from unitVector(0), so every asset has a distinct distance to it
+const angledVector = (step: number) =>
+  JSON.stringify(
+    Array.from({ length: 512 }, (_, i) => (i === 0 ? Math.cos(step * 0.3) : i === 1 ? Math.sin(step * 0.3) : 0)),
+  );
+
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const setup = (db?: Kysely<DB>) => {
   return newMediumService(SearchService, {
     database: db || defaultDatabase,
@@ -50,6 +58,48 @@ const setup = (db?: Kysely<DB>) => {
     ],
     mock: [LoggingRepository],
   });
+};
+
+const collectIds = async <C>(page: (cursor?: C) => Promise<{ ids: string[]; next?: C }>) => {
+  const ids: string[] = [];
+  let cursor: C | undefined;
+  do {
+    const { ids: pageIds, next } = await page(cursor);
+    ids.push(...pageIds);
+    cursor = next;
+  } while (cursor);
+  return ids;
+};
+
+const collectPages = (
+  search: (cursor?: string) => Promise<{ assets: { items: { id: string }[]; nextCursor: string | null } }>,
+) =>
+  collectIds(async (cursor?: string) => {
+    const { assets } = await search(cursor);
+    return { ids: assets.items.map(({ id }) => id), next: assets.nextCursor ?? undefined };
+  });
+
+const collectSmartPages = (
+  search: (cursor?: SmartCursor) => Promise<{ items: (SmartCursor & { id: string })[]; hasNextPage: boolean }>,
+) =>
+  collectIds(async (cursor?: SmartCursor) => {
+    const { items, hasNextPage } = await search(cursor);
+    return { ids: items.map(({ id }) => id), next: hasNextPage ? items.at(-1) : undefined };
+  });
+
+const seedSmartSearch = async ({ ctx }: ReturnType<typeof setup>, steps: number[]) => {
+  const { user } = await ctx.newUser();
+  const searchRepository = ctx.get(SearchRepository);
+  const assetIds: string[] = [];
+  for (const step of steps) {
+    const { asset } = await ctx.newAsset({ ownerId: user.id });
+    await searchRepository.upsert(asset.id, angledVector(step));
+    assetIds.push(asset.id);
+  }
+
+  const options = { filter: {}, embedding: unitVector(0) };
+  const scope = { userIds: [user.id], lockedOwnerId: user.id };
+  return { searchRepository, assetIds, options, scope };
 };
 
 type SearchCtx = ReturnType<typeof setup>['ctx'];
@@ -260,6 +310,17 @@ describe(SearchService.name, () => {
     ]);
   });
 
+  it('should match a path in another script regardless of case', async () => {
+    const { sut, ctx } = setup();
+    const { user } = await ctx.newUser();
+    const { asset } = await ctx.newAsset({ ownerId: user.id, originalPath: '/photos/Москва/IMG.jpg' });
+    const auth = factory.auth({ user: { id: user.id } });
+
+    const response = await sut.searchMetadata(auth, { size: 250, originalPath: 'москва' });
+
+    expect(response.assets.items).toEqual([expect.objectContaining({ id: asset.id })]);
+  });
+
   it('should not return hidden assets', async () => {
     const { sut, ctx } = setup();
     const { user } = await ctx.newUser();
@@ -317,6 +378,31 @@ describe(SearchService.name, () => {
       const result = await sut.searchStatistics(auth, { visibility: AssetVisibility.Locked });
 
       expect(result).toEqual({ total: 0 });
+    });
+
+    it('should not return locked assets of partner in elevated session without a visibility filter', async () => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const { user: partner } = await ctx.newUser();
+
+      await ctx.newPartner({ sharedById: partner.id, sharedWithId: user.id });
+
+      await ctx.newAsset({ ownerId: user.id, visibility: AssetVisibility.Locked });
+      await ctx.newAsset({ ownerId: partner.id, visibility: AssetVisibility.Locked });
+      await ctx.newAsset({ ownerId: partner.id });
+
+      const auth = factory.auth({ user: { id: user.id }, session: { hasElevatedPermission: true } });
+
+      await expect(sut.searchStatistics(auth, {})).resolves.toEqual({ total: 2 });
+
+      const response = await sut.searchMetadata(auth, { size: 250, withStacked: false });
+      expect(response.assets.items.map(({ ownerId, visibility }) => ({ ownerId, visibility }))).toEqual(
+        expect.arrayContaining([
+          { ownerId: user.id, visibility: AssetVisibility.Locked },
+          { ownerId: partner.id, visibility: AssetVisibility.Timeline },
+        ]),
+      );
+      expect(response.assets.items).toHaveLength(2);
     });
   });
 
@@ -1209,6 +1295,51 @@ describe(SearchService.name, () => {
       expect(new Set(ids).size).toBe(3);
     });
 
+    it('should not repeat rows when an asset is added between pages', async () => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const assetIds: string[] = [];
+      for (const day of ['01', '02', '03']) {
+        const { asset } = await ctx.newAsset({ ownerId: user.id, fileCreatedAt: new Date(`2024-05-${day}T10:00:00Z`) });
+        assetIds.push(asset.id);
+      }
+
+      const auth = factory.auth({ user: { id: user.id } });
+
+      const firstPage = await sut.searchMetadata(auth, { filter: {}, size: 2 });
+      expect(firstPage.assets.items.map(({ id }) => id)).toEqual([assetIds[2], assetIds[1]]);
+
+      await ctx.newAsset({ ownerId: user.id, fileCreatedAt: new Date('2024-05-04T10:00:00Z') });
+
+      const secondPage = await sut.searchMetadata(auth, { cursor: firstPage.assets.nextCursor!, size: 2 });
+      expect(secondPage.assets.items.map(({ id }) => id)).toEqual([assetIds[0]]);
+      expect(secondPage.assets.nextCursor).toBeNull();
+    });
+
+    it('should page into the null tail of a nullable order field', async () => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const assetIds: string[] = [];
+      for (const rating of [5, 3, null, null]) {
+        const { asset } = await ctx.newAsset({ ownerId: user.id });
+        await ctx.newExif({ assetId: asset.id, rating });
+        assetIds.push(asset.id);
+      }
+
+      const auth = factory.auth({ user: { id: user.id } });
+      const ids = await collectPages((cursor) =>
+        sut.searchMetadata(auth, {
+          filter: {},
+          size: 1,
+          cursor,
+          orderBy: { field: SearchOrderField.Rating, direction: AssetOrder.Desc },
+        }),
+      );
+
+      expect(ids.slice(0, 2)).toEqual([assetIds[0], assetIds[1]]);
+      expect(ids.slice(2).toSorted()).toEqual([assetIds[2], assetIds[3]].toSorted());
+    });
+
     it('should order by fileSizeInBytes', async () => {
       const { sut, ctx } = setup();
       const { user } = await ctx.newUser();
@@ -1229,28 +1360,23 @@ describe(SearchService.name, () => {
       expect(response.assets.items.map(({ id }) => id)).toEqual([assetIds[1], assetIds[0], assetIds[2]]);
     });
 
-    it('should order smart search results by embedding distance with cursor offsets', async () => {
-      const { ctx } = setup();
-      const { user } = await ctx.newUser();
-      const searchRepository = ctx.get(SearchRepository);
+    it('should page smart search results by embedding distance', async () => {
+      const { searchRepository, assetIds, options, scope } = await seedSmartSearch(setup(), [0, 1, 2, 3, 4]);
+      const ids = await collectSmartPages((cursor) =>
+        searchRepository.searchSmartV3({ take: 2, cursor }, options, scope),
+      );
 
-      const assetIds: string[] = [];
-      for (let i = 0; i < 3; i++) {
-        const { asset } = await ctx.newAsset({ ownerId: user.id });
-        await searchRepository.upsert(asset.id, unitVector(i));
-        assetIds.push(asset.id);
-      }
+      expect(ids).toEqual(assetIds);
+    });
 
-      const options = { filter: {}, embedding: unitVector(0) };
-      const scope = { userIds: [user.id], lockedOwnerId: user.id };
-      const firstPage = await searchRepository.searchSmartV3({ take: 2 }, options, scope);
-      expect(firstPage.items.length).toBe(2);
-      expect(firstPage.items[0].id).toBe(assetIds[0]);
-      expect(firstPage.hasNextPage).toBe(true);
+    it('should keep paging smart search after the last asset is deleted', async () => {
+      const context = setup();
+      const { searchRepository, assetIds, options, scope } = await seedSmartSearch(context, [0, 1, 2, 3, 4]);
+      const { items } = await searchRepository.searchSmartV3({ take: 2 }, options, scope);
+      await context.ctx.database.deleteFrom('asset').where('id', '=', items[1].id).execute();
 
-      const secondPage = await searchRepository.searchSmartV3({ take: 2, skip: 2 }, options, scope);
-      expect(secondPage.items.length).toBe(1);
-      expect(secondPage.hasNextPage).toBe(false);
+      const next = await searchRepository.searchSmartV3({ take: 2, cursor: items[1] }, options, scope);
+      expect(next.items.map(({ id }) => id)).toEqual(assetIds.slice(2, 4));
     });
   });
 
@@ -1944,26 +2070,26 @@ describe(SearchService.name, () => {
   });
 
   /**
-   * The `ownerId` (contributor) filter on the SEARCH/MAP query builder.
-   *
-   * `ownerId` lives on BaseSearchSchema (search.dto.ts), so metadata/random/smart/statistics all
-   * inherit it, and `GET /gallery/map/markers` forwards it too — five endpoints whose ONLY
-   * implementation of the filter is a single clause in searchAssetBuilder (database.ts):
-   *
-   *     .$if(options.ownerId !== undefined, (qb) => qb.where('asset.ownerId', '=', asUuid(options.ownerId!)))
-   *
-   * That is a DIFFERENT builder from the timeline's withTimeBucketAssetFilters (asset.repository.ts),
-   * whose equivalent contract is pinned by E20/E21/E21b/E21c in timeline.service.spec.ts. Until these
-   * tests existed, the whole 4,799-test unit suite stayed green with the clause above mutated to
-   * `.$if(false, …)`, and the only guards against merging ownerId into the `userIds` SCOPING
-   * predicate — a cross-owner widening leak — were service-level MOCK assertions, which a
-   * repository-level change bypasses entirely.
-   *
-   * Two mutations must break something here:
-   *   1. drop the AND  → a stranger's ownerId returns the caller's whole visible scope, not [].
-   *   2. anyUuid([...userIds, ownerId]) → the stranger's OWN assets come back. A real leak.
-   * Every assertion below is paired with a NON-EMPTY BASELINE, or "returns []" would prove nothing.
-   */
+  The `ownerId` (contributor) filter on the SEARCH/MAP query builder.
+  
+  `ownerId` lives on BaseSearchSchema (search.dto.ts), so metadata/random/smart/statistics all
+  inherit it, and `GET /gallery/map/markers` forwards it too — five endpoints whose ONLY
+  implementation of the filter is a single clause in searchAssetBuilder (database.ts):
+  
+      .$if(options.ownerId !== undefined, (qb) => qb.where('asset.ownerId', '=', asUuid(options.ownerId!)))
+  
+  That is a DIFFERENT builder from the timeline's withTimeBucketAssetFilters (asset.repository.ts),
+  whose equivalent contract is pinned by E20/E21/E21b/E21c in timeline.service.spec.ts. Until these
+  tests existed, the whole 4,799-test unit suite stayed green with the clause above mutated to
+  `.$if(false, …)`, and the only guards against merging ownerId into the `userIds` SCOPING
+  predicate — a cross-owner widening leak — were service-level MOCK assertions, which a
+  repository-level change bypasses entirely.
+  
+  Two mutations must break something here:
+    1. drop the AND  → a stranger's ownerId returns the caller's whole visible scope, not [].
+    2. anyUuid([...userIds, ownerId]) → the stranger's OWN assets come back. A real leak.
+  Every assertion below is paired with a NON-EMPTY BASELINE, or "returns []" would prove nothing.
+  */
   describe('contextual filters — ownerId (searchAssetBuilder)', () => {
     it('narrows a Space search to one contributor', async () => {
       const { sut, ctx } = setup();
@@ -2039,12 +2165,12 @@ describe(SearchService.name, () => {
     });
 
     /**
-     * THE OTHER WIDENING VECTOR. The userIds clause that ANDs on the personal path
-     * (`!!options.userIds && !options.spaceId && !options.timelineSpaceIds`) is switched OFF once
-     * `withSharedSpaces` populates timelineSpaceIds — a different OR-group takes over. An
-     * implementer who merged ownerId into userIds inside THAT group would still pass every test
-     * above. These two are the E21b/E21c twins for the search path. Do not delete them.
-     */
+    THE OTHER WIDENING VECTOR. The userIds clause that ANDs on the personal path
+    (`!!options.userIds && !options.spaceId && !options.timelineSpaceIds`) is switched OFF once
+    `withSharedSpaces` populates timelineSpaceIds — a different OR-group takes over. An
+    implementer who merged ownerId into userIds inside THAT group would still pass every test
+    above. These two are the E21b/E21c twins for the search path. Do not delete them.
+    */
     it('E21b twin: ownerId of a stranger under withSharedSpaces returns EMPTY (the real leak vector)', async () => {
       const { sut, ctx } = setup();
       const { viewer, annaAsset, benAsset } = await createTwoOwnerSpace(ctx);

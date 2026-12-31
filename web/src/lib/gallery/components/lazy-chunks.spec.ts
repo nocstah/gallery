@@ -1,6 +1,6 @@
-import { render } from '@testing-library/svelte';
+import LazyChunks from '#lib/gallery/components/lazy-chunks.svelte';
 import { createRawSnippet, flushSync } from 'svelte';
-import LazyChunks from '$lib/gallery/components/lazy-chunks.svelte';
+import { render } from 'vitest-browser-svelte';
 
 describe('LazyChunks', () => {
   let report: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void;
@@ -20,7 +20,8 @@ describe('LazyChunks', () => {
     vi.restoreAllMocks();
   });
 
-  const chunk = createRawSnippet((items: () => number[]) => ({ render: () => `<p>${items().join(',')}</p>` }));
+  // LazyChunks is generic in its items, which render() cannot infer, so the snippet takes them as unknown[]
+  const chunk = createRawSnippet((items: () => unknown[]) => ({ render: () => `<p>${items().join(',')}</p>` }));
   const renderChunks = () =>
     render(LazyChunks, {
       items: Array.from({ length: 10 }, (_, i) => i),
@@ -29,13 +30,13 @@ describe('LazyChunks', () => {
       chunk,
     });
 
-  it('mounts only the chunks near the viewport, following the observer as it scrolls', () => {
+  it('mounts only the chunks near the viewport, following the observer as it scrolls', async () => {
     // Chunk 0 starts on screen; the others start far below it.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const top = Number(this.dataset.chunk) * 10_000;
       return { top, bottom: top + 100 } as DOMRect;
     });
-    const { container } = renderChunks();
+    const { container } = await renderChunks();
     const chunks = [...container.querySelectorAll<HTMLElement>('[data-chunk]')];
 
     expect(chunks).toHaveLength(3);

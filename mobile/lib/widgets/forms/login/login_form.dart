@@ -10,9 +10,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart' hide Store;
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/data/store/passkey.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
+import 'package:immich_mobile/gallery/theme/kioku_tokens.dart';
+import 'package:immich_mobile/gallery/widgets/demo_login_button.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/models/auth/login_response.model.dart';
@@ -22,13 +25,17 @@ import 'package:immich_mobile/providers/feature_message.provider.dart';
 import 'package:immich_mobile/providers/gallery_permission.provider.dart';
 import 'package:immich_mobile/providers/oauth.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
+import 'package:immich_mobile/providers/view_intent/view_intent_handler.provider.dart';
 import 'package:immich_mobile/providers/websocket.provider.dart';
 import 'package:immich_mobile/repositories/permission.repository.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/services/api.service.dart';
+import 'package:immich_mobile/utils/error_handler.dart';
 import 'package:immich_mobile/utils/provider_utils.dart';
 import 'package:immich_mobile/utils/semver.dart';
 import 'package:immich_mobile/utils/url_helper.dart';
 import 'package:immich_mobile/utils/version_compatibility.dart';
+import 'package:immich_mobile/widgets/common/confirm_dialog.dart';
 import 'package:immich_mobile/widgets/common/immich_logo.dart';
 import 'package:immich_mobile/widgets/common/immich_title_text.dart';
 import 'package:immich_mobile/widgets/common/immich_toast.dart';
@@ -36,8 +43,6 @@ import 'package:immich_ui/immich_ui.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-
-const _demoServerUrl = 'https://demo.opennoodle.de';
 
 class LoginForm extends HookConsumerWidget {
   LoginForm({super.key});
@@ -71,12 +76,10 @@ class LoginForm extends HookConsumerWidget {
     final passwordFocusNode = useFocusNode();
     final isOauthEnable = useState<bool>(false);
     final isPasswordLoginEnable = useState<bool>(false);
+    final isPasskeyEnable = useState<bool>(false);
     final oAuthButtonLabel = useState<String>('OAuth');
-    final logoAnimationController = useAnimationController(duration: const Duration(seconds: 60));
-    unawaited(logoAnimationController.repeat());
     final serverInfo = ref.watch(serverInfoProvider);
     final warningMessage = useState<String?>(null);
-    final isDemoLoginLoading = useState<bool>(false);
     final loginFormKey = GlobalKey<FormState>();
     final ValueNotifier<String?> serverEndpoint = useState<String?>(null);
 
@@ -115,14 +118,40 @@ class LoginForm extends HookConsumerWidget {
         }
 
         final serverInfo = ref.read(serverInfoProvider);
+        final passkeyEnabled = await ref.read(PasskeyStore.instance.enabled().future);
+        if (!context.mounted) {
+          return;
+        }
+
         final features = serverInfo.serverFeatures;
         final config = serverInfo.serverConfig;
 
         isOauthEnable.value = features.oauthEnabled;
         isPasswordLoginEnable.value = features.passwordLogin;
+        isPasskeyEnable.value = passkeyEnabled;
         oAuthButtonLabel.value = config.oauthButtonText.isNotEmpty ? config.oauthButtonText : 'OAuth';
 
         serverEndpoint.value = endpoint;
+      } on ServerRedirectException catch (redirect) {
+        if (!context.mounted) {
+          return;
+        }
+
+        final origin = redirect.to.origin;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (_) => ConfirmDialog(
+            title: context.t.warning,
+            content: context.t.login_form_server_redirect(from: sanitizeServerUrl, to: origin),
+            ok: context.t.continue$,
+          ),
+        );
+        if (confirmed != true || !context.mounted) {
+          return;
+        }
+
+        serverEndpointController.text = origin;
+        await getServerAuthSettings();
       } on ApiException catch (e) {
         if (!context.mounted) {
           return;
@@ -187,9 +216,11 @@ class LoginForm extends HookConsumerWidget {
 
     Future<void> handleSyncFlow() async {
       final backgroundManager = ref.read(backgroundSyncProvider);
+      final viewIntentHandler = ref.read(viewIntentHandlerProvider);
 
       await backgroundManager.syncLocal(full: true);
       await backgroundManager.syncRemote();
+      await viewIntentHandler.flushDeferredViewIntent();
       await backgroundManager.hashAssets();
 
       if (SettingsRepository.instance.appConfig.backup.syncAlbums) {
@@ -250,13 +281,7 @@ class LoginForm extends HookConsumerWidget {
 
     bool isSyncRemoteDeletionsMode() => Platform.isAndroid && Store.get(StoreKey.manageLocalMediaAndroid, false);
 
-    Future<void> completeLogin(LoginResponse result) async {
-      if (result.shouldChangePassword && !result.isAdmin) {
-        unawaited(context.pushRoute(const ChangePasswordRoute()));
-        passwordController.clear();
-        return;
-      }
-
+    Future<void> finishLogin() async {
       await ref.read(galleryPermissionNotifier.notifier).requestGalleryPermission();
       if (isSyncRemoteDeletionsMode()) {
         await getManageMediaPermission();
@@ -269,6 +294,16 @@ class LoginForm extends HookConsumerWidget {
       }
 
       unawaited(context.replaceRoute(const GalleryTabShellRoute()));
+    }
+
+    Future<void> onLogin(LoginResponse result) async {
+      if (result.shouldChangePassword && !result.isAdmin && isPasswordLoginEnable.value) {
+        unawaited(context.pushRoute(const ChangePasswordRoute()));
+        passwordController.clear();
+        return;
+      }
+
+      await finishLogin();
     }
 
     Future<void> login() async {
@@ -284,7 +319,7 @@ class LoginForm extends HookConsumerWidget {
           return;
         }
 
-        await completeLogin(result);
+        await onLogin(result);
       } catch (error) {
         if (!context.mounted) {
           return;
@@ -296,42 +331,6 @@ class LoginForm extends HookConsumerWidget {
           toastType: ToastType.error,
           gravity: ToastGravity.TOP,
         );
-      }
-    }
-
-    Future<void> demoLogin() async {
-      if (isDemoLoginLoading.value) {
-        return;
-      }
-
-      TextInput.finishAutofillContext();
-      isDemoLoginLoading.value = true;
-
-      try {
-        serverEndpointController.text = _demoServerUrl;
-        await ref.read(authProvider.notifier).validateServerUrl(_demoServerUrl);
-
-        // Invalidate all api repository provider instance to take into account the demo endpoint and access token.
-        invalidateAllApiRepositoryProviders(ref);
-
-        await ref.read(serverInfoProvider.notifier).getServerInfo();
-        final result = await ref.read(authProvider.notifier).demoLogin();
-        await completeLogin(result);
-      } catch (error, stack) {
-        log.severe('Error logging into demo mode: $error', error, stack);
-
-        if (!context.mounted) {
-          return;
-        }
-
-        ImmichToast.show(
-          context: context,
-          msg: context.t.login_form_failed_demo_login,
-          toastType: ToastType.error,
-          gravity: ToastGravity.TOP,
-        );
-      } finally {
-        isDemoLoginLoading.value = false;
       }
     }
 
@@ -408,17 +407,7 @@ class LoginForm extends HookConsumerWidget {
               .saveAuthInfo(accessToken: loginResponseDto.accessToken);
 
           if (isSuccess && context.mounted) {
-            await ref.read(galleryPermissionNotifier.notifier).requestGalleryPermission();
-            if (isSyncRemoteDeletionsMode()) {
-              await getManageMediaPermission();
-            }
-            unawaited(ref.read(featureMessageServiceProvider).markSeen());
-            unawaited(handleSyncFlow());
-            if (!context.mounted) {
-              return;
-            }
-
-            unawaited(context.replaceRoute(const GalleryTabShellRoute()));
+            await finishLogin();
             return;
           }
         } catch (error, stack) {
@@ -450,6 +439,30 @@ class LoginForm extends HookConsumerWidget {
       }
     }
 
+    Future<void> passkeyLogin() async {
+      invalidateAllApiRepositoryProviders(ref);
+
+      try {
+        final result = await ref.read(authProvider.notifier).passkeyLogin();
+        if (result != null && context.mounted) {
+          await onLogin(result);
+        }
+      } catch (error, stack) {
+        log.severe('Error logging in with passkey', error, stack);
+
+        if (!context.mounted) {
+          return;
+        }
+
+        ImmichToast.show(
+          context: context,
+          msg: serverErrorMessage(error) ?? context.t.errors.something_went_wrong,
+          toastType: ToastType.error,
+          gravity: ToastGravity.TOP,
+        );
+      }
+    }
+
     SingleChildRenderObjectWidget buildVersionCompatWarning() {
       unawaited(checkVersionMismatch());
 
@@ -457,23 +470,24 @@ class LoginForm extends HookConsumerWidget {
         return const SizedBox.shrink();
       }
 
+      final kioku = context.kioku;
       return Padding(
-        padding: const EdgeInsets.only(bottom: 8.0),
+        padding: const EdgeInsets.only(bottom: 10.0),
         child: Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: context.isDarkTheme ? Colors.amber.shade700 : Colors.amber.shade100,
-            borderRadius: const BorderRadius.all(Radius.circular(12)),
-            border: Border.all(color: context.isDarkTheme ? Colors.amber.shade800 : Colors.amber[200]!, width: 2),
+            color: kioku.chrome,
+            borderRadius: kioku.borderRadius,
+            border: Border.all(color: kioku.danger, width: 1),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.amber.shade800),
+              Icon(Icons.warning_amber_rounded, size: 18, color: kioku.danger),
               const SizedBox(width: 8),
               Expanded(
-                child: Padding(padding: const EdgeInsets.only(top: 2), child: Text(warningMessage.value!)),
+                child: Text(warningMessage.value!, style: context.textTheme.bodySmall?.copyWith(color: kioku.ink)),
               ),
             ],
           ),
@@ -481,52 +495,45 @@ class LoginForm extends HookConsumerWidget {
       );
     }
 
+    final kioku = context.kioku;
     final serverSelectionOrLogin = serverEndpoint.value == null
-        ? Padding(
-            padding: const EdgeInsets.only(top: ImmichSpacing.md),
-            child: Column(
-              mainAxisSize: MainAxisSize.max,
-              children: [
-                ImmichForm(
-                  onSubmit: getServerAuthSettings,
-                  submitText: context.t.next,
-                  submitIcon: Icons.arrow_forward_rounded,
-                  builder: (_, form) => ImmichURLInput(
-                    controller: serverEndpointController,
-                    label: context.t.login_form_endpoint_url,
-                    hintText: context.t.login_form_endpoint_hint,
-                    validator: _validateUrl,
-                    keyboardAction: .next,
-                    onSubmit: (_) => form.submit(),
-                  ),
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ImmichForm(
+                onSubmit: getServerAuthSettings,
+                submitText: context.t.next,
+                submitIcon: Icons.arrow_forward_rounded,
+                builder: (_, form) => ImmichURLInput(
+                  controller: serverEndpointController,
+                  label: context.t.login_form_endpoint_url,
+                  hintText: context.t.login_form_endpoint_hint,
+                  validator: _validateUrl,
+                  keyboardAction: .next,
+                  onSubmit: (_) => form.submit(),
                 ),
-                ImmichTextButton(
-                  labelText: context.t.login_form_try_demo,
-                  icon: Icons.travel_explore_rounded,
-                  variant: ImmichVariant.ghost,
-                  loading: isDemoLoginLoading.value,
-                  onPressed: demoLogin,
-                ),
-                ImmichTextButton(
-                  labelText: context.t.settings,
-                  icon: Icons.settings,
-                  variant: ImmichVariant.ghost,
-                  onPressed: () => context.pushRoute(const SettingsRoute()),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 6),
+              GalleryDemoLoginButton(serverEndpointController: serverEndpointController, onLoggedIn: onLogin),
+              ImmichTextButton(
+                labelText: context.t.settings,
+                icon: Icons.settings_outlined,
+                variant: ImmichVariant.ghost,
+                onPressed: () => context.pushRoute(const SettingsRoute()),
+              ),
+            ],
           )
         : AutofillGroup(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.max,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                buildVersionCompatWarning(),
+                if (serverInfo.versionStatus != .error) buildVersionCompatWarning(),
                 Padding(
-                  padding: const EdgeInsets.only(bottom: ImmichSpacing.md),
+                  padding: const EdgeInsets.only(bottom: 12),
                   child: Text(
                     normalizeServerUrl(serverEndpointController.text),
-                    style: context.textTheme.displaySmall,
+                    style: kioku.dataStyle(size: 12.5, color: kioku.muted),
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -536,7 +543,7 @@ class LoginForm extends HookConsumerWidget {
                     submitText: context.t.login,
                     submitIcon: Icons.login_rounded,
                     builder: (context, form) => Column(
-                      spacing: ImmichSpacing.md,
+                      spacing: 12,
                       children: [
                         ImmichEmailInput(
                           controller: emailController,
@@ -564,12 +571,26 @@ class LoginForm extends HookConsumerWidget {
                     submitIcon: Icons.pin_outlined,
                     builder: (context, _) => isPasswordLoginEnable.value
                         ? Padding(
-                            padding: const EdgeInsets.only(left: 18.0, right: 18.0, top: 12.0),
-                            child: Divider(color: context.isDarkTheme ? Colors.white : Colors.black, height: 5),
+                            padding: const EdgeInsets.only(top: 10.0),
+                            child: Divider(color: kioku.hairline, height: 1),
                           )
                         : const SizedBox.shrink(),
                   ),
-                if (!isOauthEnable.value && !isPasswordLoginEnable.value) Center(child: Text(context.t.login_disabled)),
+                if (isPasskeyEnable.value)
+                  ImmichForm(
+                    onSubmit: passkeyLogin,
+                    submitText: context.t.login_with_passkey,
+                    submitIcon: Icons.key_outlined,
+                    builder: (context, _) => isPasswordLoginEnable.value || isOauthEnable.value
+                        ? Padding(
+                            padding: const EdgeInsets.only(top: 10.0),
+                            child: Divider(color: kioku.hairline, height: 1),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                if (!isOauthEnable.value && !isPasswordLoginEnable.value && !isPasskeyEnable.value)
+                  Center(child: Text(context.t.login_disabled)),
+                const SizedBox(height: 6),
                 ImmichTextButton(
                   labelText: context.t.back,
                   icon: Icons.arrow_back,
@@ -583,31 +604,40 @@ class LoginForm extends HookConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
-          child: Center(
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 300),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  SizedBox(height: constraints.maxHeight / 5),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      GestureDetector(
-                        onDoubleTap: () => populateTestLoginInfo(),
-                        onLongPress: () => populateTestLoginInfo1(),
-                        child: RotationTransition(turns: logoAnimationController, child: const ImmichLogo()),
-                      ),
-                      const Padding(padding: EdgeInsets.only(top: 8.0, bottom: 16), child: ImmichTitleText()),
-                    ],
-                  ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 344),
+                margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+                decoration: BoxDecoration(
+                  color: kioku.surface,
+                  borderRadius: kioku.borderRadius,
+                  border: Border.fromBorderSide(kioku.hairlineSide),
+                  boxShadow: kioku.popupShadow,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        GestureDetector(
+                          onDoubleTap: () => populateTestLoginInfo(),
+                          onLongPress: () => populateTestLoginInfo1(),
+                          child: const ImmichLogo(size: 60),
+                        ),
+                        const Padding(padding: EdgeInsets.only(top: 10.0, bottom: 18), child: ImmichTitleText(fontSize: 42)),
+                      ],
+                    ),
 
-                  // Note: This used to have an AnimatedSwitcher, but was removed
-                  // because of https://github.com/flutter/flutter/issues/120874
-                  Form(key: loginFormKey, child: serverSelectionOrLogin),
-                ],
+                    // Note: This used to have an AnimatedSwitcher, but was removed
+                    // because of https://github.com/flutter/flutter/issues/120874
+                    Form(key: loginFormKey, child: serverSelectionOrLogin),
+                  ],
+                ),
               ),
             ),
           ),

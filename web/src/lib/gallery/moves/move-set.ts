@@ -1,7 +1,7 @@
 // Local Omarchy layer: what a move takes out of Kioku, whatever it goes into (today a photo vault, gallery/vaults/move;
 // a library's own move could share it). A photo goes with everything that is the same picture: the rest of its stack
-// and each Live Photo's video half. Read only: nothing here changes Kioku. The Locked Folder's own move in and out
-// (utils/locked-companions) gathers the same way, then sets the visibility of what it gathered.
+// and each Live Photo's video half. Read only: nothing here changes Kioku, and it only counts, so a photo it cannot read is
+// passed over. The Locked Folder's own move in and out (utils/locked-companions) gathers for itself and stops instead.
 import { getAssetInfo, getStack, type AssetResponseDto } from '@immich/sdk';
 
 /** run(item) for each item, `size` at a time. */
@@ -23,10 +23,10 @@ export type Companions = {
 };
 
 /**
- * The photos `ids` with the stack mates `takeMate` accepts and their Live Photo videos, read 8 at a time. Kioku's API
- * shows a stack's timeline and archived members only, so this never finds a Locked mate; a move into a vault looks those
- * up on its own side. `onRead` hears how many photos have been read so far.
- */
+The photos `ids` with the stack mates `takeMate` accepts and their Live Photo videos, read 8 at a time. Kioku's API
+shows a stack's timeline and archived members only, so this never finds a Locked mate; a move into a vault looks those
+up on its own side. `onRead` hears how many photos have been read so far.
+*/
 export const gatherCompanions = async (
   ids: string[],
   takeMate: (mate: AssetResponseDto) => boolean,

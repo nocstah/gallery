@@ -1,7 +1,9 @@
+import { comingMemory } from '#test/kioku/factories/series-factory.ts';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { comingMemory } from '@test-data/factories/series-factory';
+import type { Mock } from 'vitest';
 import SeriesSwapSheet from './SeriesSwapSheet.svelte';
+import type { ComingMemory } from './series-api';
 
 // Local Omarchy layer: Swap a photo (gallery/series): first the photo to take out, from the memory's own; then the one
 // to put in, from Curator's candidates the memory does not hold yet; Swap sends both with the memory's key in the body,
@@ -10,13 +12,13 @@ import SeriesSwapSheet from './SeriesSwapSheet.svelte';
 const mocks = vi.hoisted(() => ({
   auth: { authenticated: true, user: { id: 'owner-id', isAdmin: true }, params: {} },
 }));
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mocks.auth }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.auth }));
 
 type Asked = { method: string; path: string; body?: unknown };
 let asked: Asked[];
 let candidates: { id: string; video: boolean; favourite: boolean; picked: boolean }[];
 let swapAnswer: () => Response;
-let onClose: ReturnType<typeof vi.fn>;
+let onClose: Mock<(memory?: ComingMemory) => void>;
 
 const memory = comingMemory();
 const swapped = comingMemory({

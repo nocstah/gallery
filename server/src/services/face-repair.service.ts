@@ -1,13 +1,14 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { JobOf } from 'src/types.js';
 import { AssetFace } from 'src/database.js';
 import { OnJob } from 'src/decorators.js';
 import { FaceRepairResolveRequest, FaceRepairResolveResponse, FaceRepairScanParams } from 'src/dtos/face-repair.dto.js';
 import { CacheControl, JobName, JobStatus, QueueName } from 'src/enum.js';
+import { trimPersonDisplayName } from 'src/gallery/utils/person-display-name.js';
 import { RepairScanPerson, RepairScanRow, ScanInProgressError } from 'src/repositories/face-repair-scan.repository.js';
 import { OwnerPersonRow, PersonMetadataRow } from 'src/repositories/face-repair.repository.js';
 import { BaseService } from 'src/services/base.service.js';
 import { RepairReport, summarizeRepairPlan } from 'src/services/face-repair.summary.js';
+import type { JobOf } from 'src/types.js';
 import {
   FlagParams,
   ReattributionTally,
@@ -441,6 +442,10 @@ export class FaceRepairService extends BaseService {
         | undefined;
 
       const ownerId = storedParams?.ownerId;
+      // Names from shared spaces are resolved only where the scan requester can see them. Older scans
+      // without a requester have no viewer (the nil UUID matches no membership) and therefore resolve
+      // local person.name only.
+      const viewerId = storedScan?.requestedBy ?? '00000000-0000-0000-0000-000000000000';
       const maxDistance = storedParams?.maxDistance ?? recognition.maxDistance;
       const minFaces = storedParams?.minFaces ?? recognition.minFaces;
       const voteWindow = storedParams?.voteWindow ?? DEFAULT_VOTE_WINDOW;
@@ -505,7 +510,7 @@ export class FaceRepairService extends BaseService {
         }));
 
       // Step 7: enrich with person metadata
-      const enriched = await this.faceRepairScanRepository.enrichReportPersons(enrichInput);
+      const enriched = await this.faceRepairScanRepository.enrichReportPersons(enrichInput, viewerId);
 
       // Step 8: classify each flagged person and overwrite placeholder recommendation/reviewReasons
       for (const p of enriched) {
@@ -589,7 +594,7 @@ export class FaceRepairService extends BaseService {
     };
   }
 
-  async getLatestScanStatus() {
+  async getLatestScanStatus(viewerId: string) {
     // Self-heal on read as well: a scan whose worker vanished (container restart, flushed Redis) otherwise
     // stays "running" until someone triggers a new scan, and the console disables Re-scan while it does (#1105).
     await this.faceRepairScanRepository.failStaleScans(STALE_SCAN_TIMEOUT_MS);
@@ -606,7 +611,7 @@ export class FaceRepairService extends BaseService {
     // order alone does NOT reproduce the drop, because withCurrentNames re-adds the fields unconditionally
     // whichever pass runs last — the spread, not the order, is the load-bearing piece). Pinned by
     // face-repair.scan.spec.ts ("carries the destination overlay through the live flagged-count recompute").
-    const withNames = await this.faceRepairScanRepository.withCurrentNames(scan);
+    const withNames = await this.faceRepairScanRepository.withCurrentNames(scan, viewerId);
     const live = await this.withLiveFlaggedCounts(withNames);
 
     // Option M renamed the persisted/internal person key to `personGroupId` (the storage-layer name), but the
@@ -743,7 +748,7 @@ export class FaceRepairService extends BaseService {
     // flatMap, not map: a survivor with no context row is dropped rather than emitted half-populated.
     const flaggedFaces = (byPerson.get(personGroupId) ?? []).flatMap((f) => {
       const context = contextByFace.get(f.assetFaceId);
-      return context ? [{ assetFaceId: f.assetFaceId, suspectedOwnerId: f.suspectedOwnerId, ...context }] : [];
+      return context ? { assetFaceId: f.assetFaceId, suspectedOwnerId: f.suspectedOwnerId, ...context } : [];
     });
     return { personId: personGroupId, flaggedFaces };
   }
@@ -751,8 +756,8 @@ export class FaceRepairService extends BaseService {
   // Slice 3 (manual face review): the manual review page has no scan to derive personName/ownerId from, and
   // ownerId is what scopes the move-picker. Admin-gated at the controller; not owner-scoped here by design —
   // an admin must be able to look up any person, not just their own.
-  async getPersonMetadata(personGroupId: string): Promise<PersonMetadataRow> {
-    const person = await this.faceRepairRepository.getPersonMetadata(personGroupId);
+  async getPersonMetadata(personGroupId: string, viewerId: string): Promise<PersonMetadataRow> {
+    const person = await this.faceRepairRepository.getPersonMetadata(personGroupId, viewerId);
     if (!person) {
       throw new NotFoundException('Person not found');
     }
@@ -772,8 +777,8 @@ export class FaceRepairService extends BaseService {
     return { created };
   }
 
-  async listDeclines() {
-    const rows = await this.faceRepairDeclineRepository.listDeclines();
+  async listDeclines(viewerId: string) {
+    const rows = await this.faceRepairDeclineRepository.listDeclines(viewerId);
     return { declines: rows };
   }
 
@@ -791,8 +796,8 @@ export class FaceRepairService extends BaseService {
   // asking "why did this face disappear from my queue?".
   // Slice 11 (F23): unscoped (no owner/person filter), so this now paginates — see
   // FacePersonVerdictRepository.listNegativeVerdicts.
-  async listResolutions(opts: { page: number; size: number }) {
-    const { total, items } = await this.facePersonVerdictRepository.listNegativeVerdicts(opts);
+  async listResolutions(opts: { page: number; size: number }, viewerId: string) {
+    const { total, items } = await this.facePersonVerdictRepository.listNegativeVerdicts(opts, viewerId);
     return { total, resolutions: items };
   }
 
@@ -1069,7 +1074,7 @@ export class FaceRepairService extends BaseService {
       // markRejectedMany's own chunk loop) could record a partial "keep here". Same shape as `lock` and
       // `detach` below. `markRejectedMany` threads `trx` through every one of its internal chunks, so the
       // whole multi-chunk write is one atomic unit, not just its last statement.
-      await this.databaseRepository.transaction(async (trx) => {
+      await this.databaseRepository.runInTransaction(async (trx) => {
         // One chunked multi-row upsert, not one round-trip per face: `stay` is bounded by the resolve DTO's
         // 25 000-face cap, and a per-face loop at that size is a request that times out rather than applies.
         declined = await this.facePersonVerdictRepository.markRejectedMany(
@@ -1126,7 +1131,7 @@ export class FaceRepairService extends BaseService {
     // must clear iff the detach itself commits.
     const detachedIds =
       detach.length > 0
-        ? await this.databaseRepository.transaction(async (trx) => {
+        ? await this.databaseRepository.runInTransaction(async (trx) => {
             const ids = await this.faceRepairRepository.detachFaces(personGroupId, detach, trx);
             if (ids.length > 0) {
               await this.facePersonVerdictRepository.drainPendingForFaces(ids, trx);
@@ -1217,11 +1222,14 @@ export class FaceRepairService extends BaseService {
     }
 
     // Empty-unnamed cleanup, reused from the now-retired applyRepair's manual-move cleanup (A2): only delete a
-    // source with ZERO remaining faces of any kind, and only when it was never named.
+    // source with ZERO remaining faces of any kind, and only when it has no resolved name the resolving admin
+    // can see (local person.name or a visible shared-space name — the same rule the console displays). A
+    // cluster named through a profile this admin can see is deliberate state too and must not be silently
+    // deleted; a name from a foreign/invisible space does not block deletion.
     const remaining = await this.faceRepairRepository.countEligibleFaces({ personGroupId });
     if (remaining === 0) {
-      const source = await this.personRepository.getByGroupIdOnly(personGroupId);
-      if (source && (!source.name || source.name.trim().length === 0)) {
+      const metadata = await this.faceRepairRepository.getPersonMetadata(personGroupId, resolvedBy);
+      if (metadata && trimPersonDisplayName(metadata.name).length === 0) {
         const remainingAll = await this.faceRepairRepository.countAllFaces(personGroupId);
         if (remainingAll === 0) {
           await this.personRepository.delete([personGroupId]);
@@ -1272,12 +1280,17 @@ export class FaceRepairService extends BaseService {
   async searchOwnerPeople(
     ownerId: string,
     options: { query?: string; page: number },
+    viewerId: string,
   ): Promise<{ people: OwnerPersonRow[]; total: number; hasMore: boolean }> {
-    return this.faceRepairRepository.searchOwnerPeople(ownerId, {
-      query: options.query,
-      page: options.page,
-      size: OWNER_PEOPLE_PAGE_SIZE,
-    });
+    return this.faceRepairRepository.searchOwnerPeople(
+      ownerId,
+      {
+        query: options.query,
+        page: options.page,
+        size: OWNER_PEOPLE_PAGE_SIZE,
+      },
+      viewerId,
+    );
   }
 
   // Create a new person under `ownerId` for the move-to-chosen-person picker's "Create new person" row
@@ -1295,12 +1308,12 @@ export class FaceRepairService extends BaseService {
   async getAdminFaceThumbnail(assetFaceId: string): Promise<ImmichMediaResponse> {
     let face: AssetFace;
     try {
-      face = await this.personRepository.getFaceByIdIncludingTombstoned(assetFaceId);
+      face = await this.galleryPersonRepository.getFaceByIdIncludingTombstoned(assetFaceId);
     } catch {
       throw new NotFoundException();
     }
 
-    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face.assetId);
+    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face);
     if (!sourcePath) {
       throw new NotFoundException();
     }
@@ -1318,12 +1331,12 @@ export class FaceRepairService extends BaseService {
     try {
       // NOT getFaceByIdIncludingTombstoned: that one serves faces on trashed assets, which is tolerable for
       // a face crop and not for a whole photo.
-      face = await this.personRepository.getFaceByIdOnLiveAsset(assetFaceId);
+      face = await this.galleryPersonRepository.getFaceByIdOnLiveAsset(assetFaceId);
     } catch {
       throw new NotFoundException();
     }
 
-    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face.assetId);
+    const sourcePath = await this.backendMedia.getFaceThumbnailSource(face);
     if (!sourcePath) {
       throw new NotFoundException();
     }

@@ -1,25 +1,25 @@
+import { FEED_PAGE, SPACE_PAGE, SharedFeed } from '#lib/managers/shared-feed.svelte.ts';
+import type { FeedPerson } from '#lib/utils/shared-feed.ts';
+import { albumFactory } from '#test/kioku/factories/album-factory.ts';
+import { sharedLinkFactory } from '#test/kioku/factories/shared-link-factory.ts';
+import { sharedSpaceFactory } from '#test/kioku/factories/shared-space-factory.ts';
+import { userFactory } from '#test/kioku/factories/user-factory.ts';
 import {
   AssetVisibility,
+  ReactionType,
+  SharedLinkType,
+  UserAvatarColor,
   getActivities,
   getAllAlbums,
   getAllSharedLinks,
   getAllSpaces,
   getPartners,
   getSpaceActivities,
-  ReactionType,
   searchAssets,
-  SharedLinkType,
-  UserAvatarColor,
   type AssetResponseDto,
   type SearchResponseDto,
   type SharedSpaceActivityResponseDto,
 } from '@immich/sdk';
-import { FEED_PAGE, SharedFeed, SPACE_PAGE } from '$lib/managers/shared-feed.svelte';
-import type { FeedPerson } from '$lib/utils/shared-feed';
-import { albumFactory } from '@test-data/factories/album-factory';
-import { sharedLinkFactory } from '@test-data/factories/shared-link-factory';
-import { sharedSpaceFactory } from '@test-data/factories/shared-space-factory';
-import { userFactory } from '@test-data/factories/user-factory';
 
 vi.mock('@immich/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@immich/sdk')>()),
@@ -205,5 +205,55 @@ describe('SharedFeed', () => {
 
     expect(shared.failures).toBe(0);
     expect(shared.partners).toEqual([]);
+  });
+
+  it('does not over-fetch older Spaces whose unread tail is already past the cutoff on showMore', async () => {
+    const quiet = sharedSpaceFactory.build({
+      id: 'quiet',
+      name: 'Quiet',
+      memberCount: 2,
+      assetCount: 40,
+      lastActivityAt: iso(NOW - 500 * HOUR),
+    });
+    const active = sharedSpaceFactory.build({
+      id: 'active',
+      name: 'Active',
+      memberCount: 2,
+      assetCount: 80,
+      lastActivityAt: iso(NOW - HOUR),
+    });
+    vi.mocked(getAllSpaces).mockResolvedValue([library, active, quiet]);
+
+    const activePage1 = Array.from({ length: SPACE_PAGE }, (_, index) =>
+      row(`act-1-${index}`, 'member_join', NOW - (index + 1) * HOUR),
+    );
+    const activePage2 = Array.from({ length: SPACE_PAGE }, (_, index) =>
+      row(`act-2-${index}`, 'member_join', NOW - (SPACE_PAGE + index + 1) * HOUR),
+    );
+    const quietPage1 = Array.from({ length: SPACE_PAGE }, (_, index) =>
+      row(`old-1-${index}`, 'member_join', NOW - (500 + index) * HOUR),
+    );
+
+    vi.mocked(getSpaceActivities).mockImplementation(({ id, offset }) => {
+      if (id === 'active') {
+        return Promise.resolve(offset === 0 ? activePage1 : activePage2);
+      }
+      if (id === 'quiet') {
+        return Promise.resolve(offset === 0 ? quietPage1 : []);
+      }
+      return Promise.resolve([]);
+    });
+
+    const shared = await feed();
+    expect(getSpaceActivities).toHaveBeenCalledTimes(2);
+    expect(shared.items).toHaveLength(FEED_PAGE);
+
+    vi.mocked(getSpaceActivities).mockClear();
+    await shared.showMore();
+
+    // Only `active` held back the horizon; `quiet` is already at NOW - 529h and must not be fetched again.
+    expect(getSpaceActivities).toHaveBeenCalledTimes(1);
+    expect(getSpaceActivities).toHaveBeenCalledWith({ id: 'active', limit: SPACE_PAGE, offset: SPACE_PAGE });
+    expect(shared.items).toHaveLength(2 * FEED_PAGE);
   });
 });

@@ -3,31 +3,28 @@
 </script>
 
 <script lang="ts">
-  import { useActions, type ActionArray } from '$lib/actions/use-actions';
-  import OmarchyBar from '$lib/components/omarchy/OmarchyBar.svelte';
-  import TimelineMonthHeading from '$lib/components/timeline/TimelineMonthHeading.svelte';
-  import { barSlot } from '$lib/managers/bar-slot.svelte';
-  import { monthInView, timelineHeading } from '$lib/managers/timeline-heading.svelte';
-  import UserSidebar from '$lib/components/shared-components/side-bar/UserSidebar.svelte';
-  import { shortcuts } from '$lib/actions/shortcut';
-  import { sidebarMedia } from '$lib/stores/sidebar-media.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import type { HeaderButtonActionItem } from '$lib/types';
-  import { openFileUploadDialog } from '$lib/utils/file-uploader';
-  import { getTabbable } from '$lib/utils/focus-util';
-  import { generateId } from '$lib/utils/generate-id';
+  import OmarchyBar from '#lib/components/omarchy/OmarchyBar.svelte';
+  import UserSidebar from '#lib/components/shared-components/side-bar/UserSidebar.svelte';
+  import TimelineMonthHeading from '#lib/components/timeline/TimelineMonthHeading.svelte';
+  import { monthInView, timelineHeading } from '#lib/managers/timeline-heading.svelte.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { sidebarMedia } from '#lib/stores/sidebar-media.svelte.ts';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
+  import type { HeaderButtonActionItem } from '#lib/types.ts';
+  import { getLinkProps } from '#lib/utils.ts';
+  import { openFileUploadDialog } from '#lib/utils/file-uploader.ts';
+  import { getTabbable } from '#lib/utils/focus-util.ts';
   import {
-    countPageControls,
-    foldsPageButtons,
-    keepsSheetOpen,
     PAGE_FIT_FOLD,
     POPUP,
     POPUP_CHOICE,
+    countPageControls,
+    foldsPageButtons,
+    keepsSheetOpen,
     sheetOffset,
     tightensFurther,
-  } from '$lib/utils/page-bar-fit';
-  import { Button, ContextMenuButton, HStack, Icon, isMenuItemType, type MenuItemType } from '@immich/ui';
+  } from '#lib/utils/page-bar-fit.ts';
+  import { Button, ContextMenuButton, HStack, Icon, isMenuItemType, shortcuts, type MenuItemType } from '@immich/ui';
   import { mdiDotsVertical } from '@mdi/js';
   import { tick, untrack, type Snippet } from 'svelte';
   import { t } from 'svelte-i18n';
@@ -38,23 +35,26 @@
     barFitsNavbar?: boolean;
     title?: string | undefined;
     /**
-     * Local Omarchy layer: the page heads its body with its name as a poster (the AI inbox, Command center): the bar
-     * leaves the name to it, and carries it only on a phone, where the poster gives way (styles/omarchy-world.css)
-     */
+    Local Omarchy layer: the page heads its body with its name as a poster (the AI inbox, Command center): the bar
+    leaves the name to it, and carries it only on a phone, where the poster gives way (styles/omarchy-world.css)
+    */
     titleInBody?: boolean;
     /**
-     * Local Omarchy layer: the page heads its body with a name of its own, its h1 (a Space's album: the album's name,
-     * where the bar names the Space it is in), so the bar's title is text
-     */
+    Local Omarchy layer: the page heads its body with a name of its own, its h1 (a Space's album: the album's name,
+    where the bar names the Space it is in), so the bar's title is text
+    */
     headingInBody?: boolean;
     description?: string | undefined;
     scrollbar?: boolean;
-    use?: ActionArray;
     actions?: Array<HeaderButtonActionItem | MenuItemType>;
     leading?: Snippet;
     descriptionTrailing?: Snippet;
     sidebar?: Snippet;
     buttons?: Snippet;
+    /** Local Omarchy layer: replaces the default pageBar inside this layout's OmarchyBar */
+    barContent?: Snippet;
+    /** Local Omarchy layer: extra tool icons rendered at the start of OmarchyBar's right-hand controls */
+    barTools?: Snippet;
     children?: Snippet;
   }
 
@@ -66,13 +66,15 @@
     headingInBody = false,
     description = undefined,
     scrollbar = true,
-    use = [],
     actions = [],
     leading,
     descriptionTrailing,
     sidebar,
     buttons,
+    barContent,
+    barTools,
     children,
+    ...rest
   }: Props = $props();
 
   const enabledActions = $derived(
@@ -108,6 +110,9 @@
       .some((child) => child.scrollWidth > child.clientWidth + 1);
   let pageFit = $state(0);
   let pageFitting = false;
+  let pageRefitPending = false;
+  let pageFitDestroyed = false;
+  const MAX_REFIT_PASSES = 8;
   // how many controls the page's own buttons show, counted while they stand in the bar, and the room they take there
   // at the step before the fold (rem)
   let pageControls = $state(0);
@@ -131,26 +136,57 @@
   let pageToolsBox = $state<HTMLElement>();
   let pageActionsBox = $state<HTMLElement>();
   const refitPage = async () => {
-    if (!pageBarBox || pageFitting) {
+    if (!pageBarBox || pageFitDestroyed) {
+      return;
+    }
+    if (pageFitting) {
+      pageRefitPending = true;
       return;
     }
     pageFitting = true;
     try {
-      pageFit = 0;
-      await tick();
-      pageControls = pageActionsBox ? countPageControls(pageActionsBox) : 0;
-      segmentedTitle = !!pageTitleBox?.querySelector('.ws-seg');
-      await tick();
-      while (tightensFurther(pageFit, crowded(pageBarBox) || crowded(pageTitleBox) || squeezed(pageTitleBox))) {
-        if (pageFit === PAGE_TIGHTEST - 1 && pageActionsBox) {
-          const rem = Number(getComputedStyle(document.documentElement).fontSize.replace('px', '')) || 16;
-          pageActionsWidth = pageActionsBox.getBoundingClientRect().width / rem;
+      let passes = 0;
+      do {
+        pageRefitPending = false;
+        passes++;
+        if (!pageBarBox || pageFitDestroyed) {
+          break;
         }
-        pageFit++;
-        await tick();
-      }
+        if (pageFit !== 0) {
+          pageFit = 0;
+          await tick();
+          if (!pageBarBox || pageFitDestroyed) {
+            break;
+          }
+        }
+        const nextControls = pageActionsBox ? countPageControls(pageActionsBox) : 0;
+        const nextSegmented = !!pageTitleBox?.querySelector('.ws-seg');
+        const layoutChanged = nextControls !== pageControls || nextSegmented !== segmentedTitle;
+        pageControls = nextControls;
+        segmentedTitle = nextSegmented;
+        if (layoutChanged) {
+          await tick();
+          if (!pageBarBox || pageFitDestroyed) {
+            break;
+          }
+        }
+        while (tightensFurther(pageFit, crowded(pageBarBox) || crowded(pageTitleBox) || squeezed(pageTitleBox))) {
+          if (pageFit === PAGE_TIGHTEST - 1 && pageActionsBox) {
+            const rem = Number(getComputedStyle(document.documentElement).fontSize.replace('px', '')) || 16;
+            pageActionsWidth = pageActionsBox.getBoundingClientRect().width / rem;
+          }
+          pageFit++;
+          await tick();
+          if (!pageBarBox || pageFitDestroyed) {
+            break;
+          }
+        }
+      } while (pageRefitPending && passes < MAX_REFIT_PASSES && pageBarBox && !pageFitDestroyed);
     } finally {
       pageFitting = false;
+    }
+    if (!pageBarBox || pageFitDestroyed) {
+      return;
     }
     if (!folded) {
       sheetOpen = false;
@@ -166,6 +202,7 @@
     if (!pageBarBox) {
       return;
     }
+    pageFitDestroyed = false;
     const resized = new ResizeObserver(() => void untrack(refitPage));
     resized.observe(pageBarBox);
     const changed = new MutationObserver(() => void untrack(refitPage));
@@ -174,19 +211,10 @@
     }
     void untrack(refitPage);
     return () => {
+      pageFitDestroyed = true;
+      pageRefitPending = false;
       resized.disconnect();
       changed.disconnect();
-    };
-  });
-  $effect(() => {
-    if (hideNavbar || !hasHeaderRow) {
-      return;
-    }
-    barSlot.content = pageBar;
-    return () => {
-      if (barSlot.content === pageBar) {
-        barSlot.content = undefined;
-      }
     };
   });
 
@@ -194,7 +222,8 @@
   // Space with the first control focused); a press on one of its buttons or a choice in a menu or list one of them
   // opened, a click outside, Escape or the focus moving on closes it, and the ⋮ takes the focus back where the sheet
   // had it
-  const sheetId = `page-tools-${generateId()}`;
+  const uid = $props.id();
+  const sheetId = `page-tools-${uid}`;
   let sheetOpen = $state(false);
   const sheetShown = $derived(folded && sheetOpen);
   let foldButton = $state<HTMLButtonElement>();
@@ -323,7 +352,7 @@
   );
 </script>
 
-<svelte:document use:shortcuts={sidebarShortcuts} />
+<svelte:window {@attach shortcuts(sidebarShortcuts)} />
 
 <!-- Local Omarchy layer: the page's title row, set into the middle of the one bar: its leading control (a back
      button), the title in the bar's heading face, the description in mono, then the page's own buttons and actions
@@ -355,8 +384,10 @@
           class="ws-page-title min-w-0 truncate"
           tabindex="-1"
           id={headerId}
-          data-testid="page-header">{title}</svelte:element
+          data-testid="page-header"
         >
+          {title}
+        </svelte:element>
       {/if}
       {#if description}
         <p class="ws-page-description shrink-0 whitespace-nowrap" data-testid="page-header-description">
@@ -416,9 +447,13 @@
                   size="small"
                   color={action.color ?? 'secondary'}
                   leadingIcon={action.icon}
-                  onclick={(event: MouseEvent) => action.onAction({ event, action })}
+                  {...getLinkProps(action)}
+                  onclick={(event: MouseEvent) => action.onAction?.({ event, action })}
                   title={action.data?.title ?? action.title}
+                  aria-label={action.title}
                 >
+                  <!-- Local Omarchy layer: a narrow bar hides the label (ws-action-label); since @immich/ui 3.4 `title` is a
+                       tooltip, not the attribute, so the button keeps its name through aria-label -->
                   <span class="ws-action-label">{action.title}</span>
                 </Button>
               {/each}
@@ -435,7 +470,12 @@
 <header>
   {#if !hideNavbar}
     <!-- Local Omarchy layer: the one bar (upstream's NavigationBar stays for the admin shell) -->
-    <OmarchyBar onUploadClick={() => openFileUploadDialog()} railAware={!sidebar} />
+    <OmarchyBar
+      onUploadClick={() => openFileUploadDialog()}
+      railAware={!sidebar}
+      content={barContent ?? (hasHeaderRow ? pageBar : undefined)}
+      tools={barTools}
+    />
   {/if}
 </header>
 <!-- The two height sources are not interchangeable: with a navbar the grid sits *below* a real
@@ -471,7 +511,7 @@
     <div
       class="{scrollbarClass} absolute {hasTitleClass} w-full overflow-y-auto p-2"
       data-title-in-bar={titleInBody && titleInBar ? '' : undefined}
-      use:useActions={use}
+      {...rest}
     >
       {@render children?.()}
     </div>

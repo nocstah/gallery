@@ -1,3 +1,4 @@
+import { decodeImage, imageDimensions, type Decode, type Step, type Transform } from '@immich/native-core';
 import { Injectable } from '@nestjs/common';
 import { ExifDateTime, WriteTags, exiftool } from 'exiftool-vendored';
 import ffmpeg, { FfprobeData, FfprobeStream } from 'fluent-ffmpeg';
@@ -5,12 +6,25 @@ import { camelCase, upperFirst } from 'lodash-es';
 import { Duration } from 'luxon';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { Writable } from 'node:stream';
-import sharp, { Sharp } from 'sharp';
+import { Exif } from 'src/database.js';
+import {
+  AacProfile,
+  Av1Profile,
+  ColorMatrix,
+  ColorPrimaries,
+  ColorTransfer,
+  DvProfile,
+  DvSignalCompatibility,
+  H264Profile,
+  HevcProfile,
+  LogLevel,
+} from 'src/enum.js';
+import { writeAtomically } from 'src/gallery/utils/atomic-write.js';
+import { bitmapPixels, saveBitmap } from 'src/gallery/utils/image-adjust.js';
+import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import type {
   Bitmap,
-  DecodeToBufferOptions,
   GenerateThumbhashOptions,
   GenerateThumbnailOptions,
   ImageDimensions,
@@ -20,35 +34,16 @@ import type {
   VideoInfo,
   VideoPacketInfo,
 } from 'src/types.js';
-import { ORIENTATION_TO_SHARP_ROTATION } from 'src/constants.js';
-import { Exif } from 'src/database.js';
-import { AssetEditActionItem } from 'src/dtos/editing.dto.js';
-import {
-  AacProfile,
-  Av1Profile,
-  ColorMatrix,
-  ColorPrimaries,
-  ColorTransfer,
-  Colorspace,
-  DvProfile,
-  DvSignalCompatibility,
-  H264Profile,
-  HevcProfile,
-  LogLevel,
-  RawExtractedFormat,
-} from 'src/enum.js';
-import { applyImageAdjust } from 'src/gallery/utils/image-adjust.js';
-import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { handlePromiseError } from 'src/utils/misc.js';
-import { createAffineMatrix } from 'src/utils/transform.js';
 
 const probe = (input: string, options: string[]): Promise<FfprobeData> =>
   new Promise((resolve, reject) =>
-    // eslint-disable-next-line import-x/no-named-as-default-member
     ffmpeg.ffprobe(input, options, (error, data) => (error ? reject(error) : resolve(data))),
   );
 
 const pascalCase = (str: string) => upperFirst(camelCase(str.toLowerCase()));
+
+const ROTATIONS: Record<number, Step | undefined> = { 90: 'rotate90', 180: 'rotate180', 270: 'rotate270' };
 
 type ProgressEvent = {
   frames: number;
@@ -59,42 +54,44 @@ type ProgressEvent = {
   percent?: number;
 };
 
-export type ExtractResult = {
+export type EmbeddedImage = {
+  tag: string;
   buffer: Buffer;
-  format: RawExtractedFormat;
+  photometricInterpretation?: number;
 };
 
 @Injectable()
 export class MediaRepository {
   constructor(private logger: LoggingRepository) {
     this.logger.setContext(MediaRepository.name);
-    // eslint-disable-next-line import-x/no-named-as-default-member
-    sharp.concurrency(0);
-    // eslint-disable-next-line import-x/no-named-as-default-member
-    sharp.cache({ files: 0 });
   }
 
   /**
-   *
-   * @param input file path to the input image
-   * @returns ExtractResult if succeeded, or null if failed
-   */
-  async extract(input: string): Promise<ExtractResult | null> {
-    for (const { tag, format } of [
-      { tag: 'JpgFromRaw2', format: RawExtractedFormat.Jpeg },
-      { tag: 'JpgFromRaw', format: RawExtractedFormat.Jpeg },
-      { tag: 'PreviewJXL', format: RawExtractedFormat.Jxl },
-      { tag: 'PreviewImage', format: RawExtractedFormat.Jpeg },
-    ]) {
-      try {
-        const buffer = await exiftool.extractBinaryTagToBuffer(tag, input);
-        this.logger.debug(`Successfully extracted ${tag} buffer from image`);
-        return { buffer, format };
-      } catch (error: any) {
-        this.logger.debug(`Could not extract ${tag} buffer from image: ${error}`);
-      }
-    }
-    return null;
+  @param input file path to the input image
+  @param tags binary tags to read, e.g. `PreviewImage`
+  @returns every copy of each tag across the file's IFDs and maker notes, ordered by `tags`, then by file order
+  @throws if the file cannot be read
+  */
+  async getEmbeddedImages(input: string, tags: string[]): Promise<EmbeddedImage[]> {
+    // tags are named explicitly because -all skips some, e.g. JpgFromRaw in RW2
+    const result = await exiftool.read(input, {
+      readArgs: ['-g1', '-a', '-n', '-b', '-PhotometricInterpretation', ...tags.map((tag) => `-${tag}`)],
+    });
+    const groups = Object.values(result).filter(
+      (value): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value),
+    );
+
+    return tags.flatMap((tag) =>
+      groups.flatMap((group) => {
+        const data = group[tag];
+        if (typeof data !== 'string') {
+          return [];
+        }
+
+        const buffer = Buffer.from(data.replace(/^base64:/, ''), 'base64');
+        return { tag, buffer, photometricInterpretation: group.PhotometricInterpretation as number | undefined };
+      }),
+    );
   }
 
   async writeExif(tags: Partial<Exif>, output: string): Promise<boolean> {
@@ -117,8 +114,6 @@ export class MediaRepository {
         FocalLength: tags.focalLength?.toFixed(1),
         ISO: tags.iso,
         ExposureTime: tags.exposureTime,
-        ProfileDescription: tags.profileDescription,
-        ColorSpace: tags.colorspace,
         Rating: tags.rating === null ? 0 : tags.rating,
         // specially convert Orientation to numeric Orientation# for exiftool
         'Orientation#': tags.orientation ? Number(tags.orientation) : undefined,
@@ -152,112 +147,45 @@ export class MediaRepository {
     }
   }
 
-  async decodeImage(input: string | Buffer, options: DecodeToBufferOptions): Promise<Bitmap> {
-    const decoded = await this.getImageDecodingPipeline(input, options).raw().toBuffer({ resolveWithObject: true });
-    return await this.transform(decoded, options);
+  async decodeImage(input: string | Buffer, options: Decode): Promise<Bitmap> {
+    const bitmap = await decodeImage(input, options);
+    // the pixels are outside the JS heap, so they are freed by scope rather than left to the garbage collector
+    return Object.assign(bitmap, { [Symbol.dispose]: () => bitmap.close() });
   }
 
-  private edit(pipeline: Sharp, edits: AssetEditActionItem[]): Sharp {
-    const crop = edits.find((edit) => edit.action === 'crop');
-    if (crop) {
-      pipeline = pipeline.extract({
-        left: Math.round(crop.parameters.x),
-        top: Math.round(crop.parameters.y),
-        width: Math.round(crop.parameters.width),
-        height: Math.round(crop.parameters.height),
-      });
+  private transform({ size, fit = 'outside', edits = [] }: TransformOptions): Transform {
+    const crop = edits.find((edit) => edit.action === 'crop')?.parameters;
+    const steps: Step[] = [];
+    for (const edit of edits) {
+      if (edit.action === 'rotate') {
+        const step = ROTATIONS[edit.parameters.angle];
+        if (step) {
+          steps.push(step);
+        }
+      } else if (edit.action === 'mirror') {
+        steps.push(edit.parameters.axis === 'horizontal' ? 'mirrorHorizontal' : 'mirrorVertical');
+      }
     }
 
-    const affineEditOperations = edits.filter((edit) => edit.action !== 'crop');
-    if (affineEditOperations.length > 0) {
-      const { a, b, c, d } = createAffineMatrix(affineEditOperations);
-      pipeline = pipeline.affine([
-        [a, b],
-        [c, d],
-      ]);
-    }
-
-    return pipeline;
+    return { crop: crop && { left: crop.x, top: crop.y, width: crop.width, height: crop.height }, steps, size, fit };
   }
 
-  async generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
-    const transformed = await this.transform(image, options);
-    await this.tag(transformed, options.colorspace)
-      .toFormat(options.format, {
-        quality: options.quality,
-        // this is default in libvips (except the threshold is 90), but we need to set it manually in sharp
-        chromaSubsampling: options.quality >= 80 ? '4:4:4' : '4:2:0',
-        progressive: options.progressive,
-      })
-      .toFile(output);
-  }
-
-  private getImageDecodingPipeline(input: string | Buffer, options: DecodeToBufferOptions) {
-    // some invalid images can still be processed by sharp, but we want to fail on them by default to avoid crashes
-    let pipeline = this.encoded(input, options.processInvalidImages ? 'none' : 'error')
-      .pipelineColorspace(this.getPipelineColorspace(options.colorspace))
-      .withIccProfile(options.colorspace);
-
-    const { angle, flip, flop } = options.orientation ? ORIENTATION_TO_SHARP_ROTATION[options.orientation] : {};
-    pipeline = pipeline.rotate(angle);
-    if (flip) {
-      pipeline = pipeline.flip();
-    }
-
-    if (flop) {
-      pipeline = pipeline.flop();
-    }
-
-    return pipeline;
-  }
-
-  private getPipelineColorspace(colorspace: string) {
-    return colorspace === Colorspace.Srgb ? 'srgb' : 'rgb16';
-  }
-
-  /* Resamples in linear light; averaging gamma-encoded values darkens the result and loses detail. `colorspace`
-   * always has a sRGB transfer function and scRGB applies no primaries matrix, so linearising as sRGB is exact. */
-  private async transform(
-    image: Bitmap,
-    { size, fit = 'outside', edits = [], adjust }: TransformOptions,
-  ): Promise<Bitmap> {
-    if (!size && edits.length === 0 && !adjust) {
-      return image;
-    }
-
-    const transformed = await this.edit(this.raw(image).pipelineColorspace('scrgb'), edits)
-      .resize(size, size, { fit, withoutEnlargement: true })
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    // Gallery: the colour adjustment is defined on encoded values, so it runs on this pass's output, not inside it.
-    return adjust ? applyImageAdjust(transformed, adjust) : transformed;
-  }
-
-  private raw({ data, info: raw }: Bitmap) {
-    return sharp(data, { raw, limitInputChannels: false, limitInputPixels: false, unlimited: true });
-  }
-
-  private encoded(image: string | Buffer, failOn: 'none' | 'error') {
-    return sharp(image, { failOn, limitInputChannels: false, limitInputPixels: false, unlimited: true });
-  }
-
-  /** Re-attaches the profile, converting nothing: the pixels are already in that colourspace. */
-  private tag(image: Bitmap, colorspace: string): Sharp {
-    return this.raw(image).pipelineColorspace(this.getPipelineColorspace(colorspace)).withIccProfile(colorspace);
+  generateThumbnail(image: Bitmap, options: GenerateThumbnailOptions, output: string): Promise<void> {
+    const { size, fit, edits, adjust, ...encode } = options;
+    // Gallery: written beside `output` and renamed over it, so a job still decoding the old file keeps its bytes.
+    return writeAtomically(output, (path) =>
+      saveBitmap(image, path, encode, this.transform({ size, fit, edits }), adjust),
+    );
   }
 
   async generateThumbhash(image: Bitmap, options: GenerateThumbhashOptions): Promise<Buffer> {
     const { rgbaToThumbHash } = await import('thumbhash');
-
-    const { edits, adjust } = options;
-    const transformed = await this.transform(image, { edits, adjust, fit: 'inside', size: 100 });
-
-    const { data, info } = await sharp(transformed.data, { raw: transformed.info })
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-
-    return Buffer.from(rgbaToThumbHash(info.width, info.height, data));
+    const { data, width, height } = await bitmapPixels(
+      image,
+      this.transform({ ...options, fit: 'inside', size: 100 }),
+      options.adjust,
+    );
+    return Buffer.from(rgbaToThumbHash(width, height, data));
   }
 
   async probe(input: string, options?: ProbeOptions): Promise<VideoInfo> {
@@ -268,6 +196,7 @@ export class MediaRepository {
         formatLongName: results.format.format_long_name,
         duration: this.parseFloat(results.format.duration),
         bitrate: this.parseInt(results.format.bit_rate),
+        isFragmented: this.isFragmented(results),
       },
       videoStreams: results.streams
         .filter((stream) => stream.codec_type === 'video' && !stream.disposition?.attached_pic)
@@ -275,6 +204,7 @@ export class MediaRepository {
         .map((stream) => {
           const height = this.parseInt(stream.height);
           const dar = this.getDar(stream.display_aspect_ratio);
+          const timeBase = this.parseRational(stream.time_base);
           return {
             index: stream.index,
             height,
@@ -284,7 +214,8 @@ export class MediaRepository {
             level: this.parseOptionalInt(stream.level),
             frameCount: this.parseInt(options?.countFrames ? stream.nb_read_packets : stream.nb_frames),
             frameRate: this.parseFrameRate(stream.avg_frame_rate ?? stream.r_frame_rate),
-            timeBase: this.parseRational(stream.time_base)?.den ?? null,
+            timeBase: timeBase?.den ?? null,
+            timeBaseNum: timeBase?.num ?? null,
             rotation: this.parseInt(stream.rotation),
             bitrate: this.parseInt(stream.bit_rate),
             pixelFormat: stream.pix_fmt || 'yuv420p',
@@ -312,9 +243,9 @@ export class MediaRepository {
   }
 
   /**
-   * Needed for accurate segments, especially when remuxing, seeking and/or VFR is involved.
-   * Scanning packets for keyframes in JS is much faster than -skip_frame nokey since it avoids decoding the video.
-   */
+  Needed for accurate segments, especially when remuxing, seeking and/or VFR is involved.
+  Scanning packets for keyframes in JS is much faster than -skip_frame nokey since it avoids decoding the video.
+  */
   probePackets(input: string, streamIndex: number): Promise<VideoPacketInfo | null> {
     const ffprobe = spawn(
       'ffprobe',
@@ -402,33 +333,6 @@ export class MediaRepository {
     });
   }
 
-  async extractVideoFrames(input: string, timestamps: number[], outputDir: string): Promise<string[]> {
-    const results: string[] = [];
-    for (const timestamp of timestamps) {
-      const output = path.join(outputDir, `frame-${timestamp.toFixed(3)}.jpg`);
-      try {
-        await new Promise<void>((resolve, reject) => {
-          ffmpeg(input)
-            .inputOptions([`-ss ${timestamp}`])
-            .outputOptions(['-frames:v 1', '-q:v 2'])
-            .output(output)
-            .on('error', reject)
-            .on('end', () => resolve())
-            .run();
-        });
-        results.push(output);
-      } catch (error) {
-        this.logger.warn(`Failed to extract frame at ${timestamp}s from ${input}: ${error}`);
-      }
-    }
-
-    if (results.length === 0) {
-      throw new Error(`Failed to extract any frames from ${input}`);
-    }
-
-    return results;
-  }
-
   transcode(input: string, output: string | Writable, options: TranscodeCommand): Promise<void> {
     if (!options.twoPass) {
       return new Promise((resolve, reject) => {
@@ -467,42 +371,20 @@ export class MediaRepository {
     });
   }
 
-  trim(input: string, output: string, startTime: number, duration: number): Promise<void> {
-    return new Promise((resolve, reject) => {
-      ffmpeg(input, { niceness: 10 })
-        .inputOptions(['-ss', String(startTime)])
-        .outputOptions(['-t', String(duration), '-c', 'copy', '-avoid_negative_ts', 'make_zero'])
-        .output(output)
-        .on('start', (command: string) => this.logger.debug(command))
-        .on('error', (error, _, stderr) => {
-          this.logger.error(stderr || error);
-          reject(error);
-        })
-        .on('end', () => resolve())
-        .run();
+  async getVideoFrame(input: string, options: TranscodeCommand): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    const output = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        chunks.push(chunk);
+        callback();
+      },
     });
+    await this.transcode(input, output, options);
+    return Buffer.concat(chunks);
   }
 
-  extractFrame(input: string, output: string, timeSeconds: number, streamIndex?: number): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const outputOptions = streamIndex === undefined ? [] : ['-map', `0:${streamIndex}`];
-      ffmpeg(input, { niceness: 10 })
-        .inputOptions(['-ss', String(timeSeconds)])
-        .outputOptions([...outputOptions, '-frames:v', '1', '-q:v', '2'])
-        .output(output)
-        .on('start', (command: string) => this.logger.debug(command))
-        .on('error', (error, _, stderr) => {
-          this.logger.error(stderr || error);
-          reject(error);
-        })
-        .on('end', () => resolve())
-        .run();
-    });
-  }
-
-  async getImageMetadata(input: string | Buffer): Promise<ImageDimensions & { isTransparent: boolean }> {
-    const { width = 0, height = 0, hasAlpha = false } = await sharp(input, { unlimited: true }).metadata();
-    return { width, height, isTransparent: hasAlpha };
+  getImageMetadata(input: string | Buffer): Promise<ImageDimensions> {
+    return imageDimensions(input);
   }
 
   private configureFfmpegCall(input: string, output: string | Writable, options: TranscodeCommand) {
@@ -534,6 +416,11 @@ export class MediaRepository {
     }
 
     return ffmpegCall;
+  }
+
+  private isFragmented({ format, streams }: FfprobeData): boolean {
+    const video = streams.find((stream) => stream.codec_type === 'video' && !stream.disposition?.attached_pic);
+    return format.format_long_name === 'QuickTime / MOV' && !!video && this.parseInt(video.nb_frames) === 0;
   }
 
   private parseInt(value: string | number | undefined): number {

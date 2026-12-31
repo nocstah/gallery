@@ -1,12 +1,19 @@
+import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+import { getAssetMediaUrl } from '#lib/utils.ts';
+import { getByteUnitString } from '#lib/utils/byte-units.ts';
+import { curator, type Story } from '#lib/utils/curator.ts';
+import { fromISODateTime, fromISODateTimeUTC, fromISODateTimeUTCToObject, getTimes } from '#lib/utils/timeline-util.ts';
+import { weekAround, weekDaysAcrossYears, weekYears, type WeekYear } from '#lib/utils/week-across-years.ts';
 import {
   AssetMediaSize,
   AssetVisibility,
+  TimeBucketSize,
   getAllAlbums,
   getAssetInfo,
   getTimeBucket,
   getTimeBucketCovers,
   getTimeBuckets,
-  TimeBucketSize,
   type AlbumResponseDto,
   type AssetResponseDto,
   type ExifResponseDto,
@@ -16,13 +23,6 @@ import {
   type TimeBucketsResponseDto,
 } from '@immich/sdk';
 import { DateTime } from 'luxon';
-import { authManager } from '$lib/managers/auth-manager.svelte';
-import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-import { getAssetMediaUrl } from '$lib/utils';
-import { getByteUnitString } from '$lib/utils/byte-units';
-import { curator, type Story } from '$lib/utils/curator';
-import { fromISODateTime, fromISODateTimeUTC, fromISODateTimeUTCToObject, getTimes } from '$lib/utils/timeline-util';
-import { weekAround, weekDaysAcrossYears, weekYears, type WeekYear } from '$lib/utils/week-across-years';
 
 // Local Omarchy layer: what the inspector window (Inspector.svelte) asks Gallery and Curator about the photo a main
 // window points at, and how it says it. A sweep over the grid reaches the inspector only as the photos the pointer
@@ -72,6 +72,9 @@ export class InspectorDetailsLoader {
       if (controller.signal.aborted) {
         return undefined;
       }
+      if (asset.visibility === AssetVisibility.Locked) {
+        return undefined;
+      }
       const details = { asset, albums };
       this.#keep(id, details);
       return details;
@@ -93,6 +96,12 @@ export class InspectorDetailsLoader {
     this.#controller = undefined;
   }
 
+  /** Stop any in-flight load and drop every cached photo (locked session, sign-out, account change). */
+  clear() {
+    this.cancel();
+    this.#kept.clear();
+  }
+
   #keep(id: string, details: InspectorDetails) {
     // a Map keeps the order things went in: the first is the one used longest ago
     this.#kept.delete(id);
@@ -107,17 +116,17 @@ export class InspectorDetailsLoader {
 export const DAYS_KEPT = 40;
 
 /**
- * The photos of one day as Photos shows them (the timeline's day: its visibility, a partner's and the Spaces' photos
- * in it, a stack as its cover), in the order they were taken: the strip under the details, which adds the day around
- * the photo on screen.
- */
+The photos of one day as Photos shows them (the timeline's day: its visibility, a partner's and the Spaces' photos
+in it, a stack as its cover), in the order they were taken: the strip under the details, which adds the day around
+the photo on screen.
+*/
 export type InspectorDay = { key: string; photos: TimelineAsset[] };
 
 type DayFetcher = (day: string, signal: AbortSignal) => Promise<TimeBucketAssetResponseDto>;
 
 /** The Photos page's own timeline: its visibility, a partner's and the Spaces' photos, a stack as its cover. */
 const photosScope = () => ({
-  userId: authManager.user.id,
+  userId: authManager.authenticated ? authManager.user.id : '',
   visibility: AssetVisibility.Timeline,
   withStacked: true,
   withPartners: true,
@@ -135,6 +144,9 @@ export const dayKeyOf = (asset: Pick<AssetResponseDto, 'localDateTime'> | undefi
 export const dayPhotosOf = (bucket: TimeBucketAssetResponseDto): TimelineAsset[] => {
   const photos: TimelineAsset[] = [];
   for (let index = 0; index < bucket.id.length; index++) {
+    if (bucket.visibility[index] === AssetVisibility.Locked) {
+      continue;
+    }
     const { localDateTime, fileCreatedAt } = getTimes(bucket.fileCreatedAt[index], bucket.localOffsetHours[index]);
     const stack = bucket.stack?.at(index);
     photos.push({
@@ -169,10 +181,10 @@ export const dayPhotosOf = (bucket: TimeBucketAssetResponseDto): TimelineAsset[]
 };
 
 /**
- * A photo's day for the strip: one request for a day not seen lately (the timeline's day bucket, one request
- * however many photos it holds), cancelled when another day is asked for first; the last days are kept, so moving
- * along one day, or back to it, asks nothing again.
- */
+A photo's day for the strip: one request for a day not seen lately (the timeline's day bucket, one request
+however many photos it holds), cancelled when another day is asked for first; the last days are kept, so moving
+along one day, or back to it, asks nothing again.
+*/
 export class InspectorDayLoader {
   #kept = new Map<string, InspectorDay>();
   #pending?: { key: string; controller: AbortController; promise: Promise<InspectorDay | undefined> };
@@ -225,6 +237,12 @@ export class InspectorDayLoader {
     this.#pending = undefined;
   }
 
+  /** Stop any in-flight load and drop every cached day. */
+  clear() {
+    this.cancel();
+    this.#kept.clear();
+  }
+
   #keep(key: string, day: InspectorDay) {
     this.#kept.delete(key);
     this.#kept.set(key, day);
@@ -235,10 +253,10 @@ export class InspectorDayLoader {
 }
 
 /**
- * A day with no other photo, across the years: the seven days around it in every other year whose months hold photos,
- * one photo a year, the one of its day nearest the photo's (utils/week-across-years, as Explore's week). `years` are
- * the other years, the newest first.
- */
+A day with no other photo, across the years: the seven days around it in every other year whose months hold photos,
+one photo a year, the one of its day nearest the photo's (utils/week-across-years, as Explore's week). `years` are
+the other years, the newest first.
+*/
 export type InspectorYears = { key: string; years: WeekYear[] };
 
 /** how many days' years are kept */
@@ -258,13 +276,13 @@ const galleryYears: YearsFetchers = {
 };
 
 /**
- * A day's years: the timeline's months once (kept a while, shared by every day), then one request for the covers of
- * the day's seven days in the years that hold photos in their months, cancelled when another day is asked for first;
- * the last days are kept, so going back to one asks nothing again.
- */
+A day's years: the timeline's months once (kept a while, shared by every day), then one request for the covers of
+the day's seven days in the years that hold photos in their months, cancelled when another day is asked for first;
+the last days are kept, so going back to one asks nothing again.
+*/
 export class InspectorYearsLoader {
   #kept = new Map<string, InspectorYears>();
-  #months?: { at: number; promise: Promise<TimeBucketsResponseDto[]> };
+  #months?: { at: number; controller: AbortController; promise: Promise<TimeBucketsResponseDto[]> };
   #pending?: { key: string; controller: AbortController; promise: Promise<InspectorYears | undefined> };
 
   constructor(
@@ -326,10 +344,19 @@ export class InspectorYearsLoader {
     this.#pending = undefined;
   }
 
+  /** Stop any in-flight loads and drop cached months and years. */
+  clear() {
+    this.cancel();
+    this.#months?.controller.abort();
+    this.#months = undefined;
+    this.#kept.clear();
+  }
+
   #allMonths() {
     if (!this.#months || this.now() - this.#months.at > MONTHS_KEPT_MS) {
-      const promise = this.fetchers.months(new AbortController().signal);
-      const entry = { at: this.now(), promise };
+      const controller = new AbortController();
+      const promise = this.fetchers.months(controller.signal);
+      const entry = { at: this.now(), controller, promise };
       this.#months = entry;
       // a failure is asked again by the next day
       promise.catch(() => {
@@ -351,11 +378,11 @@ export class InspectorYearsLoader {
 }
 
 /**
- * The years' tiles laid out to fill the room left under the details: as many columns as give the largest tiles that
- * still fit it, each tile between 3:4 and 3:2 and at least `min` wide, never a tile wider than half the room; where
- * even the smallest do not fit (a short window), tiles of `min` in as many columns as hold them, and the details
- * scroll.
- */
+The years' tiles laid out to fill the room left under the details: as many columns as give the largest tiles that
+still fit it, each tile between 3:4 and 3:2 and at least `min` wide, never a tile wider than half the room; where
+even the smallest do not fit (a short window), tiles of `min` in as many columns as hold them, and the details
+scroll.
+*/
 export const fitYearTiles = (
   count: number,
   { width, height, gap, min }: { width: number; height: number; gap: number; min: number },
@@ -385,10 +412,10 @@ export const fitYearTiles = (
 export const STORY_ALBUMS = 4;
 
 /**
- * Curator's story of the trip or event a photo belongs to, by the albums it is in (Curator tells an album's story by
- * the event its photos come from); each album is asked once a page load, its answer kept, a refusal kept as none.
- * Curator acts for its owner only: the caller asks curatorIsMine() first.
- */
+Curator's story of the trip or event a photo belongs to, by the albums it is in (Curator tells an album's story by
+the event its photos come from); each album is asked once a page load, its answer kept, a refusal kept as none.
+Curator acts for its owner only: the caller asks curatorIsMine() first.
+*/
 export class InspectorStories {
   #byAlbum = new Map<string, Promise<Story | null>>();
 
@@ -406,6 +433,11 @@ export class InspectorStories {
     const stories = await Promise.all(asked.map((album) => this.#story(album.id)));
     const at = stories.findIndex(Boolean);
     return at === -1 ? null : { album: asked[at], story: stories[at]! };
+  }
+
+  /** Drop every cached story. */
+  clear() {
+    this.#byAlbum.clear();
   }
 
   #story(albumId: string) {
@@ -434,10 +466,10 @@ export const previewUrlOf = (id: string, thumbhash: string | null) =>
 export type TakenParts = { day: Intl.DateTimeFormatPart[]; time: string };
 
 /**
- * When the photo was taken, as the Info panel says it (DetailPanelDate): the camera's own clock in its own time zone
- * where the photo carries one, else the local time the server worked out for it. `day` is the date in the reader's
- * order as parts (so the year can be set apart), `time` the weekday and time, with the zone when there is one.
- */
+When the photo was taken, as the Info panel says it (DetailPanelDate): the camera's own clock in its own time zone
+where the photo carries one, else the local time the server worked out for it. `day` is the date in the reader's
+order as parts (so the year can be set apart), `time` the weekday and time, with the zone when there is one.
+*/
 export const takenOf = (
   asset: Pick<AssetResponseDto, 'exifInfo' | 'localDateTime'>,
   locale?: string,
@@ -519,6 +551,6 @@ export const albumYearsOf = (album: Pick<AlbumResponseDto, 'startDate' | 'endDat
 /** The people in the photo with a name, and how many more have none (the hidden left out, as the Info panel does). */
 export const peopleOf = (asset: AssetResponseDto): { named: PersonResponseDto[]; unnamed: number } => {
   const people = (asset.people ?? []).filter((person) => !person.isHidden);
-  const named = people.filter((person) => person.name.trim());
+  const named = people.filter((person) => (person.name ?? '').trim());
   return { named, unnamed: people.length - named.length };
 };

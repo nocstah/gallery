@@ -1,9 +1,10 @@
 import {
+  MAX_SCALE,
+  MIN_SCALE,
   cutRows,
   fitsOneLine,
   justifiedRow,
-  MAX_SCALE,
-  MIN_SCALE,
+  layoutJustifiedRows,
   type CutDay,
   type CutOptions,
   type RowPart,
@@ -13,14 +14,14 @@ import {
 const DELL: CutOptions = { width: 963, rowHeight: 235, spacing: 10, gap: 10, share: true };
 
 const day = (...ratios: number[]): CutDay => ({ ratios });
-/** How tall a row stands against the target height, before any cap. */
-const scaleOf = (row: RowPart[], days: CutDay[], { width, rowHeight, spacing, gap }: CutOptions) => {
+/** How tall a row stands against the target height on the Dell, before any cap. */
+const scaleOf = (row: RowPart[], days: CutDay[]) => {
+  const { width, rowHeight, spacing, gap } = DELL;
   const ratios = row.flatMap((part) => days[part.day].ratios.slice(part.from, part.to));
   const fixed = (ratios.length - row.length) * spacing + (row.length - 1) * gap;
   return (width - fixed) / ratios.reduce((sum, ratio) => sum + ratio, 0) / rowHeight;
 };
-const shortRows = (rows: RowPart[][], days: CutDay[], options: CutOptions) =>
-  rows.filter((row) => scaleOf(row, days, options) > MAX_SCALE).length;
+const shortRows = (rows: RowPart[][], days: CutDay[]) => rows.filter((row) => scaleOf(row, days) > MAX_SCALE).length;
 /** Every photo once, in order. */
 const photosOf = (rows: RowPart[][]) =>
   rows.flatMap((row) =>
@@ -57,7 +58,7 @@ describe(cutRows.name, () => {
     expect(fitsOneLine(days[0].ratios, DELL)).toBe(false);
     const rows = cutRows(days, DELL);
 
-    expect(shortRows(rows, days, DELL)).toBe(0);
+    expect(shortRows(rows, days)).toBe(0);
     // the two portraits end the first day's second row
     const shared = rows.find((row) => row.some((part) => part.day === 1))!;
     expect(shared.map((part) => part.day)).toEqual([0, 1]);
@@ -73,7 +74,7 @@ describe(cutRows.name, () => {
     expect(days.every((d) => fitsOneLine(d.ratios, DELL))).toBe(true);
     const rows = cutRows(days, DELL);
 
-    expect(shortRows(rows, days, DELL)).toBe(0);
+    expect(shortRows(rows, days)).toBe(0);
     expect(photosOf(rows)).toEqual(allPhotos(days));
   });
 
@@ -90,7 +91,7 @@ describe(cutRows.name, () => {
     const rows = cutRows(days, DELL);
 
     for (const row of rows) {
-      const scale = scaleOf(row, days, DELL);
+      const scale = scaleOf(row, days);
       expect(scale).toBeGreaterThanOrEqual(MIN_SCALE);
       expect(scale).toBeLessThanOrEqual(MAX_SCALE);
     }
@@ -103,7 +104,7 @@ describe(cutRows.name, () => {
     const handed = cutRows(days, { ...DELL, handOn: 0.5 });
     expect(handed).toEqual([[{ day: 0, from: 0, to: 4 }], [{ day: 1, from: 0, to: 1 }]]);
     // without a next month to take it, the month fills its own last row
-    expect(shortRows(cutRows(days, DELL), days, DELL)).toBe(0);
+    expect(shortRows(cutRows(days, DELL), days)).toBe(0);
   });
 
   describe('with day labels', () => {
@@ -126,5 +127,81 @@ describe(cutRows.name, () => {
 
       expect(rows.every((row) => row.every((part) => part.from === 0))).toBe(true);
     });
+  });
+
+  describe('degenerate ratios and narrow widths', () => {
+    it('sanitizes zero, negative, NaN, and Infinity aspect ratios without collapsing the month', () => {
+      const days = [day(0, NaN, -1, Infinity, 1.33, 0.75, 1.33, 1.33)];
+      expect(fitsOneLine([0, NaN], DELL)).toBe(true);
+
+      const rows = cutRows(days, DELL);
+
+      expect(rows.length).toBeGreaterThan(1);
+      expect(photosOf(rows)).toEqual(allPhotos(days));
+    });
+
+    it('splits photos cleanly instead of collapsing when width <= fixed or width is zero', () => {
+      const days = [day(1.33, 0.75, 1.33, 1.33)];
+
+      for (const width of [0, 5, 10, 20]) {
+        const rows = cutRows(days, { ...DELL, width });
+        expect(rows).toHaveLength(4);
+        expect(photosOf(rows)).toEqual(allPhotos(days));
+      }
+      expect(fitsOneLine(days[0].ratios, { ...DELL, width: 0 })).toBe(false);
+    });
+
+    it('keeps a wide whole day on its own row without collapsing following days when width <= fixed', () => {
+      const wholeDay: CutDay = { ratios: [1, 1, 1, 1, 1], whole: true };
+      const days = [wholeDay, day(1, 1)];
+
+      // fixed = (5 - 1) * 10 = 40 >= width (30), so scale <= 0 for the whole day
+      const rows = cutRows(days, { ...DELL, width: 30 });
+
+      expect(rows).toEqual([[{ day: 0, from: 0, to: 5 }], [{ day: 1, from: 0, to: 1 }], [{ day: 1, from: 1, to: 2 }]]);
+      expect(photosOf(rows)).toEqual(allPhotos(days));
+    });
+  });
+});
+
+describe(layoutJustifiedRows.name, () => {
+  it('returns empty layout for zero photos', () => {
+    expect(layoutJustifiedRows([], { width: 963, rowHeight: 235, spacing: 10 })).toEqual({ height: 0, boxes: [] });
+  });
+
+  it('fills every full row flush from left 0 to the exact container width with consistent spacing', () => {
+    const ratios = [1.5, 0.75, 1.5, 1.33, 1.5, 0.75, 1.5, 1.2];
+    const width = 963;
+    const spacing = 10;
+    const { height, boxes } = layoutJustifiedRows(ratios, { width, rowHeight: 235, spacing });
+
+    expect(boxes).toHaveLength(ratios.length);
+    const byTop = Map.groupBy(boxes, (box) => box.top);
+    expect(byTop.size).toBeGreaterThanOrEqual(2);
+
+    let expectedTop = 0;
+    for (const [top, row] of byTop) {
+      expect(top).toBe(expectedTop);
+      expect(row[0].left).toBe(0);
+      const last = row.at(-1)!;
+      expect(last.left + last.width).toBe(width);
+      for (let i = 1; i < row.length; i++) {
+        expect(row[i].left - (row[i - 1].left + row[i - 1].width)).toBe(spacing);
+        expect(row[i].height).toBe(row[0].height);
+      }
+      expectedTop += row[0].height + spacing;
+    }
+    expect(height).toBe(expectedTop - spacing);
+  });
+
+  it('stretches a short row within MAX_STRETCH to sit flush, but keeps a single portrait photo undistorted', () => {
+    const twoWide = layoutJustifiedRows([1.5, 1.5], { width: 1200, rowHeight: 235, spacing: 4 });
+    expect(twoWide.boxes[0].left).toBe(0);
+    expect(twoWide.boxes[1].left + twoWide.boxes[1].width).toBe(1200);
+
+    const lonePortrait = layoutJustifiedRows([0.75], { width: 1200, rowHeight: 235, spacing: 4 });
+    expect(lonePortrait.boxes[0].left).toBe(0);
+    expect(lonePortrait.boxes[0].width).toBeLessThan(1200);
+    expect(lonePortrait.boxes[0].height).toBe(Math.round(235 * MAX_SCALE));
   });
 });

@@ -13,6 +13,7 @@ import { FaceRepairRepository } from 'src/repositories/face-repair.repository.js
 import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { SystemMetadataRepository } from 'src/repositories/system-metadata.repository.js';
@@ -85,7 +86,7 @@ const setupRepair = () => {
       DatabaseRepository,
       SystemMetadataRepository,
     ],
-    mock: [LoggingRepository, JobRepository],
+    mock: [ResourceRepository, LoggingRepository, JobRepository],
   });
   const jobMock = ctx.getMock(JobRepository);
   jobMock.isActive.mockResolvedValue(false);
@@ -108,7 +109,7 @@ const setupPerson = () => {
       FaceSearchRepository,
       SharedSpaceRepository,
     ],
-    mock: [JobRepository, LoggingRepository, SystemMetadataRepository],
+    mock: [ResourceRepository, JobRepository, LoggingRepository, SystemMetadataRepository],
   });
   const metadata = ctx.getMock(SystemMetadataRepository);
   metadata.get.mockResolvedValue({ machineLearning: { facialRecognition: { minFaces: 1 } } } as any);
@@ -149,7 +150,7 @@ const setupSpace = () =>
       ConfigRepository,
       SystemMetadataRepository,
       // Slice 5 (F10): confirmSpacePersonFaceSuggestion wraps its writes in
-      // this.databaseRepository.transaction(...) — without this, databaseRepository is undefined on the sut
+      // this.databaseRepository.runInTransaction(...) — without this, databaseRepository is undefined on the sut
       // and every confirm call throws.
       DatabaseRepository,
       // Spec §6.3.1 (REVISED 2026-08-25): attach/detach now propagate into the OWNER's layer via
@@ -157,7 +158,7 @@ const setupSpace = () =>
       // repository is undefined on the sut and every attach throws.
       PersonRepository,
     ],
-    mock: [LoggingRepository, JobRepository],
+    mock: [ResourceRepository, LoggingRepository, JobRepository],
   });
 
 // SharedSpaceService reads config with `withCache: false` (always fresh from the DB), so writing the real
@@ -399,7 +400,7 @@ describe('face review cross-flow: a decision in one engine is honoured by the ot
       // executed.
       const jobMock = ctx.getMock(JobRepository);
       jobMock.waitForQueueCompletion.mockResolvedValue();
-      jobMock.getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0, paused: 0, completed: 0, failed: 0 });
+      jobMock.getJobCounts.mockResolvedValue({ active: 0, waiting: 0, delayed: 0, completed: 0, failed: 0 });
       const metadata = ctx.getMock(SystemMetadataRepository);
       metadata.set.mockResolvedValue();
 
@@ -893,14 +894,14 @@ describe('face review cross-flow: a decision in one engine is honoured by the ot
       });
 
       // Positive control: the resolutions page DOES list "F is not Q" before the placement.
-      const before = await verdictRepo.listNegativeVerdicts({ page: 1, size: 50 });
+      const before = await verdictRepo.listNegativeVerdicts({ page: 1, size: 50 }, user.id);
       expect(before.items.some((r) => r.assetFaceId === face.id && r.personId === q.personGroupId)).toBe(true);
 
       // When: the owner later places F on Q through the face editor.
       await person.reassignFacesById(auth, q.personGroupId, { id: face.id });
 
       // Then: the resolutions page no longer lists it.
-      const after = await verdictRepo.listNegativeVerdicts({ page: 1, size: 50 });
+      const after = await verdictRepo.listNegativeVerdicts({ page: 1, size: 50 }, user.id);
       expect(after.items.some((r) => r.assetFaceId === face.id && r.personId === q.personGroupId)).toBe(false);
     });
 
@@ -1137,7 +1138,6 @@ describe('face review cross-flow: a decision in one engine is honoured by the ot
         active: 0,
         waiting: 0,
         delayed: 0,
-        paused: 0,
         completed: 0,
         failed: 0,
       });

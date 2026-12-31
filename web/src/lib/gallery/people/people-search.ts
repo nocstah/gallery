@@ -1,10 +1,7 @@
-import { searchPerson, type PersonResponseDto } from '@immich/sdk';
-import { maximumLengthSearchPeople, timeBeforeShowLoadingSpinner } from '$lib/constants';
-import { searchNameLocal } from '$lib/utils/person';
-
-// SearchService.searchPerson caps shared-space results at 50; the owner-only repository caps at 100.
-// A full batch must never be treated as the complete set of people matching a prefix.
-const sharedPeopleSearchLimit = 50;
+import { maximumLengthSearchPeople, timeBeforeShowLoadingSpinner } from '#lib/constants.ts';
+import { isPeopleSearchComplete, searchPersonAfterPause } from '#lib/gallery/people/people-search-request.ts';
+import { searchNameLocal } from '#lib/utils/person.ts';
+import type { PersonResponseDto } from '@immich/sdk';
 
 type SearchOptions = {
   force?: boolean;
@@ -48,12 +45,11 @@ export const createPeopleSearch = ({ onResults, onLoading, onError }: SearchCall
       return;
     }
 
-    const resultLimit = withSharedSpaces ? sharedPeopleSearchLimit : maximumLengthSearchPeople;
     if (
       !force &&
       cached?.withSharedSpaces === withSharedSpaces &&
       cached.people.length > 0 &&
-      cached.people.length < resultLimit &&
+      isPeopleSearchComplete(cached.people.length, withSharedSpaces) &&
       name.startsWith(cached.name)
     ) {
       onResults(searchNameLocal(name, cached.people, numberPeopleToSearch));
@@ -63,12 +59,15 @@ export const createPeopleSearch = ({ onResults, onLoading, onError }: SearchCall
     const request = new AbortController();
     activeRequest = request;
     loadingTimeout = setTimeout(() => onLoading(true), timeBeforeShowLoadingSpinner);
+    const aborted = new Promise<undefined>((resolve) => {
+      request.signal.addEventListener('abort', () => resolve(undefined), { once: true });
+    });
     try {
-      const people = await searchPerson(
-        { name, ...(withSharedSpaces && { withSharedSpaces }) },
-        { signal: request.signal },
-      );
-      if (activeRequest !== request) {
+      const people = await Promise.race([
+        searchPersonAfterPause({ name, withSharedSpaces }, { signal: request.signal, immediate: force }),
+        aborted,
+      ]);
+      if (activeRequest !== request || people === undefined) {
         return;
       }
       cached = { name, withSharedSpaces, people };

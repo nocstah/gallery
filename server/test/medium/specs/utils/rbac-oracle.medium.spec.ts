@@ -1,19 +1,27 @@
 /**
- * RBAC oracle for the viewer-scoped read surfaces: runs every surface that applies resolveViewerScope or the
- * space visibility rules, for a fixed cast of actors over one seeded world, and snapshots what each actor gets back
- * by label. An asset label ends in `*` when that surface reports it as a favourite for that actor, and a call that
- * throws is recorded as `error:<class>`. A refactor of the scope, favourite or album-membership code must leave the
- * snapshot untouched; a deliberate behaviour change updates it with `-u` and says so in its commit.
- */
-import { Kysely } from 'kysely';
+RBAC oracle for the viewer-scoped read surfaces: runs every surface that applies resolveViewerScope or the
+space visibility rules, for a fixed cast of actors over one seeded world, and snapshots what each actor gets back
+by label. An asset label ends in `*` when that surface reports it as a favourite for that actor, and a call that
+throws is recorded as `error:<class>`. A refactor of the scope, favourite or album-membership code must leave the
+snapshot untouched; a deliberate behaviour change updates it with `-u` and says so in its commit.
+*/
+import { Kysely, sql } from 'kysely';
 import { DownloadInfoDto } from 'src/dtos/download.dto.js';
 import { FilteredMapMarkerDto } from 'src/dtos/gallery-map.dto.js';
 import { MapMarkerDto } from 'src/dtos/map.dto.js';
 import { MetadataSearchDto, SearchSuggestionType } from 'src/dtos/search.dto.js';
 import { TimeBucketDto } from 'src/dtos/time-bucket.dto.js';
-import { AlbumUserRole, AssetStatus, AssetVisibility, SharedLinkType, TimeBucketSize } from 'src/enum.js';
+import { AlbumUserRole, AssetStatus, AssetVisibility, MemoryType, SharedLinkType, TimeBucketSize } from 'src/enum.js';
+import { SearchOptionsRequestDto, searchOptionsDimensions } from 'src/gallery/dtos/search.dto.js';
 import { FilterSuggestionRepository } from 'src/gallery/repositories/filter-suggestion.repository.js';
+import { GalleryAssetRepository } from 'src/gallery/repositories/gallery-asset.repository.js';
+import { GalleryPersonRepository } from 'src/gallery/repositories/gallery-person.repository.js';
+import { SmartFacetRepository } from 'src/gallery/repositories/smart-facet.repository.js';
 import { SpaceAlbumRepository } from 'src/gallery/repositories/space-album.repository.js';
+import { GalleryAlbumService } from 'src/gallery/services/gallery-album.service.js';
+import { GalleryAssetService } from 'src/gallery/services/gallery-asset.service.js';
+import { GalleryPeopleService } from 'src/gallery/services/gallery-people.service.js';
+import { GallerySearchService } from 'src/gallery/services/gallery-search.service.js';
 import { AccessRepository } from 'src/repositories/access.repository.js';
 import { AlbumUserRepository } from 'src/repositories/album-user.repository.js';
 import { AlbumRepository } from 'src/repositories/album.repository.js';
@@ -33,6 +41,7 @@ import { MapRepository } from 'src/repositories/map.repository.js';
 import { MemoryRepository } from 'src/repositories/memory.repository.js';
 import { PartnerRepository } from 'src/repositories/partner.repository.js';
 import { PersonRepository } from 'src/repositories/person.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SearchRepository } from 'src/repositories/search.repository.js';
 import { SharedLinkAssetRepository } from 'src/repositories/shared-link-asset.repository.js';
 import { SharedLinkRepository } from 'src/repositories/shared-link.repository.js';
@@ -76,6 +85,8 @@ const seed = async () => {
       AssetEditRepository,
       AssetFavoriteRepository,
       AssetRepository,
+      GalleryAssetRepository,
+      GalleryPersonRepository,
       ConfigRepository,
       CryptoRepository,
       DatabaseRepository,
@@ -91,6 +102,7 @@ const seed = async () => {
       SharedLinkAssetRepository,
       SharedLinkRepository,
       SharedSpaceRepository,
+      SmartFacetRepository,
       SpaceAlbumRepository,
       StackRepository,
       SystemMetadataRepository,
@@ -98,7 +110,7 @@ const seed = async () => {
       UserRepository,
       ViewRepository,
     ],
-    mock: [EventRepository, JobRepository, LoggingRepository, StorageRepository],
+    mock: [EventRepository, JobRepository, LoggingRepository, ResourceRepository, StorageRepository],
   });
 
   const labels = new Map<string, string>();
@@ -217,7 +229,52 @@ const seed = async () => {
   await ctx.newAssetFace({ assetId: petAsset, personGroupId: pet.personGroupId });
   const { person: human } = await ctx.newPerson({ ownerId: owner.id, name: 'Ann' });
   label('human', human.personGroupId);
-  await ctx.newAssetFace({ assetId: spaceAsset, personGroupId: human.personGroupId });
+  const { assetFace: humanSpaceFace } = await ctx.newAssetFace({
+    assetId: spaceAsset,
+    personGroupId: human.personGroupId,
+  });
+
+  // #1317: people of two other accounts joined to `human`'s identity, as an automatic join leaves them. The owner's
+  // person also has a face on the owner's private ownAsset; the editor's on editorAsset (in the space); the
+  // stranger's on the stranger's private strangerAsset.
+  const faceIdentity = ctx.get(FaceIdentityRepository);
+  const humanIdentity = await faceIdentity.ensurePersonIdentity(human.personGroupId);
+  // Surfaces return the joined identity either raw or as a `person:` filter token; label both so snapshots are stable.
+  label('humanIdentity', humanIdentity.id);
+  label('humanIdentity', `person:${humanIdentity.id}`);
+  label('humanToken', `person:${human.personGroupId}`);
+  const bindToHuman = (assetFaceId: string, source: 'owner-person' | 'shared-space-evidence') =>
+    faceIdentity.linkFace({ assetFaceId, identityId: humanIdentity.id, source });
+  await bindToHuman(humanSpaceFace.id, 'owner-person');
+  const { assetFace: humanPrivateFace } = await ctx.newAssetFace({
+    assetId: ownAsset,
+    personGroupId: human.personGroupId,
+  });
+  await bindToHuman(humanPrivateFace.id, 'owner-person');
+  const { person: editorHuman } = await ctx.newPerson({ ownerId: spaceEditor.id, name: 'Ann (editor)' });
+  label('editorHuman', editorHuman.personGroupId);
+  const { assetFace: editorFace } = await ctx.newAssetFace({
+    assetId: editorAsset,
+    personGroupId: editorHuman.personGroupId,
+  });
+  await bindToHuman(editorFace.id, 'shared-space-evidence');
+  const { person: strangerHuman } = await ctx.newPerson({ ownerId: stranger.id, name: 'Ann (stranger)' });
+  label('strangerHuman', strangerHuman.personGroupId);
+  const { assetFace: strangerFace } = await ctx.newAssetFace({
+    assetId: strangerAsset,
+    personGroupId: strangerHuman.personGroupId,
+  });
+  await bindToHuman(strangerFace.id, 'shared-space-evidence');
+  label('editorHumanToken', `person:${editorHuman.personGroupId}`);
+  label('strangerHumanToken', `person:${strangerHuman.personGroupId}`);
+  for (const joined of [editorHuman, strangerHuman]) {
+    await faceIdentity.ensurePersonIdentity(joined.personGroupId);
+  }
+  await ctx.database
+    .updateTable('person_identity')
+    .set({ identityId: humanIdentity.id })
+    .where('personGroupId', 'in', [editorHuman.personGroupId, strangerHuman.personGroupId])
+    .execute();
 
   const newTag = async (name: string, userId: string, assetIds: string[]) => {
     const { tag } = await ctx.newTag({ userId, value: name });
@@ -225,12 +282,14 @@ const seed = async () => {
     await ctx.newTagAsset({ tagIds: [tag.id], assetIds });
     return tag.id;
   };
-  await newTag('tagOwn', owner.id, [ownAsset]);
+  const tagOwn = await newTag('tagOwn', owner.id, [ownAsset]);
   const tagSpace = await newTag('tagSpace', owner.id, [spaceAsset, spaceLocked, libraryAsset]);
   await newTag('tagEditor', spaceEditor.id, [editorAsset]);
 
-  const newMemory = async (name: string, ownerId: string, assetIds: string[]) => {
-    const { memory } = await ctx.newMemory({ ownerId });
+  const newMemory = async (name: string, ownerId: string, assetIds: string[], rule = false) => {
+    const { memory } = await ctx.newMemory(
+      rule ? { ownerId, type: MemoryType.Rule, data: { ruleId: 'season_recap', dedupeKey: name } } : { ownerId },
+    );
     label(name, memory.id);
     for (const assetId of assetIds) {
       await ctx.newMemoryAsset({ memoryId: memory.id, assetId });
@@ -239,6 +298,16 @@ const seed = async () => {
   };
   const memOwner = await newMemory('memOwner', owner.id, [ownAsset, ownArchived, spaceAsset]);
   const memViewer = await newMemory('memViewer', spaceViewer.id, [spaceAsset, spaceArchived, libraryAsset, petAsset]);
+  // A rule memory, which a stock client cannot decode (F5).
+  await newMemory('memRule', owner.id, [ownAsset], true);
+  // An Immich birthday memory, which every client here can decode (OD-3).
+  const { memory: memBirthday } = await ctx.newMemory({
+    ownerId: owner.id,
+    type: MemoryType.Birthday,
+    data: { personId: pet.personGroupId, personName: 'Rex', year: 2020 },
+  });
+  label('memBirthday', memBirthday.id);
+  await ctx.newMemoryAsset({ memoryId: memBirthday.id, assetId: ownAsset });
 
   const newLink = async (name: string, dto: Parameters<typeof ctx.newSharedLink>[0]) => {
     const { sharedLink } = await ctx.newSharedLink(dto);
@@ -290,6 +359,8 @@ const seed = async () => {
     albumEditor: user(albumEditor.id),
     albumViewer: user(albumViewer.id),
     stranger: user(stranger.id),
+    // The owner through a stock Immich or third-party client (AuthService.authenticate marks it).
+    stockOwner: { ...user(owner.id), stockClient: true as const },
     albumLink: link(albumLink, { albumId: ownAlbum.id }),
     individualLink: link(individualLink, {}),
     spaceLink: link(spaceLink, { spaceId: space.id }),
@@ -306,8 +377,15 @@ const seed = async () => {
       space: space.id,
       ownAlbum: ownAlbum.id,
       spaceAlbum: spaceAlbum.id,
+      tagOwn,
+      stack: stack.id,
       tagSpace,
       pet: pet.personGroupId,
+      people: {
+        human: human.personGroupId,
+        editorHuman: editorHuman.personGroupId,
+        strangerHuman: strangerHuman.personGroupId,
+      },
       memories: { memOwner, memViewer },
       links: { albumLink, individualLink, spaceLink, spaceAlbumLink },
     },
@@ -327,6 +405,8 @@ const sorted = (values: Iterable<string>) => [...values].toSorted();
 const labelsOf = (items: Array<{ id: string }>) => sorted(items.map(({ id }) => name(id)));
 const assetList = (items: Array<{ id: string; isFavorite?: boolean }>) =>
   sorted(items.map(({ id, isFavorite }) => `${name(id)}${isFavorite ? '*' : ''}`));
+// A timeline cell's asset list, or its refusal.
+const assetsOf = (cell: unknown) => (typeof cell === 'string' ? cell : (cell as { assets: string[] }).assets);
 // Fixture strings carry the asset label (`city-<label>`, `/oracle/<label>/...`), so they map back to labels.
 const fromFixture = (value: string | null) =>
   value?.replaceAll(/^(city|state|country|make|model)-|^\/oracle\/|\/$/g, '');
@@ -369,12 +449,16 @@ const matrix = async <V>(
 beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
   world = await seed();
+  // Indexes created on the template's empty tables record them as known-empty (reltuples = 0), so plans cached
+  // while seeding can keep treating them as empty; on CI the slowest case went past 5 s. ANALYZE refreshes the
+  // statistics and invalidates those plans (same fix as face-repair.resolve.spec.ts).
+  await sql`analyze`.execute(defaultDatabase);
 });
 
 describe('viewer-scope RBAC oracle', () => {
   it('timeline buckets and bucket contents', async () => {
     const sut = world.ctx.getService(TimelineService);
-    const { owner, space, ownAlbum, spaceAlbum, tagSpace } = world.ids;
+    const { owner, space, ownAlbum, spaceAlbum, tagOwn, tagSpace } = world.ids;
     const variants = {
       personal: (auth: Auth) => ({
         userId: me(auth),
@@ -414,6 +498,18 @@ describe('viewer-scope RBAC oracle', () => {
         tagIds: [tagSpace],
         visibility: AssetVisibility.Timeline,
       }),
+      // The tag page's single tagId is access-checked (owned or reached through a space); tagIds above are not.
+      tagPageOwn: (auth: Auth) => ({ userId: me(auth), tagId: tagOwn, visibility: AssetVisibility.Timeline }),
+      tagPageSpace: (auth: Auth) => ({
+        userId: me(auth),
+        withSharedSpaces: true,
+        tagId: tagSpace,
+        visibility: AssetVisibility.Timeline,
+      }),
+      // What the Tags page sends since #1530: visibility unset, so the caller's own archived photos stay under a tag.
+      tagPageSpaceAnyVisibility: (auth: Auth) => ({ userId: me(auth), withSharedSpaces: true, tagId: tagSpace }),
+      shared: (auth: Auth) => ({ userId: me(auth), withSharedSpaces: true, visibility: AssetVisibility.Timeline }),
+      sharedAnyVisibility: (auth: Auth) => ({ userId: me(auth), withSharedSpaces: true }),
       partnerTimeline: () => ({ userId: owner, visibility: AssetVisibility.Timeline }),
       space: () => ({ spaceId: space }),
       spaceFavorites: () => ({ spaceId: space, isFavorite: true }),
@@ -438,6 +534,31 @@ describe('viewer-scope RBAC oracle', () => {
         ({ count, items }) => ({ count, assets: assetList(items) }),
       ),
     );
+
+    // #1530: with shared spaces and visibility unset, what the timeline-visibility request shows plus exactly the
+    // caller's own archived photos (the world's two archived photos are the owner's), never another owner's.
+    // #647: the Tags page still shows a member the space's photos under the owner's tag.
+    for (const [actor, cells] of Object.entries(result)) {
+      const auth = world.actors[actor as keyof typeof world.actors];
+      const ownsArchive = auth.user.id === owner && !auth.sharedLink;
+      const timeline = assetsOf(cells.shared);
+      const unset = assetsOf(cells.sharedAnyVisibility);
+      if (typeof timeline === 'string' || typeof unset === 'string') {
+        expect({ actor, unset }).toEqual({ actor, unset: timeline });
+      } else {
+        // `*` marks the caller's favourite; ownArchived is the owner's.
+        const added = unset.filter((asset) => !timeline.includes(asset)).map((asset) => asset.replace(/\*$/, ''));
+        expect({ actor, added }).toEqual({
+          actor,
+          added: ownsArchive ? ['ownArchived', 'spaceArchived'] : [],
+        });
+        expect({ actor, dropped: timeline.filter((asset) => !unset.includes(asset)) }).toEqual({ actor, dropped: [] });
+      }
+      expect({ actor, tagPage: assetsOf(cells.tagPageSpaceAnyVisibility) }).toEqual({
+        actor,
+        tagPage: assetsOf(cells.tagPageSpace),
+      });
+    }
     expect(result).toMatchSnapshot();
   });
 
@@ -571,6 +692,66 @@ describe('viewer-scope RBAC oracle', () => {
     expect(result).toMatchSnapshot();
   });
 
+  it('search options with counts', async () => {
+    const sut = world.ctx.getService(GallerySearchService);
+    const { owner, space, ownAlbum, spaceAlbum } = world.ids;
+    const variants: Record<string, (auth: Auth) => SearchOptionsRequestDto> = {
+      photos: () => ({ withSharedSpaces: true, withPartners: true, visibility: AssetVisibility.Timeline }),
+      // visibility unset: own archive plus the spaces as the timeline shows them, as /timeline/buckets does (#1530)
+      shared: () => ({ withSharedSpaces: true }),
+      sharedFavorites: () => ({ withSharedSpaces: true, visibility: AssetVisibility.Timeline, isFavorite: true }),
+      favorites: () => ({ isFavorite: true }),
+      space: () => ({ spaceId: space }),
+      ownAlbum: () => ({ albumIds: [ownAlbum] }),
+      spaceAlbum: () => ({ albumIds: [spaceAlbum] }),
+      archive: (auth: Auth) => ({ visibility: AssetVisibility.Archive, ownerId: me(auth) }),
+      ownerArchive: () => ({ visibility: AssetVisibility.Archive, ownerId: owner }),
+    };
+
+    // The invariant the endpoint exists for: in browse mode every total is the count /timeline/buckets returns for the
+    // same request (albumIds[0] as its albumId), and a request one refuses the other refuses too.
+    const timeline = world.ctx.getService(TimelineService);
+    const totals = await matrix(variants, async (auth, dto) => {
+      const { albumIds, ...rest } = dto;
+      return {
+        options: await attempt(
+          () => sut.getSearchOptions(auth, { ...dto, dimensions: ['total'] }),
+          ({ total }) => total,
+        ),
+        results: await attempt(
+          () => timeline.getTimeBuckets(auth, { ...(rest as Partial<TimeBucketDto>), albumId: albumIds?.[0] }),
+          (buckets) => buckets.reduce((sum, { count }) => sum + count, 0),
+        ),
+      };
+    });
+    for (const [actor, byVariant] of Object.entries(totals)) {
+      for (const [variant, { options, results }] of Object.entries(
+        byVariant as Record<string, Record<string, unknown>>,
+      )) {
+        // a shared link may browse the timeline but never reaches this route (it is not `sharedLink: true`)
+        if (!world.actors[actor as keyof typeof world.actors].sharedLink) {
+          expect({ actor, variant, total: options }).toEqual({ actor, variant, total: results });
+        }
+      }
+    }
+
+    const result = await matrix(variants, async (auth, dto) =>
+      attempt(
+        () => sut.getSearchOptions(auth, { ...dto, dimensions: [...searchOptionsDimensions] }),
+        (options) =>
+          relabel({
+            total: options.total,
+            people: options.people!.map(({ id, count }) => `${name(id)}:${count}`),
+            tags: options.tags!.map(({ id, count }) => `${name(id)}:${count}`),
+            countries: sorted(options.countries!.map(({ country, count }) => `${fromFixture(country)}:${count}`)),
+            cameraMakes: sorted(options.cameraMakes!.map(({ make, count }) => `${fromFixture(make)}:${count}`)),
+            availability: options.availability,
+          }),
+      ),
+    );
+    expect(result).toMatchSnapshot();
+  });
+
   it('explore and places', async () => {
     const sut = world.ctx.getService(SearchService);
     const assetRepository = world.ctx.get(AssetRepository);
@@ -679,6 +860,23 @@ describe('viewer-scope RBAC oracle', () => {
     expect(result).toMatchSnapshot();
   });
 
+  // #1317: the representative-face picker lists faces reached through a joined identity only when the actor can read
+  // the asset. Labels are the faces' assets. This world's space runs no face recognition, so it shows no person and
+  // every other account is refused; the faces a member sees through a space person are pinned in
+  // test/medium/specs/gallery/representative-face-identity-access.medium.spec.ts.
+  it('representative face picker', async () => {
+    const sut = world.ctx.getService(GalleryPeopleService);
+    const result = await matrix(
+      Object.fromEntries(Object.entries(world.ids.people).map(([key, id]) => [key, () => id])),
+      (auth, personId) =>
+        attempt(
+          () => sut.getFacesForPicker(auth, personId, { page: 1, size: 100 }),
+          ({ faces }) => sorted(faces.map(({ assetId }) => name(assetId))),
+        ),
+    );
+    expect(result).toMatchSnapshot();
+  });
+
   it('tags', async () => {
     const sut = world.ctx.getService(TagService);
     const result = await matrix({ default: () => ({}) }, (auth) => attempt(() => sut.getAll(auth), labelsOf));
@@ -736,17 +934,22 @@ describe('viewer-scope RBAC oracle', () => {
     const result: Record<string, unknown> = {};
     for (const [actor, auth] of Object.entries(world.actors)) {
       const detail: string[] = [];
+      const canEdit: string[] = [];
       for (const id of Object.values(world.assets)) {
         const asset = await attempt(
           () => assetService.get(auth, id),
           (dto) => dto,
         );
+        if ((asset as { canEdit?: boolean }).canEdit) {
+          canEdit.push(name(id));
+        }
         if (typeof asset === 'object' && asset) {
           detail.push(...assetList([asset as { id: string; isFavorite?: boolean }]));
         }
       }
       result[actor] = {
         detail: sorted(detail),
+        canEdit: sorted(canEdit),
         statistics: await attempt(
           () => assetService.getStatistics(auth, {}),
           (stats) => stats,
@@ -780,6 +983,69 @@ describe('viewer-scope RBAC oracle', () => {
               .toSorted((a, b) => a.stack.localeCompare(b.stack)),
         ),
       };
+    }
+    expect(result).toMatchSnapshot();
+  });
+
+  it('spaces showing each asset (thumbnail badge)', async () => {
+    const sut = world.ctx.getService(GalleryAssetService);
+    const assetIds = Object.values(world.assets);
+    const result: Record<string, unknown> = {};
+    for (const [actor, auth] of Object.entries(world.actors)) {
+      result[actor] = await attempt(
+        () => sut.getSpaces(auth, { assetIds }),
+        ({ assets }) =>
+          Object.fromEntries(
+            assets
+              .map(({ assetId, spaceIds }) => [name(assetId), sorted(spaceIds.map((id) => name(id)))] as const)
+              .toSorted(([a], [b]) => a.localeCompare(b)),
+          ),
+      );
+    }
+    expect(result).toMatchSnapshot();
+  });
+
+  // GET /albums/{id}/stacks/{stackId}: a stack narrowed to an album's members, so it must never show an actor more
+  // than GET /stacks/{id} (the `stacks` cell above) does.
+  it('album stacks', async () => {
+    const sut = world.ctx.getService(GalleryAlbumService);
+    const { ownAlbum, spaceAlbum, stack } = world.ids;
+    const result: Record<string, unknown> = {};
+    for (const [actor, auth] of Object.entries(world.actors)) {
+      result[actor] = {
+        ownAlbum: await attempt(
+          () => sut.getStack(auth, ownAlbum, stack),
+          ({ assets }) => assetList(assets),
+        ),
+        spaceAlbum: await attempt(
+          () => sut.getStack(auth, spaceAlbum, stack),
+          ({ assets }) => assetList(assets),
+        ),
+      };
+    }
+    expect(result).toMatchSnapshot();
+  });
+
+  // The one write surface here: which assets each actor can put its own tag on through PUT /tags/assets. #734 lets a
+  // space Owner/Editor tag a member's space asset (AssetUpdate plus the space edit grant); a viewer, a non-member and
+  // a shared link tag nothing. Runs last because it writes; each actor's tag is deleted again.
+  it('tag writes', async () => {
+    const sut = world.ctx.getService(TagService);
+    world.ctx.getMock(EventRepository).emit.mockResolvedValue();
+    const result: Record<string, unknown> = {};
+    for (const [actor, auth] of Object.entries(world.actors)) {
+      const { tag } = await world.ctx.newTag({ userId: me(auth), value: `write-${actor}` });
+      const bulk = await attempt(
+        () => sut.bulkTagAssets(auth, { tagIds: [tag.id], assetIds: Object.values(world.assets) }),
+        ({ count }) => count,
+      );
+      const tagged = await world.ctx.database
+        .selectFrom('tag_asset')
+        .select('assetId as id')
+        .where('tagId', '=', tag.id)
+        .execute();
+      result[actor] = { bulk, tagged: labelsOf(tagged) };
+      await world.ctx.database.deleteFrom('tag').where('id', '=', tag.id).execute();
     }
     expect(result).toMatchSnapshot();
   });

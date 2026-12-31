@@ -2,14 +2,14 @@ import { TimelineManager } from '../timeline-manager.svelte';
 import type { TimelineMonth } from '../timeline-month.svelte';
 import type { MonthStart, UpdateGeometryOptions } from '../types';
 import {
+  HAND_ON_COST,
+  MAX_SCALE,
+  MAX_STRETCH,
+  MIN_SCALE,
   cutRows,
   fitsOneLine,
-  HAND_ON_COST,
   justifiedRow,
-  MAX_SCALE,
-  MIN_SCALE,
   type CutOptions,
-  type RowPart,
 } from './row-cuts';
 
 export function updateGeometry(timelineManager: TimelineManager, month: TimelineMonth, options: UpdateGeometryOptions) {
@@ -19,7 +19,7 @@ export function updateGeometry(timelineManager: TimelineManager, month: Timeline
   }
   if (!month.isLoaded) {
     const viewportWidth = timelineManager.viewportWidth;
-    if (!month.isHeightActual) {
+    if (!month.isHeightActual && viewportWidth > 0) {
       const unwrappedWidth = (3 / 2) * month.assetsCount * timelineManager.rowHeight * (7 / 10);
       const rows = Math.ceil(unwrappedWidth / viewportWidth);
       const height = timelineManager.headerHeight + Math.max(1, rows) * timelineManager.rowHeight;
@@ -40,9 +40,8 @@ export function updateGeometry(timelineManager: TimelineManager, month: Timeline
 // icons and its stack badge were cut off) when the window narrowed or the zoom grew. No row is ever wider
 // than the viewport.
 // A run of days too small to fill a row even at MAX_SCALE (a month of three or four photos) widens its tiles, their
-// edges cropped as object-fit: cover does, by up to this much so the row still ends at the edge; a month of one or two
-// photos would need more and stays short (2026-10-15, the owner: "make it so that images align on the right side").
-const MAX_STRETCH = 1.35;
+// edges cropped as object-fit: cover does, by up to MAX_STRETCH so the row still ends at the edge; a month of one or
+// two photos would need more and stays short (2026-10-15, the owner: "make it so that images align on the right side").
 
 type DayLine = { day: TimelineMonth['timelineDays'][number]; ratios: number[] };
 
@@ -78,9 +77,9 @@ const sameCarry = (a: Carry | undefined, b: Carry | undefined) =>
     ));
 
 /**
- * Lays out a loaded month and what its change reaches: the month before it decides afresh whether its short last row
- * waits for this one, and each month after is laid out again while what it is handed changes.
- */
+Lays out a loaded month and what its change reaches: the month before it decides afresh whether its short last row
+waits for this one, and each month after is laid out again while what it is handed changes.
+*/
 function layoutTimelineMonths(timelineManager: TimelineManager, month: TimelineMonth, noDefer: boolean) {
   const months = timelineManager.months;
   const requested = months.indexOf(month);
@@ -152,11 +151,11 @@ function markMonthStart(timelineManager: TimelineManager, month: TimelineMonth) 
 }
 
 /**
- * Lays tiles out left to right from `x` (a fractional position on the row) at one height, each `ratio * height *
- * stretch` wide, and rounds every tile's edges to whole pixels relative to `origin`, so a line that fills ends exactly
- * at the edge (flooring the height lost up to a pixel per photo and left most rows a few pixels short). Returns where
- * the last tile ends.
- */
+Lays tiles out left to right from `x` (a fractional position on the row) at one height, each `ratio * height *
+stretch` wide, and rounds every tile's edges to whole pixels relative to `origin`, so a line that fills ends exactly
+at the edge (flooring the height lost up to a pixel per photo and left most rows a few pixels short). Returns where
+the last tile ends.
+*/
 const placeTiles = (
   viewerAssets: TimelineMonth['timelineDays'][number]['viewerAssets'],
   ratios: number[],
@@ -233,13 +232,14 @@ export function layoutTimelineMonth(timelineManager: TimelineManager, month: Tim
     : nextRatios && fitsOneLine(nextRatios, cutOptions)
       ? nextRatios
       : undefined;
-  const wholeDaysOf = (row: RowPart[]) => row.map((part) => run[part.day]);
   let rows = cutRows(run, beside ? { ...cutOptions, handOn: HAND_ON_COST } : cutOptions);
   let handOn: DayLine[] | undefined;
   const last = rows.at(-1);
-  if (nextFirst && beside && last?.[0].from === 0 && fillHeight(wholeDaysOf(last)) > rowHeight * MAX_SCALE) {
-    if (fillHeight([...wholeDaysOf(last), { day: nextFirst, ratios: beside }]) >= rowHeight * MIN_SCALE) {
-      handOn = wholeDaysOf(last);
+  // the last row's days, whole
+  const lastDays = last?.map((part) => run[part.day]);
+  if (nextFirst && beside && lastDays && last?.[0].from === 0 && fillHeight(lastDays) > rowHeight * MAX_SCALE) {
+    if (fillHeight([...lastDays, { day: nextFirst, ratios: beside }]) >= rowHeight * MIN_SCALE) {
+      handOn = lastDays;
       rows = rows.slice(0, -1);
     } else {
       rows = cutRows(run, cutOptions);

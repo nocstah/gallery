@@ -1,93 +1,47 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
-  import ControlAppBar from '$lib/components/shared-components/ControlAppBar.svelte';
-  import DownloadAction from '$lib/components/timeline/actions/DownloadAction.svelte';
-  import AssetSelectControlBar from '$lib/components/timeline/AssetSelectControlBar.svelte';
-  import Timeline from '$lib/components/timeline/Timeline.svelte';
-  import TimelineRouteGroupingBar from '$lib/components/timeline/TimelineRouteGroupingBar.svelte';
-  import TimelinePhotoMenu from '$lib/gallery/photo-menu/TimelinePhotoMenu.svelte';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-  import type { TimelineGrouping, TimelineTemporalAnchor } from '$lib/managers/timeline-manager/types';
-  import { Route } from '$lib/route';
-  import { getAssetBulkActions } from '$lib/services/asset.service';
-  import { getTimelineBucketZoomTarget, type ActivatableTimelineBucket } from '$lib/utils/timeline-zoom-navigation';
-  import { getTimelineTopVisibleAnchor } from '$lib/managers/timeline-manager/timeline-anchor';
+  import ControlAppBar from '#lib/components/shared-components/ControlAppBar.svelte';
+  import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
+  import Timeline from '#lib/components/timeline/Timeline.svelte';
+  import TimelineRouteGroupingBar from '#lib/components/timeline/TimelineRouteGroupingBar.svelte';
+  import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
+  import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
+  import TimelinePhotoMenu from '#lib/gallery/photo-menu/TimelinePhotoMenu.svelte';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getUserQuery } from '#lib/queries/user.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { getAssetBulkActions } from '#lib/services/asset.service.ts';
   import { AssetVisibility } from '@immich/sdk';
   import { ActionButton, CommandPaletteDefaultProvider } from '@immich/ui';
   import { mdiArrowLeft } from '@mdi/js';
   import { t } from 'svelte-i18n';
-  import type { PageData } from './$types';
+  import { goto } from '$app/navigation';
+  import type { PageProps } from './$types';
 
-  interface Props {
-    data: PageData;
-  }
+  let { params }: PageProps = $props();
 
-  let { data }: Props = $props();
+  const query = createPreloadedQuery(() => getUserQuery(params.userId));
+  const partner = $derived(query.data);
 
   let timelineManager = $state<TimelineManager>() as TimelineManager;
-  let timelineGrouping = $state<TimelineGrouping>('day');
-  let temporalAnchor = $state<TimelineTemporalAnchor | undefined>();
-  const baseTimelineOptions = $derived({
-    userId: data.partner.id,
+  const timelineGrouping = timelineGroupingProps(() => timelineManager);
+  const options = $derived({
+    userId: partner.id,
     visibility: AssetVisibility.Timeline,
     withStacked: true,
+    grouping: timelineGrouping.grouping,
   });
-  const options = $derived({
-    ...baseTimelineOptions,
-    grouping: timelineGrouping,
-  });
-  const hideGroupingControls = $derived(
-    assetMultiSelectManager.selectionActive || (timelineManager?.isInitialized && timelineManager.assetCount === 0),
-  );
-
-  const handleEscape = () => {
-    if (!assetMultiSelectManager.selectionActive) {
-      return;
-    }
-
-    assetMultiSelectManager.clear();
-    return;
-  };
-
-  function handleTimelineGroupingChange(grouping: TimelineGrouping) {
-    const anchor = getTimelineTopVisibleAnchor(timelineManager);
-    timelineGrouping = grouping;
-    temporalAnchor = anchor;
-  }
-
-  function handleTimelineBucketActivate(bucket: ActivatableTimelineBucket) {
-    if (assetMultiSelectManager.selectionActive) {
-      return;
-    }
-
-    const result = getTimelineBucketZoomTarget(bucket);
-    if (!result) {
-      return;
-    }
-
-    timelineGrouping = result.grouping;
-    temporalAnchor = result.anchor;
-  }
 </script>
 
 <main class="relative h-dvh overflow-hidden px-2 pt-(--control-bar-height) max-md:pt-(--control-bar-height-md) md:px-6">
-  <TimelineRouteGroupingBar
-    grouping={timelineGrouping}
-    hidden={hideGroupingControls}
-    onGroupingChange={handleTimelineGroupingChange}
-  />
+  <TimelineRouteGroupingBar {...timelineGrouping.barProps} />
   <Timeline
     enableRouting={true}
     bind:timelineManager
     {options}
     assetInteraction={assetMultiSelectManager}
-    onEscape={handleEscape}
-    {temporalAnchor}
-    onTimelineBucketActivate={handleTimelineBucketActivate}
-    onTemporalAnchorResolved={() => (temporalAnchor = undefined)}
-    grouping={timelineGrouping}
-    onGroupingChange={handleTimelineGroupingChange}
+    {...timelineGrouping.timelineProps}
   />
 </main>
 
@@ -97,14 +51,14 @@
 
 {#if assetMultiSelectManager.selectionActive}
   <AssetSelectControlBar>
-    {@const Actions = getAssetBulkActions($t)}
+    {const Actions = $derived(getAssetBulkActions($t))}
     <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
 
     <ActionButton action={Actions.CreateSharedLink} />
     <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-    <span class="ws-primary-action ws-select-labelled contents"
-      ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-    >
+    <span class="ws-primary-action ws-select-labelled contents">
+      <ActionButton action={Actions.AddToAlbum} type="button" />
+    </span>
     <DownloadAction />
   </AssetSelectControlBar>
 {:else}
@@ -112,7 +66,7 @@
     {#snippet leading()}
       <!-- Local Omarchy layer: the page's name is its h1 (DESIGN.md, One heading), in the words' own weight as before -->
       <h1 class="font-normal whitespace-nowrap text-immich-fg dark:text-immich-dark-fg">
-        {$t('partner_list_user_photos', { values: { user: data.partner.name } })}
+        {$t('partner_list_user_photos', { values: { user: partner.name } })}
       </h1>
     {/snippet}
   </ControlAppBar>

@@ -1,7 +1,15 @@
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { queryClient } from '#lib/queries/client.ts';
+import { getServerConfigQuery } from '#lib/queries/server-info.query.ts';
+import {
+  libraryContextFile,
+  mainLibrary,
+  secondLibrary,
+  serving,
+} from '#test/kioku/factories/library-context-factory.ts';
+import { defaultServerConfig } from '#test/unit/gallery-config-defaults.ts';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import { libraryContextFile, mainLibrary, secondLibrary, serving } from '@test-data/factories/library-context-factory';
 import MoveDialog from './MoveDialog.svelte';
 import { moveManager, type MoveRequest } from './move-manager.svelte';
 import { MOVE_ID } from './mover';
@@ -18,8 +26,9 @@ const mocks = vi.hoisted(() => ({
   getApiKeys: vi.fn(),
 }));
 vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn(), goto: vi.fn() }));
-vi.mock('$lib/managers/asset-multi-select-manager.svelte', () => ({ assetMultiSelectManager: { clear: vi.fn() } }));
-vi.mock('$lib/managers/server-config-manager.svelte', () => ({ serverConfigManager: { value: { trashDays: 30 } } }));
+vi.mock('#lib/managers/asset-multi-select-manager.svelte.ts', () => ({ assetMultiSelectManager: { clear: vi.fn() } }));
+// the server config these tests read; gallery-setup clears the query cache before each test
+beforeEach(() => queryClient.setQueryData(getServerConfigQuery().queryKey, { ...defaultServerConfig, trashDays: 30 }));
 vi.mock('@immich/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@immich/sdk')>()),
   ...mocks,
@@ -265,5 +274,45 @@ describe('MoveDialog', () => {
     await loadLibraryContext(serving(libraryContextFile(mainLibrary, [mainLibrary, secondLibrary])));
     render(MoveDialog, { request: selection(), destination: secondLibrary, onClose: vi.fn() });
     expect(screen.getByText('moves_source_shares_dialog')).toBeInTheDocument();
+  });
+
+  it('ignores stale person stats from an earlier person when request switches mid-flight', async () => {
+    let resolveSlow!: (value: { assets: number; faces: number }) => void;
+    let resolveSlowArchived!: (value: { total: number }) => void;
+    mocks.getPersonStatistics
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSlow = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ assets: 5, faces: 5 });
+    mocks.searchAssetStatistics
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSlowArchived = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ total: 0 });
+
+    const { rerender } = open({ kind: 'person', person: { id: 'p-old', name: 'Old' } });
+    await rerender({
+      request: { kind: 'person', person: { id: 'p-new', name: 'New' } },
+      destination: mainLibrary,
+      onClose: vi.fn(),
+    });
+
+    await waitFor(() => expect(screen.getByText('moves_dialog_count_person')).toBeInTheDocument());
+    expect(screen.queryByTestId('move-archived')).not.toBeInTheDocument();
+
+    // Now resolve the stale first person's responses: must NOT re-show archived checkbox or >50k warning.
+    resolveSlow({ assets: 60_000, faces: 60_000 });
+    resolveSlowArchived({ total: 99 });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(screen.queryByTestId('move-archived')).not.toBeInTheDocument();
+    expect(screen.queryByText('moves_person_rest')).not.toBeInTheDocument();
   });
 });

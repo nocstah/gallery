@@ -5,16 +5,18 @@ import {
   CreateDateColumn,
   DeleteDateColumn,
   ForeignKeyColumn,
-  type Generated,
   Index,
   PrimaryGeneratedColumn,
   Table,
-  type Timestamp,
   TriggerFunction,
   UpdateDateColumn,
+  type Generated,
+  type Timestamp,
 } from '@immich/sql-tools';
 import { UpdateIdColumn, UpdatedAtTrigger } from 'src/decorators.js';
 import { AssetStatus, AssetType, AssetVisibility, ChecksumAlgorithm } from 'src/enum.js';
+import { ASPECT_CLASS_SQL } from 'src/gallery/utils/aspect-class-sql.js';
+import { CLEANUP_MONTH_DAY_INDEX_WHERE, MONTH_DAY_SQL } from 'src/gallery/utils/cleanup-sql.js';
 import { asset_checksum_algorithm_enum, asset_visibility_enum, assets_status_enum } from 'src/schema/enums.js';
 import {
   asset_delete_audit,
@@ -83,8 +85,12 @@ import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
 })
 // Gallery-fork: backs the filter panel's taken range (src/utils/asset-filter.ts).
 @Index({ name: 'asset_localDateTime_range_idx', columns: ['localDateTime'] })
-@Index({ columns: ['originalPath', 'libraryId'] })
+@Index({
+  name: 'asset_libraryId_originalPath_idx',
+  columns: ['libraryId', 'originalPath', 'id', 'isOffline', 'isExternal', 'status', 'fileModifiedAt'],
+})
 @Index({ columns: ['id', 'stackId'] })
+@Index({ columns: ['ownerId', 'updateId'] })
 @Index({
   name: 'asset_originalFilename_trigram_idx',
   using: 'gin',
@@ -95,6 +101,22 @@ import { ASSET_CHECKSUM_CONSTRAINT } from 'src/utils/database.js';
   columns: ['id'],
   where: `visibility = 'timeline' AND "deletedAt" IS NULL`,
 })
+// gallery-fork: Library Cleanup calendar/rewind — see specs/2026-09-23-library-cleanup-design.md
+// The trailing "localDateTime" key lets the calendar count run as an index-only scan that reads the
+// stored month-day value instead of evaluating the expression per row (p95 279 ms -> 25 ms at 500k assets).
+@Index({
+  name: 'asset_localMonthDay_idx',
+  expression: `"ownerId", ${MONTH_DAY_SQL}, "localDateTime"`,
+  where: CLEANUP_MONTH_DAY_INDEX_WHERE,
+})
+// gallery-fork: Library Cleanup keyset paging (bursts windows, screenshots, blurry). Same partial condition
+// as asset_localMonthDay_idx, so only Cleanup queries (which repeat it as literals) can use it.
+@Index({
+  name: 'asset_cleanup_localDateTime_idx',
+  columns: ['ownerId', 'localDateTime', 'id'],
+  where: CLEANUP_MONTH_DAY_INDEX_WHERE,
+})
+@Index({ name: 'asset_aspectClass_idx', expression: ASPECT_CLASS_SQL })
 // For all assets, each originalpath must be unique per user and library
 export class AssetTable {
   @PrimaryGeneratedColumn()

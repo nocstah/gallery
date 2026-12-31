@@ -27,6 +27,23 @@ final Map<String, Map<String, Object?>> openApiPatches = {
     'cast': CastResponse(gCastEnabled: false).toJson(),
     'albums': {'defaultAssetOrder': 'desc'},
     'recentlyAdded': RecentlyAddedResponse(sidebarWeb: false).toJson(),
+    'appriseNotifications': AppriseNotificationsResponse(
+      enabled: false,
+      albumInvite: true,
+      albumUpdate: true,
+      urls: const [],
+      useServerConfig: false,
+      tag: '',
+    ).toJson(),
+  },
+  'PublicConfigDto': {
+    'map': PublicConfigMapDto(
+      enabled: true,
+      lightStyle: 'https://tiles.immich.cloud/v1/style/light.json',
+      darkStyle: 'https://tiles.immich.cloud/v1/style/dark.json',
+    ).toJson(),
+    'ffmpeg': PublicConfigFFmpegDto(realtime: PublicConfigFFmpegRealtimeDto(enabled: false)).toJson(),
+    'passkey': {'enabled': false},
   },
   'ServerConfigDto': {
     'mapLightStyleUrl': 'https://tiles.openfreemap.org/styles/positron',
@@ -35,21 +52,50 @@ final Map<String, Map<String, Object?>> openApiPatches = {
   },
   'UserResponseDto': {'profileChangedAt': _now},
   'AssetResponseDto': {'visibility': 'timeline', 'createdAt': _now, 'isEdited': false},
+  'AlbumResponseDto': {'isPinned': false},
   'UserAdminResponseDto': {'profileChangedAt': _now, 'clusterGroupId': ''},
   'LoginResponseDto': {'isOnboarded': false},
   'SyncUserV1': {'profileChangedAt': _now, 'hasProfileImage': false},
   'SyncAssetV1': {'isEdited': false},
+  'SyncAlbumV3': {'isPinned': false},
   'ServerFeaturesDto': {
     'ocr': false,
     'realtimeTranscoding': false,
     'peopleStatistics': false,
     'smartSearchHasCutoff': false,
+    's3Storage': false,
+  },
+  // A raw map rather than the generated DTO: `enabled` is nullable there, and these are the
+  // server-side defaults an older server would have behaved as (backups stay on local disk).
+  'AdminConfigDatabaseBackupDto': {
+    's3': const {'enabled': false},
   },
   'SearchAssetResponseDto': {'nextCursor': null},
   'MemoriesResponse': {'duration': 5, 'sidebarWeb': false, 'types': const <String, bool>{}},
   'PeopleResponse': {'updateStrategy': 'everyone'},
   'PersonResponseDto': {'otherPeople': const [], 'sharedBy': const [], 'sharedWith': const []},
+  'ServerVersionResponseDto': {'featureLevel': 0},
   'WorkflowResponseDto': {'logging': false},
+  'AdminConfigDto': {
+    'passkey': {'enabled': false, 'domain': null, 'additionalDomains': const []},
+    'upload': {'maxSize': null, 'minSize': 1, 'maxAppendSize': null, 'minAppendSize': null, 'maxAge': 259200},
+  },
+  'AdminConfigGeneratedImageDto': {'effort': 'medium'},
+  'AdminConfigGeneratedFullsizeImageDto': {'effort': 'medium'},
+  'AdminConfigNotificationsDto': {
+    'apprise': {'enabled': false, 'url': '', 'configId': '', 'username': '', 'password': '', 'timeout': 20},
+  },
+  'AdminConfigNightlyTasksDto': {'removeStaleUploads': true},
+  'UserConfigDto': {
+    'notifications': UserConfigNotificationsDto(
+      smtp: UserConfigSmtpDto(enabled: false),
+      apprise: UserConfigAppriseDto(enabled: false),
+    ).toJson(),
+    'passkey': {'enabled': false},
+  },
+  'UserConfigNotificationsDto': {
+    'apprise': {'enabled': false},
+  },
 };
 
 // ignore: unused-code

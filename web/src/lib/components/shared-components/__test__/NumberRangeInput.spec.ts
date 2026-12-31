@@ -1,11 +1,11 @@
+import NumberRangeInput from '#lib/components/shared-components/NumberRangeInput.svelte';
 import { render, type RenderResult } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import type { Mock } from 'vitest';
-import NumberRangeInput from '$lib/components/shared-components/NumberRangeInput.svelte';
 
 describe('NumberRangeInput component', () => {
   const user = userEvent.setup();
-  let sut: RenderResult<NumberRangeInput>;
+  let sut: RenderResult<typeof NumberRangeInput>;
   let input: HTMLInputElement;
   let onInput: Mock;
   let onKeyDown: Mock;

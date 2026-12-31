@@ -1,16 +1,18 @@
 <script lang="ts">
-  import SettingButtonsRow from '$lib/components/shared-components/settings/SystemConfigButtonRow.svelte';
-  import SettingInputField from '$lib/components/shared-components/settings/SettingInputField.svelte';
-  import { SettingInputFieldType } from '$lib/constants';
-  import { featureFlagsManager } from '$lib/managers/feature-flags-manager.svelte';
-  import { systemConfigManager } from '$lib/managers/system-config-manager.svelte';
+  import SettingInputField from '#lib/components/shared-components/settings/SettingInputField.svelte';
+  import SystemConfigButtonRow from '#lib/components/shared-components/settings/SystemConfigButtonRow.svelte';
+  import { SettingInputFieldType } from '#lib/constants.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getAdminConfigQuery } from '#lib/queries/config-admin.query.ts';
   import { QueueName, type AdminConfigJobDto } from '@immich/sdk';
+  import { cloneDeep } from 'lodash-es';
   import { t } from 'svelte-i18n';
   import { fade } from 'svelte/transition';
 
-  const disabled = $derived(featureFlagsManager.value.configFile);
-  const config = $derived(systemConfigManager.value);
-  let configToEdit = $state(systemConfigManager.cloneValue());
+  const query = createPreloadedQuery(getAdminConfigQuery);
+  const config = $derived(query.data);
+
+  let configToEdit = $state(cloneDeep(config));
 
   const queueNames = [
     QueueName.ThumbnailGeneration,
@@ -28,6 +30,9 @@
     QueueName.PetDetection,
     QueueName.PetRecognition,
     QueueName.Classification,
+    QueueName.QualityAnalysis,
+    QueueName.SpatialScene,
+    QueueName.PersonCover,
   ];
 
   function isSystemConfigJobDto(jobName: string): jobName is keyof AdminConfigJobDto {
@@ -59,6 +64,9 @@
     [QueueName.IntegrityCheck]: $t('integrity_checks'),
     [QueueName.StorageBackendMigration]: 'Storage Backend Migration',
     [QueueName.Classification]: 'Auto-Classification',
+    [QueueName.QualityAnalysis]: $t('admin.quality_analysis_job'),
+    [QueueName.SpatialScene]: $t('admin.machine_learning_spatial_scene'),
+    [QueueName.PersonCover]: $t('admin.person_cover_job'),
   });
 </script>
 
@@ -70,9 +78,9 @@
           {#if isSystemConfigJobDto(queueName)}
             <SettingInputField
               inputType={SettingInputFieldType.NUMBER}
-              {disabled}
               label={$t('admin.job_concurrency', { values: { job: queueTitles[queueName] } })}
               description=""
+              key="job.{queueName}.concurrency"
               bind:value={configToEdit.job[queueName].concurrency}
               required={true}
               isEdited={configToEdit.job[queueName].concurrency !== config.job[queueName].concurrency}
@@ -91,7 +99,7 @@
       {/each}
 
       <div class="ms-4">
-        <SettingButtonsRow bind:configToEdit keys={['job']} {disabled} />
+        <SystemConfigButtonRow bind:configToEdit keys={['job']} />
       </div>
     </form>
   </div>

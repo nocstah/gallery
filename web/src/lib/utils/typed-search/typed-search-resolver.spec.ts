@@ -1,9 +1,9 @@
 import {
   AssetTypeEnum,
+  SearchSuggestionType,
   getFilterSuggestions,
   getSearchSuggestions,
   searchPerson,
-  SearchSuggestionType,
 } from '@immich/sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseTypedSearch } from './typed-search-parser';
@@ -79,6 +79,18 @@ describe('resolveTypedSearchFilters', () => {
       expect(result.filters.personIds).toEqual(['person:person-1']);
       expect(result.filters.personIds).not.toContain('identity-group-1');
       expect(result.personNames.get('person:person-1')).toBe('Anna');
+    }
+  });
+
+  it('resolves a person the server matched without diacritics', async () => {
+    vi.mocked(searchPerson).mockResolvedValue([{ id: 'person-1', name: 'Róza' } as never]);
+
+    const result = await resolveTypedSearchFilters(parseTypedSearch('person:roza'), {});
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.filters.personIds).toEqual(['person:person-1']);
+      expect(result.personNames.get('person:person-1')).toBe('Róza');
     }
   });
 

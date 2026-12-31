@@ -1,37 +1,35 @@
 <script lang="ts">
-  import { afterNavigate, beforeNavigate, invalidateAll } from '$app/navigation';
-  import { isAssetViewerRoute } from '$lib/utils/navigation';
-  import ActionMenuItem from '$lib/components/ActionMenuItem.svelte';
-  import OnEvents from '$lib/components/OnEvents.svelte';
-  import UserPageLayout, { headerId } from '$lib/components/layouts/UserPageLayout.svelte';
-  import ButtonContextMenu from '$lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
-  import ExplorerList from '$lib/components/omarchy/ExplorerList.svelte';
-  import GalleryViewer from '$lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
-  import ExplorerTree from '$lib/components/sidebar/explorer-tree.svelte';
-  import Sidebar from '$lib/components/sidebar/Sidebar.svelte';
-  import ArchiveAction from '$lib/components/timeline/actions/ArchiveAction.svelte';
-  import ChangeDate from '$lib/components/timeline/actions/ChangeDateAction.svelte';
-  import ChangeDescription from '$lib/components/timeline/actions/ChangeDescriptionAction.svelte';
-  import ChangeLocation from '$lib/components/timeline/actions/ChangeLocationAction.svelte';
-  import DeleteAssets from '$lib/components/timeline/actions/DeleteAssetsAction.svelte';
-  import DownloadAction from '$lib/components/timeline/actions/DownloadAction.svelte';
-  import FavoriteAction from '$lib/components/timeline/actions/FavoriteAction.svelte';
-  import RotateAction from '$lib/components/timeline/actions/RotateAction.svelte';
-  import SetVisibilityAction from '$lib/components/timeline/actions/SetVisibilityAction.svelte';
-  import AssetSelectControlBar from '$lib/components/timeline/AssetSelectControlBar.svelte';
-  import SkipLink from '$lib/elements/SkipLink.svelte';
-  import GalleryPhotoMenu from '$lib/gallery/photo-menu/GalleryPhotoMenu.svelte';
-  import { assetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import type { Viewport } from '$lib/managers/timeline-manager/types';
-  import { Route } from '$lib/route';
-  import { getAssetBulkActions } from '$lib/services/asset.service';
-  import { foldersStore } from '$lib/stores/folders.svelte';
-  import { updateSearchResults } from '$lib/utils/search-result-selection';
-  import { toTimelineAsset } from '$lib/utils/timeline-util';
-  import type { TreeNode } from '$lib/utils/tree-utils';
+  import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
+  import OnEvents from '#lib/components/OnEvents.svelte';
+  import UserPageLayout, { headerId } from '#lib/components/layouts/UserPageLayout.svelte';
+  import ExplorerList from '#lib/components/omarchy/ExplorerList.svelte';
+  import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import GalleryViewer from '#lib/components/shared-components/gallery-viewer/GalleryViewer.svelte';
+  import Sidebar from '#lib/components/sidebar/Sidebar.svelte';
+  import ExplorerTree from '#lib/components/sidebar/explorer-tree.svelte';
+  import AssetSelectControlBar from '#lib/components/timeline/AssetSelectControlBar.svelte';
+  import DeleteAssetsAction from '#lib/components/timeline/actions/DeleteAssetsAction.svelte';
+  import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
+  import RotateAction from '#lib/components/timeline/actions/RotateAction.svelte';
+  import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
+  import SkipLink from '#lib/elements/SkipLink.svelte';
+  import GalleryPhotoMenu from '#lib/gallery/photo-menu/GalleryPhotoMenu.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import type { Viewport } from '#lib/managers/timeline-manager/types.ts';
+  import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
+  import { QueryKeys } from '#lib/queries/query-keys.ts';
+  import { getFolderTreeQuery } from '#lib/queries/view.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { getAssetBulkActions } from '#lib/services/asset.service.ts';
+  import { isAssetViewerRoute } from '#lib/utils/navigation.ts';
+  import { updateSearchResults } from '#lib/utils/search-result-selection.ts';
+  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
+  import type { TreeNode } from '#lib/utils/tree-utils.ts';
   import { ActionButton, CommandPaletteDefaultProvider, IconButton } from '@immich/ui';
   import { mdiArrowLeft, mdiDotsVertical, mdiFolderOpenOutline, mdiFolderOutline, mdiSelectAll } from '@mdi/js';
   import { t } from 'svelte-i18n';
+  import { afterNavigate, beforeNavigate, refreshAll } from '$app/navigation';
   import type { PageData } from './$types';
 
   interface Props {
@@ -39,6 +37,15 @@
   }
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.tree,
+  );
+  const current = $derived(routeData.current);
+
+  const query = createPreloadedQuery(getFolderTreeQuery);
+  const keptRoot = keepRouteData(() => query.data, Boolean);
+  const root = $derived(keptRoot.current);
 
   const viewport: Viewport = $state({ width: 0, height: 0 });
   let folderScrollContainer: HTMLElement | undefined = $state();
@@ -51,25 +58,29 @@
   // top level says how many folders hold photos
   const countFolders = (node: TreeNode): number =>
     node.children.reduce((sum, child) => sum + countFolders(child), node.hasAssets ? 1 : 0);
-  const folderCount = $derived(foldersStore.folders ? countFolders(foldersStore.folders) : 0);
-  const barTitle = $derived(data.tree.path ? data.tree.value : data.meta.title);
+  const folderCount = $derived(countFolders(root));
+  const barTitle = $derived(current.tree.path ? current.tree.value : (current.meta?.title ?? ''));
   const barDescription = $derived(
-    data.tree.path
-      ? data.tree.parents.length > 1
-        ? data.tree.path
+    current.tree.path
+      ? current.tree.parents.length > 1
+        ? current.tree.path
         : undefined
       : $t('folders_count', { values: { count: folderCount } }),
   );
   const foldersIn = (node: TreeNode) =>
     node.size > 0 ? $t('folders_count', { values: { count: node.size } }) : undefined;
 
-  beforeNavigate(({ to }) => {
+  beforeNavigate(({ to, shallow, type }) => {
+    if (shallow && type === 'goto') return;
+
     if (isAssetViewerRoute(to)) {
       savedScrollTop = folderScrollContainer?.scrollTop ?? 0;
     }
   });
 
-  afterNavigate(({ from }) => {
+  afterNavigate(({ from, shallow, type }) => {
+    if (shallow && type === 'goto') return;
+
     assetMultiSelectManager.clear();
 
     if (isAssetViewerRoute(from) && folderScrollContainer) {
@@ -82,10 +93,10 @@
 
   const triggerAssetUpdate = async () => {
     assetMultiSelectManager.clear();
-    if (data.tree.path) {
-      await foldersStore.refreshAssetsByPath(data.tree.path);
+    if (current.tree.path) {
+      await queryClient.invalidateQueries({ queryKey: QueryKeys.folderAssets({ path: current.tree.path }) });
     }
-    await invalidateAll();
+    await refreshAll();
   };
 
   const handleSetVisibility = () => {
@@ -93,24 +104,24 @@
   };
 
   const handleSelectAllAssets = () => {
-    if (!data.pathAssets) {
+    if (!current.pathAssets) {
       return;
     }
 
-    assetMultiSelectManager.selectAssets(data.pathAssets.map((asset) => toTimelineAsset(asset)));
+    assetMultiSelectManager.selectAssets(current.pathAssets.map((asset) => toTimelineAsset(asset)));
   };
 </script>
 
 <UserPageLayout title={barTitle} description={barDescription}>
   {#snippet leading()}
-    {#if data.tree.parent}
+    {#if current.tree.parent}
       <IconButton
         shape="round"
         color="secondary"
         variant="ghost"
         icon={mdiArrowLeft}
         aria-label={$t('to_parent')}
-        href={getLinkForPath(data.tree.parent.path)}
+        href={getLinkForPath(current.tree.parent.path)}
       />
     {/if}
   {/snippet}
@@ -120,8 +131,8 @@
       <SkipLink target={`#${headerId}`} text={$t('skip_to_folders')} breakpoint="md" />
       <!-- Local Omarchy layer: the tree reads like the albums' tree (sidebar/explorer-tree.svelte) -->
       <ExplorerTree
-        tree={foldersStore.folders!}
-        active={data.tree.path}
+        tree={root}
+        active={current.tree.path}
         getLink={getLinkForPath}
         title={$t('folders')}
         icon={{ icon: mdiFolderOutline, flipped: true }}
@@ -131,13 +142,18 @@
     </Sidebar>
   {/snippet}
 
-  <OnEvents onAssetsDelete={invalidateAll} />
+  <OnEvents
+    onAssetsDelete={triggerAssetUpdate}
+    onAssetsArchive={triggerAssetUpdate}
+    onAssetsUnarchive={triggerAssetUpdate}
+    onAssetsUpdate={triggerAssetUpdate}
+  />
 
   <!-- Local Omarchy layer: the level's folders as a calm list on the gutter (omarchy/ExplorerList.svelte), where upstream
        drew a breadcrumb slab and a grid of 64px icons; the bar carries the way up; the folder's own photos follow -->
   <section class="h-full immich-scrollbar overflow-auto" bind:this={folderScrollContainer}>
     <ExplorerList
-      node={data.tree}
+      node={current.tree}
       getLink={getLinkForPath}
       icon={mdiFolderOutline}
       count={foldersIn}
@@ -145,15 +161,15 @@
     />
 
     <!-- Assets -->
-    {#if data.pathAssets && data.pathAssets.length > 0}
+    {#if current.pathAssets && current.pathAssets.length > 0}
       <div
         bind:clientHeight={viewport.height}
         bind:clientWidth={viewport.width}
         class="ws-folder-photos"
-        class:mt-6={data.tree.size > 0}
+        class:mt-6={current.tree.size > 0}
       >
         <GalleryViewer
-          assets={data.pathAssets}
+          assets={current.pathAssets}
           assetInteraction={assetMultiSelectManager}
           {viewport}
           showAssetName={true}
@@ -170,10 +186,10 @@
      (gallery/photo-menu) -->
 <GalleryPhotoMenu
   page="folders"
-  assets={data.pathAssets ?? []}
+  assets={current.pathAssets ?? []}
   reveal
   onFavorite={(ids, isFavorite) =>
-    updateSearchResults(data.pathAssets ?? [], ids, (asset) => (asset.isFavorite = isFavorite))}
+    updateSearchResults(current.pathAssets ?? [], ids, (asset) => (asset.isFavorite = isFavorite))}
   onArchive={triggerAssetUpdate}
   onVisibilitySet={handleSetVisibility}
   onAssetDelete={triggerAssetUpdate}
@@ -183,7 +199,7 @@
 {#if assetMultiSelectManager.selectionActive}
   <div class="fixed inset-s-0 top-0 w-full">
     <AssetSelectControlBar>
-      {@const Actions = getAssetBulkActions($t)}
+      {const Actions = $derived(getAssetBulkActions($t))}
       <CommandPaletteDefaultProvider name={$t('assets')} actions={Object.values(Actions)} />
       <ActionButton action={Actions.CreateSharedLink} />
       <IconButton
@@ -195,33 +211,23 @@
         onclick={handleSelectAllAssets}
       />
       <!-- Local Omarchy layer: Add to album by its name, the ink primary, as on Photos -->
-      <span class="ws-primary-action ws-select-labelled contents"
-        ><ActionButton action={Actions.AddToAlbum} type="button" /></span
-      >
-      <FavoriteAction
-        removeFavorite={assetMultiSelectManager.isAllFavorite}
-        onFavorite={function handleFavoriteUpdate(ids, isFavorite) {
-          if (data.pathAssets && data.pathAssets.length > 0) {
-            for (const id of ids) {
-              const asset = data.pathAssets.find((asset) => asset.id === id);
-              if (asset) {
-                asset.isFavorite = isFavorite;
-              }
-            }
-          }
-        }}
-      />
+      <span class="ws-primary-action ws-select-labelled contents">
+        <ActionButton action={Actions.AddToAlbum} type="button" />
+      </span>
+      <ActionButton action={Actions.Favorite} />
+      <ActionButton action={Actions.Unfavorite} />
 
       <ButtonContextMenu icon={mdiDotsVertical} title={$t('menu')}>
         <DownloadAction menuItem />
         <RotateAction />
-        <ChangeDate menuItem />
-        <ChangeDescription menuItem />
-        <ChangeLocation menuItem />
-        <ArchiveAction menuItem unarchive={assetMultiSelectManager.isAllArchived} onArchive={triggerAssetUpdate} />
+        <ActionMenuItem action={Actions.ChangeDate} />
+        <ActionMenuItem action={Actions.ChangeDescription} />
+        <ActionMenuItem action={Actions.ChangeLocation} />
+        <ActionMenuItem action={Actions.Archive} />
+        <ActionMenuItem action={Actions.Unarchive} />
         <SetVisibilityAction menuItem onVisibilitySet={handleSetVisibility} />
         <ActionMenuItem action={Actions.Tag} />
-        <DeleteAssets menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
+        <DeleteAssetsAction menuItem onAssetDelete={triggerAssetUpdate} onUndoDelete={triggerAssetUpdate} />
         <hr />
 
         <ActionMenuItem action={Actions.RegenerateThumbnailJob} />

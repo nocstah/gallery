@@ -1,37 +1,37 @@
 <script lang="ts">
-  import ActionMenuItem from '$lib/components/ActionMenuItem.svelte';
-  import type { OnAction, PreAction } from '$lib/components/asset-viewer/actions/action';
-  import ArchiveAction from '$lib/components/asset-viewer/actions/ArchiveAction.svelte';
-  import DeleteAction from '$lib/components/asset-viewer/actions/DeleteAction.svelte';
-  import RestoreAction from '$lib/components/asset-viewer/actions/RestoreAction.svelte';
-  import SaveFrameAction from '$lib/components/asset-viewer/actions/SaveFrameAction.svelte';
-  import SetVisibilityAction from '$lib/components/asset-viewer/actions/SetVisibilityAction.svelte';
-  import SpecialAlbumAction from '$lib/components/asset-viewer/actions/SpecialAlbumAction.svelte';
-  import { offeredSpecialAlbums } from '$lib/managers/special-albums.svelte';
-  import { removeObjects } from '$lib/components/curator/remove-objects.svelte';
-  import { adjustPhoto } from '$lib/components/curator/adjust-photo.svelte';
-  import { liveEffects } from '$lib/components/curator/live-effects.svelte';
-  import { lookUp } from '$lib/components/curator/look-up.svelte';
-  import { shareVideos } from '$lib/managers/share-video-manager.svelte';
-  import { canShareVideo } from '$lib/utils/share-video';
-  import { copySubject } from '$lib/utils/copy-subject';
-  import LoadingDots from '$lib/components/LoadingDots.svelte';
-  import ButtonContextMenu from '$lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { languageManager } from '$lib/managers/language-manager.svelte';
-  import { viewerTaken } from '$lib/components/asset-viewer/viewer-taken';
-  import { getAlbumAssetActions } from '$lib/services/album.service';
-  import { getGlobalActions } from '$lib/services/app.service';
-  import { getAssetActions } from '$lib/services/asset.service';
-  import { getPersonAssetActions } from '$lib/services/person.service';
-  import { getStackActions } from '$lib/services/stack.service';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import { locale } from '$lib/stores/preferences.store';
-  import { getSharedLink, isEnabled, withoutIcons } from '$lib/utils';
-  import type { OnUndoDelete } from '$lib/utils/actions';
-  import { canEditAsset } from '$lib/utils/asset-editability';
-  import { toTimelineAsset } from '$lib/utils/timeline-util';
+  import ActionMenuItem from '#lib/components/ActionMenuItem.svelte';
+  import LoadingDots from '#lib/components/LoadingDots.svelte';
+  import SaveFrameAction from '#lib/components/asset-viewer/actions/SaveFrameAction.svelte';
+  import SpecialAlbumAction from '#lib/components/asset-viewer/actions/SpecialAlbumAction.svelte';
+  import { viewerTaken } from '#lib/components/asset-viewer/viewer-taken.ts';
+  import { adjustPhoto } from '#lib/components/curator/adjust-photo.svelte.ts';
+  import { liveEffects } from '#lib/components/curator/live-effects.svelte.ts';
+  import { lookUp } from '#lib/components/curator/look-up.svelte.ts';
+  import { removeObjects } from '#lib/components/curator/remove-objects.svelte.ts';
+  import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import VillaViewerMoveAction from '#lib/gallery/VillaViewerMoveAction.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
+  import { getSpatialSceneActions } from '#lib/gallery/spatial/spatial-scene.svelte.ts';
+  import { viewerAlbumId } from '#lib/gallery/stack/album-stack-strip.ts';
+  import { getViewerSpace } from '#lib/gallery/viewer-space.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { languageManager } from '#lib/managers/language-manager.svelte.ts';
+  import { shareVideos } from '#lib/managers/share-video-manager.svelte.ts';
+  import { offeredSpecialAlbums, villaManager } from '#lib/managers/special-albums.svelte.ts';
+  import { createPreloadedQuery } from '#lib/queries/client.ts';
+  import { getPublicConfigQuery } from '#lib/queries/config-public.query.ts';
+  import { getAlbumAssetActions } from '#lib/services/album.service.ts';
+  import { getGlobalActions } from '#lib/services/app.service.ts';
+  import { getAssetActions } from '#lib/services/asset.service.ts';
+  import { getPersonAssetActions } from '#lib/services/person.service.ts';
+  import { getStackActions } from '#lib/services/stack.service.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { locale } from '#lib/stores/preferences.store.ts';
+  import { getSharedLink, isEnabled, withoutIcons } from '#lib/utils.ts';
+  import { canEditAsset } from '#lib/utils/asset-editability.ts';
+  import { copySubject } from '#lib/utils/copy-subject.ts';
+  import { canShareVideo } from '#lib/utils/share-video.ts';
   import {
     AssetTypeEnum,
     AssetVisibility,
@@ -57,23 +57,17 @@
   } from '@mdi/js';
   import { t } from 'svelte-i18n';
 
+  const query = createPreloadedQuery(getPublicConfigQuery);
+  const publicConfig = $derived(query.data);
+
   interface Props {
     asset: AssetResponseDto;
     album?: AlbumResponseDto;
     person?: PersonResponseDto | null;
     stack?: StackResponseDto;
-    preAction: PreAction;
-    onAction: OnAction;
-    onUndoDelete?: OnUndoDelete;
     onClose?: () => void;
     isPlayingOriginalVideo: boolean;
     setPlayOriginalVideo: (value: boolean) => void;
-    /**
-     * Present on shared-space surfaces (direct space, space album, space person). Gates and
-     * narrows the add-to-album action for assets the caller does not own — see
-     * `getAssetActions` (#889).
-     */
-    space?: { id: string; canWrite: boolean };
   }
 
   let {
@@ -81,15 +75,12 @@
     album,
     person = null,
     stack,
-    preAction,
-    onAction,
-    onUndoDelete = undefined,
     onClose,
     isPlayingOriginalVideo = false,
     setPlayOriginalVideo,
-    space,
   }: Props = $props();
 
+  const { space } = $derived.by(getViewerSpace());
   const isOwner = $derived(authManager.authenticated && asset.ownerId === authManager.user.id);
   const isLocked = $derived(asset.visibility === AssetVisibility.Locked);
   // #734: a space Owner/Editor may edit a member's asset. Server-authoritative via `asset.canEdit`
@@ -116,9 +107,11 @@
   });
 
   const Actions = $derived(
-    getAssetActions($t, { ...asset, stackPrimaryAssetId: stack?.primaryAssetId }, { space, album }),
+    getAssetActions($t, { ...asset, stackPrimaryAssetId: stack?.primaryAssetId }, album, { space }),
   );
-  const StackActions = $derived(getStackActions($t, stack, asset));
+  const AlbumActions = $derived(album ? getAlbumAssetActions($t, album, asset) : undefined);
+  const StackActions = $derived(getStackActions($t, stack, asset, !!viewerAlbumId(album)));
+  const SpatialActions = $derived(getSpatialSceneActions($t, asset));
   const sharedLink = getSharedLink();
 
   // Local Omarchy layer: Curator's object-removal brush, for the owner's own photos when Curator offers it
@@ -136,6 +129,11 @@
   });
   // Local Omarchy layer: each asks Curator only for Curator's owner, and each tool's `available` keeps it to that account
   // (utils/curator's curatorIsMine), so a family member's own photos offer none of Curator's tools
+  $effect(() => {
+    if (album && !sharedLink && authManager.authenticated) {
+      void albumPins.load(album.id);
+    }
+  });
   $effect(() => {
     if (isOwner && !sharedLink) {
       removeObjects.check();
@@ -213,10 +211,15 @@
   const adjustInBar = $derived(isEnabled(Adjust));
   const PhoneEdit = $derived(adjustInBar ? Adjust : Actions.Edit);
   const hasBottomBar = $derived(
-    isOwner ||
-      [Actions.Share, Actions.Favorite, Actions.Unfavorite, Actions.Info, PhoneEdit].some((action) =>
-        isEnabled(action),
-      ),
+    [
+      Actions.Share,
+      Actions.Favorite,
+      Actions.Unfavorite,
+      Actions.Info,
+      PhoneEdit,
+      Actions.Trash,
+      Actions.PermanentlyDelete,
+    ].some((action) => isEnabled(action)),
   );
   const taken = $derived(phone ? viewerTaken(asset, $locale) : undefined);
 </script>
@@ -256,10 +259,7 @@
   <ActionMenuItem action={ForTelegram} />
   <ActionMenuItem action={Actions.RotateLeft} />
   <ActionMenuItem action={Actions.Rotate180} />
-
-  {#if !isLocked && asset.isTrashed}
-    <RestoreAction {asset} {onAction} />
-  {/if}
+  <ActionMenuItem action={Actions.Restore} />
 
   <ActionMenuItem action={Actions.AddToAlbum} />
   <ActionMenuItem action={Actions.RemoveFromAlbum} />
@@ -270,34 +270,33 @@
   <ActionMenuItem action={StackActions.SetPrimaryAsset} />
   <ActionMenuItem action={StackActions.RemoveAsset} />
 
-  {#if album}
-    {@const { SetCover } = getAlbumAssetActions($t, album, asset)}
-    <ActionMenuItem action={SetCover} />
+  {#if AlbumActions}
+    <ActionMenuItem action={AlbumActions.PinToTop} hint />
+    <ActionMenuItem action={AlbumActions.SetCover} />
   {/if}
   {#if person}
-    {@const { SetFeaturedPhoto } = getPersonAssetActions($t, person, asset)}
+    {const { SetFeaturedPhoto } = $derived(getPersonAssetActions($t, person, asset))}
     <ActionMenuItem action={SetFeaturedPhoto} />
   {/if}
 
   <ActionMenuItem action={Actions.SetProfilePicture} />
-
-  {#if isOwner && !isLocked}
-    <ArchiveAction {asset} {onAction} {preAction} />
+  <ActionMenuItem action={Actions.Archive} />
+  <ActionMenuItem action={Actions.Unarchive} />
+  {#if isOwner && !isLocked && !asset.isTrashed}
     <!-- Local Omarchy layer: into a special album (To do B, Villa V), or out of it again -->
-    {#if !asset.isTrashed}
-      {#each offeredSpecialAlbums() as special (special.key)}
-        <SpecialAlbumAction {special} {asset} {album} {onAction} {preAction} />
-      {/each}
+    {#each offeredSpecialAlbums() as special (special.key)}
+      <SpecialAlbumAction {special} {asset} {album} />
+    {/each}
+    {#if villaManager.offered}
+      <VillaViewerMoveAction {asset} {album} />
     {/if}
   {/if}
   <ActionMenuItem action={Actions.ViewInTimeline} />
   <ActionMenuItem action={Actions.ViewSimilar} />
+  <ActionMenuItem action={Actions.Lock} />
+  <ActionMenuItem action={Actions.Unlock} />
 
-  {#if !asset.isTrashed && isOwner}
-    <SetVisibilityAction asset={toTimelineAsset(asset)} {onAction} {preAction} />
-  {/if}
-
-  <ActionMenuItem action={PlayOriginalVideo} />
+  <ActionMenuItem action={PlayOriginalVideo} disabled={publicConfig.ffmpeg.realtime.enabled} />
 
   {#if isEditable}
     <hr />
@@ -305,6 +304,10 @@
     <ActionMenuItem action={Actions.RefreshMetadataJob} />
     <ActionMenuItem action={Actions.RegenerateThumbnailJob} />
     <ActionMenuItem action={Actions.TranscodeVideoJob} />
+    <ActionMenuItem action={SpatialActions.RefreshDepthMap} />
+    <ActionMenuItem action={SpatialActions.OfferSpatialScene} />
+    <ActionMenuItem action={SpatialActions.StopOfferingSpatialScene} />
+    <ActionMenuItem action={SpatialActions.UseAutomaticSpatialScene} />
   {/if}
 {/snippet}
 
@@ -314,6 +317,7 @@
     Close,
     Cast,
     ...Object.values(Actions),
+    ...(AlbumActions ? [AlbumActions.PinToTop] : []),
     Adjust,
     RemoveObjects,
     LiveEffects,
@@ -327,7 +331,7 @@
     class="ws-viewer-bar ws-viewer-phone flex h-16 place-items-center justify-between gap-2"
     data-testid="asset-viewer-phone-bar"
   >
-    <div class="dark flex min-w-0 items-center">
+    <div class="dark pointer-events-auto flex min-w-0 items-center">
       <ActionButton action={Close} />
       {#if taken}
         <p class="ws-viewer-taken" data-testid="asset-viewer-taken">
@@ -337,13 +341,18 @@
       {/if}
     </div>
 
-    <div class="dark -m-1 flex shrink-0 items-center gap-2 p-1 *:shrink-0" data-testid="asset-viewer-navbar-actions">
+    <div
+      class="dark pointer-events-auto -m-1 flex shrink-0 items-center gap-2 p-1 *:shrink-0"
+      data-testid="asset-viewer-navbar-actions"
+    >
       {@render status()}
       <ActionButton action={Actions.Offline} />
       {#if sharedLink}
         <!-- a shared link has no ⋮ (its viewer is no one's to organise): its own two keep their icons -->
         <ActionButton action={Actions.PlayMotionPhoto} />
         <ActionButton action={Actions.StopMotionPhoto} />
+        <ActionButton action={SpatialActions.ShowSpatialScene} />
+        <ActionButton action={SpatialActions.HideSpatialScene} />
         <ActionButton action={Actions.SharedLinkDownload} />
       {:else}
         <ButtonContextMenu
@@ -356,6 +365,8 @@
           <!-- first what the desktop's bar holds beyond the bottom bar (its download is the ⋮'s own), then the ⋮ -->
           <ActionMenuItem action={Actions.PlayMotionPhoto} />
           <ActionMenuItem action={Actions.StopMotionPhoto} />
+          <ActionMenuItem action={SpatialActions.ShowSpatialScene} />
+          <ActionMenuItem action={SpatialActions.HideSpatialScene} />
           {#if adjustInBar}
             <ActionMenuItem action={Actions.Edit} />
           {/if}
@@ -371,28 +382,32 @@
     </div>
 
     {#if hasBottomBar}
-      <div class="ws-viewer-bottom dark" role="group" aria-label={$t('actions')} data-testid="asset-viewer-bottom-bar">
+      <div
+        class="ws-viewer-bottom dark pointer-events-auto"
+        role="group"
+        aria-label={$t('actions')}
+        data-testid="asset-viewer-bottom-bar"
+      >
         <ActionButton action={Actions.Share} />
         <ActionButton action={Actions.Favorite} />
         <ActionButton action={Actions.Unfavorite} />
         <ActionButton action={Actions.Info} />
         <ActionButton action={PhoneEdit} />
-        {#if isOwner}
-          <DeleteAction {asset} {onAction} {preAction} {onUndoDelete} />
-        {/if}
+        <ActionButton action={Actions.Trash} />
+        <ActionButton action={Actions.PermanentlyDelete} />
       </div>
     {/if}
   </div>
 {:else}
   <div
-    class="ws-viewer-bar flex h-16 place-items-center justify-between bg-linear-to-b from-black/40 px-3 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200"
+    class="ws-viewer-bar relative isolate flex h-16 place-items-center justify-between px-3 drop-shadow-[0_0_1px_rgba(0,0,0,0.4)] transition-transform duration-200"
   >
-    <div class="dark">
+    <div class="dark pointer-events-auto">
       <ActionButton action={Close} />
     </div>
 
     <div
-      class="dark -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
+      class="dark pointer-events-auto -m-1 flex items-center gap-2 overflow-x-auto p-1 *:shrink-0"
       data-testid="asset-viewer-navbar-actions"
     >
       {@render status()}
@@ -403,6 +418,8 @@
       <div class="ws-viewer-group">
         <ActionButton action={Actions.PlayMotionPhoto} />
         <ActionButton action={Actions.StopMotionPhoto} />
+        <ActionButton action={SpatialActions.ShowSpatialScene} />
+        <ActionButton action={SpatialActions.HideSpatialScene} />
         <ActionButton action={Actions.Info} />
         <ActionButton action={Actions.Favorite} />
         <ActionButton action={Actions.Unfavorite} />
@@ -422,9 +439,8 @@
         <SaveFrameAction {asset} {album} />
       </div>
       <div class="ws-viewer-group">
-        {#if isOwner}
-          <DeleteAction {asset} {onAction} {preAction} {onUndoDelete} />
-        {/if}
+        <ActionButton action={Actions.Trash} />
+        <ActionButton action={Actions.PermanentlyDelete} />
 
         {#if !sharedLink}
           <ButtonContextMenu

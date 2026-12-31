@@ -59,6 +59,32 @@ const seedCharacterisationIdentity = async (
   return { person, identity };
 };
 
+// #1417: a library where the alphabetical and photo-count orders disagree across a page of two.
+const seedSortLibrary = async (ctx: ReturnType<typeof setup>['ctx'], sut: FaceIdentityRepository, userId: string) => {
+  await seedCharacterisationIdentity(ctx, sut, { userId, name: 'Anna', assets: 1 });
+  await seedCharacterisationIdentity(ctx, sut, { userId, name: 'Bob', assets: 2 });
+  await seedCharacterisationIdentity(ctx, sut, { userId, name: 'Carl', assets: 2 });
+  await seedCharacterisationIdentity(ctx, sut, { userId, name: 'Zoe', assets: 5 });
+  // Unnamed, with more photos than most named people: still after every named one.
+  await seedCharacterisationIdentity(ctx, sut, { userId, name: '', assets: 4 });
+};
+
+/** The names on each page of two, as `getAccessiblePeople` returns them. */
+const listSortedPages = async (sut: FaceIdentityRepository, userId: string, sortBy?: 'name' | 'photoCount') => {
+  const pages: Array<Array<string | null>> = [];
+  for (let page = 1; page <= 3; page++) {
+    const result = await sut.getAccessiblePeople(userId, {
+      withHidden: false,
+      page,
+      size: 2,
+      minimumFaceCount: 3,
+      sortBy,
+    });
+    pages.push(result.people.map((person) => person.name));
+  }
+  return pages;
+};
+
 // Seeds an owned person of a given type with `assets` timeline photos, for the People-page type
 // filter cases below.
 const seedTypedIdentity = async (
@@ -429,115 +455,6 @@ describe(FaceIdentityRepository.name, () => {
       .executeTakeFirstOrThrow();
     expect(reconciled.identityId).toBe(targetIdentity.id);
     expect(reconciled.type).toBe('person');
-  });
-
-  it('returns no accessible identity match when multiple shared identities are within threshold', async () => {
-    const { ctx, sut } = setup();
-    const { user: member } = await ctx.newUser();
-    const { user: ownerA } = await ctx.newUser();
-    const { user: ownerB } = await ctx.newUser();
-    const embedding = newEmbedding();
-    try {
-      await createAccessibleSpaceIdentity(ctx, sut, {
-        memberUserId: member.id,
-        ownerUserId: ownerA.id,
-        embedding,
-      });
-      await createAccessibleSpaceIdentity(ctx, sut, {
-        memberUserId: member.id,
-        ownerUserId: ownerB.id,
-        embedding,
-      });
-
-      await expect(
-        sut.findClosestAccessibleIdentityForFace({
-          userId: member.id,
-          embedding,
-          maxDistance: 0.5,
-          type: 'person',
-          excludeIdentityId: null,
-        }),
-      ).resolves.toBeUndefined();
-    } finally {
-      await ctx.database.deleteFrom('user').where('id', 'in', [member.id, ownerA.id, ownerB.id]).execute();
-    }
-  });
-
-  it('does not use timeline-disabled spaces for global accessible identity matching', async () => {
-    const { ctx, sut } = setup();
-    const { user: member } = await ctx.newUser();
-    const { user: owner } = await ctx.newUser();
-    const embedding = newEmbedding();
-    try {
-      await createAccessibleSpaceIdentity(ctx, sut, {
-        memberUserId: member.id,
-        ownerUserId: owner.id,
-        showInTimeline: false,
-        embedding,
-      });
-
-      await expect(
-        sut.findClosestAccessibleIdentityForFace({
-          userId: member.id,
-          embedding,
-          maxDistance: 0.5,
-          type: 'person',
-          excludeIdentityId: null,
-        }),
-      ).resolves.toBeUndefined();
-    } finally {
-      await ctx.database.deleteFrom('user').where('id', 'in', [member.id, owner.id]).execute();
-    }
-  });
-
-  it('treats two accessible space profiles on the same identity as one strict upload candidate', async () => {
-    const { ctx, sut } = setup();
-    const { user: member } = await ctx.newUser();
-    const { user: owner } = await ctx.newUser();
-    const embedding = newEmbedding();
-
-    try {
-      const first = await createAccessibleSpaceIdentity(ctx, sut, {
-        memberUserId: member.id,
-        ownerUserId: owner.id,
-        embedding,
-      });
-      const { space: secondSpace } = await ctx.newSharedSpace({ createdById: owner.id, faceRecognitionEnabled: true });
-      await ctx.newSharedSpaceMember({ spaceId: secondSpace.id, userId: owner.id, role: SharedSpaceRole.Owner });
-      await ctx.newSharedSpaceMember({ spaceId: secondSpace.id, userId: member.id, role: SharedSpaceRole.Viewer });
-      const { asset } = await ctx.newAsset({ ownerId: owner.id, visibility: AssetVisibility.Timeline });
-      await ctx.newSharedSpaceAsset({ spaceId: secondSpace.id, assetId: asset.id, addedById: owner.id });
-      const { assetFace } = await ctx.newAssetFace({ assetId: asset.id });
-      await ctx.database.insertInto('face_search').values({ faceId: assetFace.id, embedding }).execute();
-      await sut.linkFace({
-        assetFaceId: assetFace.id,
-        identityId: first.identity.id,
-        source: 'shared-space-evidence',
-      });
-      const secondSpacePerson = await ctx.database
-        .insertInto('shared_space_person')
-        .values({
-          spaceId: secondSpace.id,
-          identityId: first.identity.id,
-          representativeFaceId: assetFace.id,
-          type: 'person',
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-      await linkSpaceFace(ctx, secondSpacePerson.id, assetFace.id);
-
-      await expect(
-        sut.findClosestAccessibleIdentityForFace({
-          userId: member.id,
-          embedding,
-          maxDistance: 0.5,
-          type: 'person',
-          excludeIdentityId: null,
-        }),
-      ).resolves.toEqual(expect.objectContaining({ identityId: first.identity.id }));
-    } finally {
-      await ctx.database.deleteFrom('user').where('id', 'in', [member.id, owner.id]).execute();
-    }
   });
 
   it('reports backfill work for legacy people, unlinked visible faces, and legacy space people', async () => {
@@ -2894,6 +2811,55 @@ describe(FaceIdentityRepository.name, () => {
       } finally {
         await ctx.database.deleteFrom('user').where('id', '=', owner.id).execute();
         await ctx.database.deleteFrom('user').where('id', '=', member.id).execute();
+      }
+    });
+  });
+
+  // #1417: the People page sorts by photo count, and pages of it are fetched one at a time. The
+  // order has to be applied before LIMIT/OFFSET, or page 1 is the first A–Z slice re-sorted.
+  describe('getAccessiblePeople sortBy', () => {
+    it('orders by photo count across pages, named people first, ties by name', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+
+      try {
+        await seedSortLibrary(ctx, sut, user.id);
+
+        expect(await listSortedPages(sut, user.id, 'photoCount')).toEqual([['Zoe', 'Bob'], ['Carl', 'Anna'], ['']]);
+      } finally {
+        await ctx.database.deleteFrom('user').where('id', '=', user.id).execute();
+      }
+    });
+
+    it.each([undefined, 'name' as const])('keeps alphabetical order when sortBy is %s', async (sortBy) => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+
+      try {
+        await seedSortLibrary(ctx, sut, user.id);
+
+        expect(await listSortedPages(sut, user.id, sortBy)).toEqual([['Anna', 'Bob'], ['Carl', 'Zoe'], ['']]);
+      } finally {
+        await ctx.database.deleteFrom('user').where('id', '=', user.id).execute();
+      }
+    });
+
+    it('keeps favorites first when sorting by photo count', async () => {
+      const { ctx, sut } = setup();
+      const { user } = await ctx.newUser();
+
+      try {
+        await seedSortLibrary(ctx, sut, user.id);
+        await ctx.database
+          .updateTable('person')
+          .set({ isFavorite: true })
+          .where('ownerId', '=', user.id)
+          .where('name', '=', 'Anna')
+          .execute();
+
+        expect(await listSortedPages(sut, user.id, 'photoCount')).toEqual([['Anna', 'Zoe'], ['Bob', 'Carl'], ['']]);
+      } finally {
+        await ctx.database.deleteFrom('user').where('id', '=', user.id).execute();
       }
     });
   });
@@ -5839,6 +5805,33 @@ describe('FaceIdentityRepository getAccessiblePeople type filter', () => {
     const ids = result.people.map(({ id }) => id);
     expect(ids).toContain(individual.personGroupId);
     expect(ids).not.toContain(bucket.personGroupId);
+  });
+
+  // A human cluster reclassified as a pet keeps its face_search embeddings and no pet_search row; it
+  // must stay listed rather than read as a species bucket.
+  it('lists a pet whose faces carry a face embedding', async () => {
+    const { sut, ctx } = setup();
+    const { user } = await ctx.newUser();
+    const { person } = await seedTypedIdentity(ctx, sut, {
+      userId: user.id,
+      type: 'pet',
+      name: 'Rex',
+      assets: 3,
+    });
+    const faces = await ctx.database
+      .selectFrom('asset_face')
+      .select('id')
+      .where('personGroupId', '=', person.personGroupId)
+      .execute();
+    await ctx.database
+      .insertInto('face_search')
+      .values(faces.map(({ id }) => ({ faceId: id, embedding: newEmbedding() })))
+      .execute();
+
+    for (const type of [undefined, 'pet']) {
+      const result = await sut.getAccessiblePeople(user.id, { withHidden: false, page: 1, size: 50, type });
+      expect(result.people.map(({ id }) => id)).toContain(person.personGroupId);
+    }
   });
 
   it('keeps the minimumFaceCount gate on the unfiltered view', async () => {

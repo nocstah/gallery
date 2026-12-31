@@ -1,7 +1,7 @@
-import { AssetTypeEnum, getFilterSuggestions, getSearchSuggestions, searchSmartFacets, Type } from '@immich/sdk';
+import { createFilterState } from '#lib/components/filter-panel/filter-panel.ts';
+import { buildRecentlyAddedFilterConfig } from '#lib/utils/recently-added-filter-config.ts';
+import { AssetTypeEnum, Type, getFilterSuggestions, getSearchSuggestions, searchSmartFacets } from '@immich/sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFilterState } from '$lib/components/filter-panel/filter-panel';
-import { buildRecentlyAddedFilterConfig } from '$lib/utils/recently-added-filter-config';
 
 vi.mock('@immich/sdk', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@immich/sdk')>();
@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 
 describe('buildRecentlyAddedFilterConfig', () => {
-  it('exposes all ten filter sections in plan order', () => {
+  it('exposes all eleven filter sections in plan order', () => {
     expect(buildRecentlyAddedFilterConfig().sections).toEqual([
       'timeline',
       'people',
@@ -52,6 +52,7 @@ describe('buildRecentlyAddedFilterConfig', () => {
       'media',
       'favorites',
       'albums',
+      'aspect',
       'text',
     ]);
   });

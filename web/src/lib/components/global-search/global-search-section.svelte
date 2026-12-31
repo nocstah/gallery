@@ -1,8 +1,8 @@
 <script lang="ts" generics="T extends { id?: string; latitude?: number; longitude?: number }">
-  import type { ProviderStatus } from '$lib/managers/global-search-manager.svelte';
+  import type { ProviderStatus } from '#lib/managers/global-search-manager.svelte.ts';
+  import { Command } from 'bits-ui';
   import type { Snippet } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { Command } from 'bits-ui';
   import { fade } from 'svelte/transition';
 
   interface Props {
@@ -53,11 +53,9 @@
               class="mt-1 flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-primary tabular-nums"
               data-testid="see-all-button"
             >
-              <span
-                >{seeAllAlways && seeAllLabel
-                  ? seeAllLabel
-                  : $t('cmdk_see_all', { values: { count: status.total } })}</span
-              >
+              <span>
+                {seeAllAlways && seeAllLabel ? seeAllLabel : $t('cmdk_see_all', { values: { count: status.total } })}
+              </span>
               <span aria-hidden="true">→</span>
             </button>
           {/if}

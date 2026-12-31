@@ -9,6 +9,7 @@ import {
   NotNull,
   OperandValueExpression,
   ReferenceExpression,
+  SafeNullComparisonPlugin,
   SelectQueryBuilder,
   Selectable,
   ShallowDehydrateObject,
@@ -16,19 +17,15 @@ import {
   expressionBuilder,
   sql,
 } from 'kysely';
-import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { PostgresJSDialect } from 'kysely-postgres-js';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { jsonArrayFrom, jsonObjectFrom } from 'kysely/helpers/postgres';
 import { Notice, PostgresError } from 'postgres';
-import type { AudioStreamInfo, VectorExtension, VideoFormat, VideoPacketInfo, VideoStreamInfo } from 'src/types.js';
 import { LockableProperty, Person, columns, lockableProperties } from 'src/database.js';
 import { DummyValue, GenerateSqlQueries } from 'src/decorators.js';
 import { AssetEditActionItem } from 'src/dtos/editing.dto.js';
 import {
-  DEFAULT_SEARCH_ORDER,
   IdsFilter,
   SearchFilterBranch,
-  SearchOrder,
   StringFilter,
   StringPatternFilter,
   isAlbumConfined,
@@ -42,8 +39,17 @@ import {
   ExifOrientation,
   SearchOrderField,
   TimeBucketSize,
+  VectorIndex,
 } from 'src/enum.js';
+import {
+  escapeLikePattern,
+  isStaleAssetForeignKeyConstraint,
+  uniqueTruthyIds,
+  withAnyTagId,
+} from 'src/gallery/utils/database.js';
 import { personSidecarColumns } from 'src/gallery/utils/person-sidecar.js';
+import { isExpectedSearchOptionsProbeTimeout } from 'src/gallery/utils/search-options-probe.js';
+import { inViewerAlbum } from 'src/gallery/utils/viewer-albums.js';
 import {
   AssetSearchBuilderOptions,
   AssetSearchBuilderV3Options,
@@ -51,6 +57,7 @@ import {
 } from 'src/repositories/search.repository.js';
 import { DB } from 'src/schema/index.js';
 import { AssetExifTable } from 'src/schema/tables/asset-exif.table.js';
+import type { AudioStreamInfo, VectorExtension, VideoFormat, VideoPacketInfo, VideoStreamInfo } from 'src/types.js';
 import { favoriteExistsFor } from 'src/utils/favorite.js';
 import { hasAllPeople, hasAnyPeople } from 'src/utils/people-filter.js';
 import { fromChecksum } from 'src/utils/request.js';
@@ -62,6 +69,8 @@ import {
   spaceVisibilityGate,
 } from 'src/utils/shared-space-album-scope.js';
 import { dateTruncUnitForTimeBucketSize } from 'src/utils/timeline-bucket.js';
+
+export * from 'src/gallery/utils/database.js';
 
 export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyConfig => {
   return {
@@ -75,12 +84,17 @@ export const getKyselyConfig = (connection: DatabaseConnectionParams): KyselyCon
         },
       }),
     }),
+    plugins: [new SafeNullComparisonPlugin()],
     log(event) {
       if (event.level !== 'error') {
         return;
       }
 
-      if (isAssetChecksumConstraint(event.error) || isStaleAssetForeignKeyConstraint(event.error)) {
+      if (
+        isAssetChecksumConstraint(event.error) ||
+        isStaleAssetForeignKeyConstraint(event.error) ||
+        isExpectedSearchOptionsProbeTimeout(event.error, event.query.sql)
+      ) {
         return;
       }
 
@@ -99,10 +113,6 @@ const uniqueIds = (ids: string[]) => [...new Set(ids)];
 export const asUuid = (id: string | Expression<string>) => sql<string>`${id}::uuid`;
 
 export const anyUuid = (ids: string[]) => sql<string>`any(${`{${ids}}`}::uuid[])`;
-
-export const uniqueTruthyIds = (ids: string[] = []) => [...new Set(ids.filter(Boolean))];
-
-export const unnest = (array: string[]) => sql<Record<string, string>>`unnest(array[${sql.join(array)}]::text[])`;
 
 export const removeUndefinedKeys = <T extends object>(update: T, template: unknown) => {
   for (const key in update) {
@@ -123,69 +133,9 @@ export const isAssetChecksumConstraint = (error: unknown) =>
 export const isVideoStreamSessionPkConstraint = (error: unknown) =>
   (error as PostgresError)?.constraint_name === VIDEO_STREAM_SESSION_PK_CONSTRAINT;
 
-const STALE_ASSET_FOREIGN_KEY_CONSTRAINTS = new Set(['asset_file_assetId_fkey', 'asset_job_status_assetId_fkey']);
-
-export const isStaleAssetForeignKeyConstraint = (error: unknown) => {
-  const postgresError = error as PostgresError;
-  return (
-    postgresError?.code === '23503' &&
-    postgresError.constraint_name !== undefined &&
-    STALE_ASSET_FOREIGN_KEY_CONSTRAINTS.has(postgresError.constraint_name)
-  );
-};
-
-const DEADLOCK_ERROR_CODE = '40P01';
-
-export const isDeadlockError = (error: unknown) => (error as PostgresError)?.code === DEADLOCK_ERROR_CODE;
-
-/**
- * Retry an operation that Postgres aborted as a deadlock victim (#864).
- *
- * Lock ordering alone cannot prevent every cycle here: deleting an asset makes Postgres lock
- * `shared_space_person` rows itself, to satisfy the `representativeFaceId` ON DELETE SET NULL
- * foreign key, and it takes those locks in face-deletion order. No application-level ordering can
- * join that sequence, so the losing transaction has to be re-driven instead.
- */
-export const retryOnDeadlock = async <T>(
-  operation: () => Promise<T>,
-  options?: { attempts?: number; delayMs?: number },
-): Promise<T> => {
-  // 5, not 3: measured on the library-unmap repro at ~8.7k concurrent asset deletes, a budget of 3
-  // still let one delete exhaust its attempts and lose the deletion.
-  const attempts = options?.attempts ?? 5;
-  const delayMs = options?.delayMs ?? 50;
-
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await operation();
-    } catch (error) {
-      if (attempt >= attempts || !isDeadlockError(error)) {
-        throw error;
-      }
-
-      // Jittered backoff — concurrent victims that retry in lockstep just collide again.
-      await sleep(delayMs * attempt + Math.random() * delayMs);
-    }
-  }
-};
-
 export function withDefaultVisibility<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {
   return qb.where('asset.visibility', 'in', [sql.lit(AssetVisibility.Archive), sql.lit(AssetVisibility.Timeline)]);
 }
-
-/**
- * Escape ILIKE wildcards so user-supplied filter text matches literally — e.g. a filename search for
- * "IMG_2024" must not treat "_" as a single-char wildcard, and "%" must not match everything. Pairs
- * with an `ESCAPE '\'` clause on the ILIKE. Backslash is escaped first so it does not double-escape
- * the wildcard escapes added afterwards. Used by both text-filter paths (the time-bucket queries in
- * asset.repository.ts and searchAssetBuilderLegacy below), which must agree: the map and the timeline
- * read the same filter chips.
- */
-export const escapeLikePattern = (value: string): string =>
-  value
-    .replaceAll('\\', String.raw`\\`)
-    .replaceAll('%', String.raw`\%`)
-    .replaceAll('_', String.raw`\_`);
 
 const selectExifInfo = (eb: AssetExpressionBuilder) =>
   eb.fn
@@ -198,10 +148,15 @@ export function withExif<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {
   return qb.leftJoin('asset_exif', 'asset.id', 'asset_exif.assetId').select(selectExifInfo);
 }
 
+const selectReturnedExifInfo = (eb: ExpressionBuilder<DB, 'asset'>) =>
+  jsonObjectFrom(eb.selectFrom('asset_exif').select(columns.exif).whereRef('asset_exif.assetId', '=', 'asset.id')).as(
+    'exifInfo',
+  );
+
 export function withExifInner<O>(qb: SelectQueryBuilder<DB, 'asset', O>) {
   return qb
     .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-    .select((eb) => eb.fn.toJson(eb.table('asset_exif')).as('exifInfo'))
+    .select(selectReturnedExifInfo)
     .$narrowType<{ exifInfo: NotNull }>();
 }
 
@@ -233,6 +188,7 @@ export function withVideoStream(eb: ExpressionBuilder<DB, 'asset_exif' | 'asset_
         'asset_video.frameCount',
         'asset_exif.fps as frameRate',
         'asset_video.timeBase',
+        'asset_video.timeBaseNum',
         eb
           .case()
           .when('asset_exif.orientation', '=', sql.lit(ExifOrientation.Rotate90CW.toString()))
@@ -252,14 +208,20 @@ export function withVideoStream(eb: ExpressionBuilder<DB, 'asset_exif' | 'asset_
         'asset_video.dvBlSignalCompatibilityId',
       ])
       .where('asset_video.assetId', 'is not', sql.lit(null)),
-  ).$castTo<(VideoStreamInfo & { timeBase: number }) | null>();
+  ).$castTo<(VideoStreamInfo & { timeBase: number; timeBaseNum: number }) | null>();
 }
 
 export function withVideoFormat(eb: ExpressionBuilder<DB, 'asset' | 'asset_video'>) {
   return jsonObjectFrom(
     eb
       .selectFrom(dummy)
-      .select(['asset_video.formatName', 'asset_video.formatLongName', 'asset.duration', 'asset_video.bitrate'])
+      .select([
+        'asset_video.formatName',
+        'asset_video.formatLongName',
+        'asset.duration',
+        'asset_video.bitrate',
+        'asset_video.isFragmented',
+      ])
       .where('asset_video.assetId', 'is not', sql.lit(null)),
   ).$castTo<VideoFormat | null>();
 }
@@ -474,14 +436,17 @@ export function withTagId<O>(qb: SelectQueryBuilder<DB, 'asset', O>, tagId: stri
   );
 }
 
-export function withAnyTagId<O>(qb: SelectQueryBuilder<DB, 'asset', O>, tagIds: string[]) {
+export function withCoordinatesFilter<O>(qb: SelectQueryBuilder<DB, 'asset', O>, hasCoordinates: boolean) {
   return qb.where((eb) =>
     eb.exists(
       eb
-        .selectFrom('tag_closure')
-        .innerJoin('tag_asset', 'tag_asset.tagId', 'tag_closure.id_descendant')
-        .whereRef('tag_asset.assetId', '=', 'asset.id')
-        .where('tag_closure.id_ancestor', '=', anyUuid(tagIds)),
+        .selectFrom('asset_exif')
+        .whereRef('asset_exif.assetId', '=', 'asset.id')
+        .where((eb) =>
+          hasCoordinates
+            ? eb.and([eb('asset_exif.latitude', 'is not', null), eb('asset_exif.longitude', 'is not', null)])
+            : eb.or([eb('asset_exif.latitude', 'is', null), eb('asset_exif.longitude', 'is', null)]),
+        ),
     ),
   );
 }
@@ -535,7 +500,8 @@ export function withEdits(eb: ExpressionBuilder<DB, 'asset'>): AliasedEditAction
     eb
       .selectFrom('asset_edit')
       .select(['asset_edit.action', 'asset_edit.parameters'])
-      .whereRef('asset_edit.assetId', '=', 'asset.id'),
+      .whereRef('asset_edit.assetId', '=', 'asset.id')
+      .orderBy('asset_edit.sequence', 'asc'),
   ).as('edits') as AliasedEditActions;
 }
 
@@ -550,10 +516,10 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
   // Deliberately NOT merged into the options.userIds clauses elsewhere in this chain, which are the
   // owner SCOPING predicate — merging a contributor filter into userIds would widen the result set
   // instead of narrowing it.
-  return (
-    kysely
-      .withPlugin(joinDeduplicationPlugin)
-      .selectFrom('asset')
+  return kysely
+    .withPlugin(joinDeduplicationPlugin)
+    .selectFrom('asset')
+    .$if(!!options.visibility, (qb) => {
       // Visibility modes (AssetSearchBuilderOptions.visibility):
       //   - a concrete AssetVisibility  -> exactly that state
       //   - 'not-locked'                -> everything except Locked (STILL admits Hidden)
@@ -563,210 +529,213 @@ export function searchAssetBuilderLegacy(kysely: Kysely<DB>, options: AssetSearc
       //                                    must match the grid it is reached from; no other caller
       //                                    uses it.
       //   - undefined                   -> no clause at all (admits Hidden AND Locked)
-      .$if(!!options.visibility, (qb) => {
-        switch (options.visibility) {
-          case 'not-locked': {
-            return qb.where('asset.visibility', '!=', AssetVisibility.Locked);
-          }
-          case 'timeline-or-archive': {
-            return withDefaultVisibility(qb);
-          }
-          default: {
-            return qb.where('asset.visibility', '=', options.visibility!);
-          }
+      switch (options.visibility) {
+        case 'not-locked': {
+          return qb.where('asset.visibility', '!=', AssetVisibility.Locked);
         }
-      })
-      .$if(!!options.forceEmptyResult, (qb) => qb.where(sql<SqlBool>`false`))
-      .$if(!!options.albumIds && options.albumIds.length > 0, (qb) =>
-        inAlbums(qb, options.albumIds!, options.timelineSpaceIds),
-      )
-      .$if(!!options.spaceId && !options.timelineSpaceIds, (qb) =>
-        qb.where((eb) =>
-          eb.and([
-            eb.or(
-              spaceAssetPathBranches(eb, {
-                correlateAssetId: 'asset.id',
-                correlateLibraryId: 'asset.libraryId',
-                scope: { spaceId: options.spaceId! },
-                albumTimelineGate: 'space-tab',
-              }),
-            ),
-            // Fork RBAC (M3/Slice 10): elevation only unlocks the CALLER'S OWN locked/archived
-            // folder. The caller's own (and partner) rows follow the resolved visibility applied
-            // above; every OTHER space member's row is constrained to Archive+Timeline (matching the
-            // browse / timeline gate) — Hidden and Locked are never surfaced for other members.
-            eb.or([
-              ...(options.userIds ? [eb('asset.ownerId', '=', anyUuid(options.userIds))] : []),
-              // Fork RBAC (H-1): the other-members branch must ALSO exclude trashed assets, mirroring
-              // albumConfinedToViewer. Without this, a member (incl. a read-only Viewer) can pull another
-              // member's trashed asset by flipping withDeleted — directly or implicitly via
-              // trashedAfter/trashedBefore/isOffline (see :676) — because the terminal deletedAt filter
-              // (:850) is caller-skippable. The ownerId branch stays unfiltered so a caller keeps
-              // own/partner trash search.
-              eb.and([spaceVisibilityGate(eb), eb('asset.deletedAt', 'is', null)]),
-            ]),
+        case 'timeline-or-archive': {
+          return withDefaultVisibility(qb);
+        }
+        default: {
+          return qb.where('asset.visibility', '=', options.visibility!);
+        }
+      }
+    })
+    .$if(!!options.viewingUserId, (qb) =>
+      qb.where((eb) =>
+        eb.or([eb('asset.visibility', '!=', AssetVisibility.Locked), eb('asset.ownerId', '=', options.viewingUserId!)]),
+      ),
+    )
+    .$if(!!options.forceEmptyResult, (qb) => qb.where(sql<SqlBool>`false`))
+    .$if(!!options.albumIds && options.albumIds.length > 0, (qb) =>
+      inAlbums(qb, options.albumIds!, options.timelineSpaceIds),
+    )
+    .$if(!!options.spaceId && !options.timelineSpaceIds, (qb) =>
+      qb.where((eb) =>
+        eb.and([
+          eb.or(
+            spaceAssetPathBranches(eb, {
+              correlateAssetId: 'asset.id',
+              correlateLibraryId: 'asset.libraryId',
+              scope: { spaceId: options.spaceId! },
+              albumTimelineGate: 'space-tab',
+            }),
+          ),
+          // Fork RBAC (M3/Slice 10): elevation only unlocks the CALLER'S OWN locked/archived
+          // folder. The caller's own (and partner) rows follow the resolved visibility applied
+          // above; every OTHER space member's row is constrained to Archive+Timeline (matching the
+          // browse / timeline gate) — Hidden and Locked are never surfaced for other members.
+          eb.or([
+            ...(options.userIds ? [eb('asset.ownerId', '=', anyUuid(options.userIds))] : []),
+            // Fork RBAC (H-1): the other-members branch must ALSO exclude trashed assets, mirroring
+            // albumConfinedToViewer. Without this, a member (incl. a read-only Viewer) can pull another
+            // member's trashed asset by flipping withDeleted — directly or implicitly via
+            // trashedAfter/trashedBefore/isOffline (see :676) — because the terminal deletedAt filter
+            // (:850) is caller-skippable. The ownerId branch stays unfiltered so a caller keeps
+            // own/partner trash search.
+            eb.and([spaceVisibilityGate(eb), eb('asset.deletedAt', 'is', null)]),
           ]),
-        ),
-      )
+        ]),
+      ),
+    )
+    .$if(!!options.albumIds?.length && !options.userIds && !options.albumAccessIsBoundary, (qb) =>
       // albumAccessIsBoundary opts an album query OUT of this re-gate for a caller whose album ACCESS
       // check is already the boundary (see the option's doc comment in search.repository.ts, and the
       // call site in shared-space.service.ts getFilteredMapMarkers — issue #656).
-      .$if(!!options.albumIds?.length && !options.userIds && !options.albumAccessIsBoundary, (qb) =>
-        qb.where((eb) => albumConfinedToViewer(eb, options.timelineSpaceIds)),
-      )
-      .$if(!!(options.personIds?.length || options.identityIds?.length || options.spacePersonIds?.length), (qb) =>
-        options.personMatchAny ? hasAnyPeople(qb, options) : hasAllPeople(qb, options),
-      )
-      .$if(!!options.tagIds && options.tagIds.length > 0, (qb) =>
-        options.tagMatchAny ? withAnyTagId(qb, options.tagIds!) : hasTags(qb, options.tagIds!),
-      )
-      .$if(options.tagIds === null, (qb) =>
-        qb.where((eb) => eb.not(eb.exists((eb) => eb.selectFrom('tag_asset').whereRef('assetId', '=', 'asset.id')))),
-      )
-      .$if(!!options.createdBefore, (qb) => qb.where('asset.createdAt', '<=', options.createdBefore!))
-      .$if(!!options.createdAfter, (qb) => qb.where('asset.createdAt', '>=', options.createdAfter!))
-      .$if(!!options.updatedBefore, (qb) => qb.where('asset.updatedAt', '<=', options.updatedBefore!))
-      .$if(!!options.updatedAfter, (qb) => qb.where('asset.updatedAt', '>=', options.updatedAfter!))
-      .$if(!!options.trashedBefore, (qb) => qb.where('asset.deletedAt', '<=', options.trashedBefore!))
-      .$if(!!options.trashedAfter, (qb) => qb.where('asset.deletedAt', '>=', options.trashedAfter!))
-      .$if(!!options.takenBefore, (qb) => qb.where('asset.fileCreatedAt', '<=', options.takenBefore!))
-      .$if(!!options.takenAfter, (qb) => qb.where('asset.fileCreatedAt', '>=', options.takenAfter!))
-      .$if(options.city !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where('asset_exif.city', options.city === null ? 'is' : '=', options.city!),
-      )
-      .$if(options.state !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where('asset_exif.state', options.state === null ? 'is' : '=', options.state!),
-      )
-      .$if(options.country !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where('asset_exif.country', options.country === null ? 'is' : '=', options.country!),
-      )
-      .$if(options.make !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where('asset_exif.make', options.make === null ? 'is' : '=', options.make!),
-      )
-      .$if(options.model !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where('asset_exif.model', options.model === null ? 'is' : '=', options.model!),
-      )
-      .$if(options.lensModel !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where('asset_exif.lensModel', options.lensModel === null ? 'is' : '=', options.lensModel!),
-      )
-      .$if(options.ownerId !== undefined, (qb) => qb.where('asset.ownerId', '=', asUuid(options.ownerId!)))
-      .$if(options.rating !== undefined, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where(
-            'asset_exif.rating',
-            options.rating === null ? 'is' : options.ratingIsMinimum ? '>=' : '=',
-            options.rating!,
-          ),
-      )
-      .$if(!!options.checksum, (qb) => qb.where('asset.checksum', '=', options.checksum!))
-      .$if(!!options.id, (qb) => qb.where('asset.id', '=', asUuid(options.id!)))
-      .$if(!!options.libraryId, (qb) => qb.where('asset.libraryId', '=', asUuid(options.libraryId!)))
-      // A space-confined search (spaceId, no timeline spaces) scopes ownership in its own arm above.
-      .$if(!!options.userIds && (!options.spaceId || !!options.timelineSpaceIds), (qb) =>
-        qb.where((eb) =>
-          ownedOrSharedWithViewer(
-            eb,
-            eb('asset.ownerId', '=', anyUuid(options.userIds!)),
-            options.timelineSpaceIds && {
-              scope: { spaceIds: options.timelineSpaceIds },
-              albumTimelineGate: 'space-tab',
-            },
-          ),
+      qb.where((eb) => albumConfinedToViewer(eb, options.timelineSpaceIds)),
+    )
+    .$if(!!(options.personIds?.length || options.identityIds?.length || options.spacePersonIds?.length), (qb) =>
+      options.personMatchAny ? hasAnyPeople(qb, options) : hasAllPeople(qb, options),
+    )
+    .$if(!!options.tagIds && options.tagIds.length > 0, (qb) =>
+      options.tagMatchAny ? withAnyTagId(qb, options.tagIds!) : hasTags(qb, options.tagIds!),
+    )
+    .$if(options.tagIds === null, (qb) =>
+      qb.where((eb) => eb.not(eb.exists((eb) => eb.selectFrom('tag_asset').whereRef('assetId', '=', 'asset.id')))),
+    )
+    .$if(!!options.createdBefore, (qb) => qb.where('asset.createdAt', '<=', options.createdBefore!))
+    .$if(!!options.createdAfter, (qb) => qb.where('asset.createdAt', '>=', options.createdAfter!))
+    .$if(!!options.updatedBefore, (qb) => qb.where('asset.updatedAt', '<=', options.updatedBefore!))
+    .$if(!!options.updatedAfter, (qb) => qb.where('asset.updatedAt', '>=', options.updatedAfter!))
+    .$if(!!options.trashedBefore, (qb) => qb.where('asset.deletedAt', '<=', options.trashedBefore!))
+    .$if(!!options.trashedAfter, (qb) => qb.where('asset.deletedAt', '>=', options.trashedAfter!))
+    .$if(!!options.takenBefore, (qb) => qb.where('asset.fileCreatedAt', '<=', options.takenBefore!))
+    .$if(!!options.takenAfter, (qb) => qb.where('asset.fileCreatedAt', '>=', options.takenAfter!))
+    .$if(options.city !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where('asset_exif.city', options.city === null ? 'is' : '=', options.city!),
+    )
+    .$if(options.state !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where('asset_exif.state', options.state === null ? 'is' : '=', options.state!),
+    )
+    .$if(options.country !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where('asset_exif.country', options.country === null ? 'is' : '=', options.country!),
+    )
+    .$if(options.make !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where('asset_exif.make', options.make === null ? 'is' : '=', options.make!),
+    )
+    .$if(options.model !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where('asset_exif.model', options.model === null ? 'is' : '=', options.model!),
+    )
+    .$if(options.lensModel !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where('asset_exif.lensModel', options.lensModel === null ? 'is' : '=', options.lensModel!),
+    )
+    .$if(options.ownerId !== undefined, (qb) => qb.where('asset.ownerId', '=', asUuid(options.ownerId!)))
+    .$if(options.rating !== undefined, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where(
+          'asset_exif.rating',
+          options.rating === null ? 'is' : options.ratingIsMinimum ? '>=' : '=',
+          options.rating!,
         ),
-      )
-      .$if(!!options.encodedVideoPath, (qb) =>
-        qb
-          .innerJoin('asset_file', (join) =>
-            join
-              .onRef('asset.id', '=', 'asset_file.assetId')
-              .on('asset_file.type', '=', AssetFileType.EncodedVideo)
-              .on('asset_file.isEdited', '=', false),
-          )
-          .where('asset_file.path', '=', options.encodedVideoPath!),
-      )
+    )
+    .$if(!!options.checksum, (qb) => qb.where('asset.checksum', '=', options.checksum!))
+    .$if(!!options.id, (qb) => qb.where('asset.id', '=', asUuid(options.id!)))
+    .$if(!!options.libraryId, (qb) => qb.where('asset.libraryId', '=', asUuid(options.libraryId!)))
+    .$if(!!options.userIds && (!options.spaceId || !!options.timelineSpaceIds), (qb) =>
+      // A space-confined search (spaceId, no timeline spaces) scopes ownership in its own arm above.
+      qb.where((eb) =>
+        ownedOrSharedWithViewer(
+          eb,
+          eb('asset.ownerId', '=', anyUuid(options.userIds!)),
+          options.timelineSpaceIds && {
+            scope: { spaceIds: options.timelineSpaceIds },
+            albumTimelineGate: 'space-tab',
+          },
+        ),
+      ),
+    )
+    .$if(!!options.encodedVideoPath, (qb) =>
+      qb
+        .innerJoin('asset_file', (join) =>
+          join
+            .onRef('asset.id', '=', 'asset_file.assetId')
+            .on('asset_file.type', '=', AssetFileType.EncodedVideo)
+            .on('asset_file.isEdited', '=', false),
+        )
+        .where('asset_file.path', '=', options.encodedVideoPath!),
+    )
+    .$if(!!options.originalPath, (qb) =>
       // The three ILIKE text filters escape their wildcards (escapeLikePattern + `escape '\'`), so a
       // filter of `IMG_0001` matches `_` literally rather than as a single-char wildcard and a `%`
-      // matches a literal percent sign. This mirrors the time-bucket path (asset.repository.ts): the
+      // matches a literal percent sign. This mirrors the time-bucket path (gallery/utils/time-bucket-filter.ts): the
       // map and the timeline are driven by the same filter chips and must agree on what they match.
       // Escaping does not cost the trigram index. OCR (below) is unaffected — it uses the `%>>`
       // trigram operator, not ILIKE.
-      .$if(!!options.originalPath, (qb) =>
-        qb.where(
-          sql`f_unaccent(asset."originalPath")`,
+      qb.where(
+        sql`f_unaccent(asset."originalPath") collate "default"`,
+        'ilike',
+        sql`'%' || f_unaccent(${escapeLikePattern(options.originalPath!)}) || '%' escape '\\'`,
+      ),
+    )
+    .$if(!!options.originalFileName, (qb) =>
+      qb.where(
+        sql`f_unaccent(asset."originalFileName")`,
+        'ilike',
+        sql`'%' || f_unaccent(${escapeLikePattern(options.originalFileName!)}) || '%' escape '\\'`,
+      ),
+    )
+    .$if(!!options.description, (qb) =>
+      qb
+        .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
+        .where(
+          sql`f_unaccent(asset_exif.description)`,
           'ilike',
-          sql`'%' || f_unaccent(${escapeLikePattern(options.originalPath!)}) || '%' escape '\\'`,
+          sql`'%' || f_unaccent(${escapeLikePattern(options.description!)}) || '%' escape '\\'`,
         ),
-      )
-      .$if(!!options.originalFileName, (qb) =>
-        qb.where(
-          sql`f_unaccent(asset."originalFileName")`,
-          'ilike',
-          sql`'%' || f_unaccent(${escapeLikePattern(options.originalFileName!)}) || '%' escape '\\'`,
-        ),
-      )
-      .$if(!!options.description, (qb) =>
-        qb
-          .innerJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-          .where(
-            sql`f_unaccent(asset_exif.description)`,
-            'ilike',
-            sql`'%' || f_unaccent(${escapeLikePattern(options.description!)}) || '%' escape '\\'`,
-          ),
-      )
-      .$if(!!options.ocr, (qb) =>
-        qb
-          .innerJoin('ocr_search', 'asset.id', 'ocr_search.assetId')
-          .where(() => sql`f_unaccent(ocr_search.text) %>> f_unaccent(${tokenizeForSearch(options.ocr!).join(' ')})`),
-      )
-      .$if(!!options.type, (qb) => qb.where('asset.type', '=', options.type!))
-      .$if(options.isFavorite !== undefined, (qb) =>
-        qb.where((eb) =>
-          options.isFavorite
-            ? favoriteExistsFor(eb, options.authUserId!)
-            : eb.not(favoriteExistsFor(eb, options.authUserId!)),
-        ),
-      )
-      .$if(options.isOffline !== undefined, (qb) => qb.where('asset.isOffline', '=', options.isOffline!))
-      .$if(options.isEncoded !== undefined, (qb) =>
-        qb.where((eb) => {
-          const exists = eb.exists((eb) =>
-            eb
-              .selectFrom('asset_file')
-              .whereRef('assetId', '=', 'asset.id')
-              .where('type', '=', AssetFileType.EncodedVideo),
-          );
-          return options.isEncoded ? exists : eb.not(exists);
-        }),
-      )
-      .$if(options.isMotion !== undefined, (qb) =>
-        qb.where('asset.livePhotoVideoId', options.isMotion ? 'is not' : 'is', null),
-      )
-      .$if(!!options.isNotInAlbum && (!options.albumIds || options.albumIds.length === 0), (qb) =>
-        qb.where((eb) => eb.not(eb.exists((eb) => eb.selectFrom('album_asset').whereRef('assetId', '=', 'asset.id')))),
-      )
-      .$if(!!options.isInAlbum && (!options.albumIds || options.albumIds.length === 0), (qb) =>
-        qb.where((eb) => eb.exists((eb) => eb.selectFrom('album_asset').whereRef('assetId', '=', 'asset.id'))),
-      )
-      .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
-      .$if(!!options.withExif, withExifInner)
-      .$if(!!(options.withFaces || options.withPeople), (qb) =>
-        qb.select(withFacesAndPeople({ viewingUserId: options.viewingUserId! })),
-      )
-      .$if(!options.withDeleted, (qb) => qb.where('asset.deletedAt', 'is', null))
-  );
+    )
+    .$if(!!options.ocr, (qb) =>
+      qb
+        .innerJoin('ocr_search', 'asset.id', 'ocr_search.assetId')
+        .where(() => sql`f_unaccent(ocr_search.text) %>> f_unaccent(${tokenizeForSearch(options.ocr!).join(' ')})`),
+    )
+    .$if(!!options.type, (qb) => qb.where('asset.type', '=', options.type!))
+    .$if(options.isFavorite !== undefined, (qb) =>
+      qb.where((eb) =>
+        options.isFavorite
+          ? favoriteExistsFor(eb, options.authUserId!)
+          : eb.not(favoriteExistsFor(eb, options.authUserId!)),
+      ),
+    )
+    .$if(options.isOffline !== undefined, (qb) => qb.where('asset.isOffline', '=', options.isOffline!))
+    .$if(options.isEncoded !== undefined, (qb) =>
+      qb.where((eb) => {
+        const exists = eb.exists((eb) =>
+          eb
+            .selectFrom('asset_file')
+            .whereRef('assetId', '=', 'asset.id')
+            .where('type', '=', AssetFileType.EncodedVideo),
+        );
+        return options.isEncoded ? exists : eb.not(exists);
+      }),
+    )
+    .$if(options.isMotion !== undefined, (qb) =>
+      qb.where('asset.livePhotoVideoId', options.isMotion ? 'is not' : 'is', null),
+    )
+    .$if(!!options.isNotInAlbum && (!options.albumIds || options.albumIds.length === 0), (qb) =>
+      qb.where((eb) => eb.not(inViewerAlbum(eb, options.authUserId))),
+    )
+    .$if(!!options.isInAlbum && (!options.albumIds || options.albumIds.length === 0), (qb) =>
+      qb.where((eb) => inViewerAlbum(eb, options.authUserId)),
+    )
+    .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
+    .$if(!!options.withExif, withExifInner)
+    .$if(!!(options.withFaces || options.withPeople), (qb) =>
+      qb.select(withFacesAndPeople({ viewingUserId: options.viewingUserId! })),
+    )
+    .$if(!options.withDeleted, (qb) => qb.where('asset.deletedAt', 'is', null));
 }
 
 type AssetExpressionBuilder = ExpressionBuilder<DB, 'asset' | 'asset_exif'>;
@@ -985,13 +954,6 @@ function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch
     ...existsPredicates(eb, branch.hasAlbums, () => albumAssets(eb)),
     ...existsPredicates(eb, branch.hasPeople, () => visibleFaces(eb)),
     ...existsPredicates(eb, branch.hasTags, () => tagAssets(eb)),
-    ...comparisonPredicates(eb, 'asset_exif.city', branch.city),
-    ...comparisonPredicates(eb, 'asset_exif.state', branch.state),
-    ...comparisonPredicates(eb, 'asset_exif.country', branch.country),
-    ...comparisonPredicates(eb, 'asset_exif.make', branch.make),
-    ...comparisonPredicates(eb, 'asset_exif.model', branch.model),
-    ...comparisonPredicates(eb, 'asset_exif.lensModel', branch.lensModel),
-    ...stringPatternPredicates(eb, 'asset_exif.description', branch.description),
     ...stringPatternPredicates(eb, 'asset.originalFileName', branch.originalFileName),
     ...stringPatternPredicates(eb, 'asset.originalPath', branch.originalPath),
     ...(branch.ocr
@@ -1006,8 +968,6 @@ function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch
           ),
         ]
       : []),
-    ...comparisonPredicates(eb, 'asset_exif.rating', branch.rating),
-    ...comparisonPredicates(eb, 'asset_exif.fileSizeInByte', branch.fileSizeInBytes),
     ...comparisonPredicates(eb, 'asset.fileCreatedAt', branch.takenAt),
     ...comparisonPredicates(eb, 'asset.createdAt', branch.createdAt),
     ...comparisonPredicates(eb, 'asset.updatedAt', branch.updatedAt),
@@ -1028,14 +988,29 @@ function branchPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch
   ];
 }
 
+function exifPredicates(eb: AssetExpressionBuilder, branch: SearchFilterBranch) {
+  return [
+    ...comparisonPredicates(eb, 'asset_exif.city', branch.city),
+    ...comparisonPredicates(eb, 'asset_exif.state', branch.state),
+    ...comparisonPredicates(eb, 'asset_exif.country', branch.country),
+    ...comparisonPredicates(eb, 'asset_exif.make', branch.make),
+    ...comparisonPredicates(eb, 'asset_exif.model', branch.model),
+    ...comparisonPredicates(eb, 'asset_exif.lensModel', branch.lensModel),
+    ...stringPatternPredicates(eb, 'asset_exif.description', branch.description),
+    ...comparisonPredicates(eb, 'asset_exif.rating', branch.rating),
+    ...comparisonPredicates(eb, 'asset_exif.fileSizeInByte', branch.fileSizeInBytes),
+  ];
+}
+
 // ordering is deliberately left to the caller so aggregate-only consumers (counts, stats)
 // can compose the same filters without stripping an order by
 export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuilderV3Options, scope: AssetSearchScope) {
   const filter = options.filter ?? {};
   const branches = filter.or ?? [];
-  const ownershipPredicate =
-    scope.ownershipPredicate ?? ((eb: AssetExpressionBuilder) => eb('asset.ownerId', '=', anyUuid(scope.userIds)));
-  const confinedPredicate = scope.albumConfinedPredicate;
+  const eb = expressionBuilder<DB, 'asset' | 'asset_exif'>();
+  // Gallery: the two optional scope hooks (src/utils/viewer-scope.ts); unset means upstream's ownership rule
+  const ownership = scope.ownershipPredicate?.(eb) ?? eb('asset.ownerId', '=', anyUuid(scope.userIds));
+  const confined = scope.albumConfinedPredicate?.(eb);
   // search universe: own+partner assets unless album-confined, which searches the albums instead;
   // ownership lands nowhere (top level confined), per unconfined branch, or hoisted globally
   const topConfined = isAlbumConfined(filter);
@@ -1043,62 +1018,39 @@ export function searchAssetBuilder(kysely: Kysely<DB>, options: AssetSearchBuild
   const scopePerBranch = !topConfined && anyBranchConfined;
   const scopeGlobally = !topConfined && !anyBranchConfined;
 
-  return (
-    kysely
-      .withPlugin(joinDeduplicationPlugin)
-      .selectFrom('asset')
-      // postgres eliminates the left join when no exif column is referenced, so unused joins are free
-      .leftJoin('asset_exif', 'asset.id', 'asset_exif.assetId')
-      .$if(!!options.withExif, (qb) => qb.select(selectExifInfo))
-      .$if(scopeGlobally, (qb) => qb.where(ownershipPredicate))
-      .$if(topConfined && !!confinedPredicate, (qb) => qb.where(confinedPredicate!))
-      .where((eb) =>
-        eb.or([eb('asset.visibility', '!=', AssetVisibility.Locked), eb('asset.ownerId', '=', scope.lockedOwnerId)]),
-      )
-      .$if(!!(options.withFaces || options.withPeople), (qb) =>
-        qb.select(withFacesAndPeople({ viewingUserId: scope.viewingUserId! })),
-      )
-      .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
-      .where((eb) => {
-        const predicates = branchPredicates(eb, filter, scope);
-        if (branches.length > 0) {
-          predicates.push(
-            eb.or(
-              branches.map((branch) =>
-                eb.and([
-                  ...branchPredicates(eb, branch, scope),
-                  ...(scopePerBranch && !isAlbumConfined(branch) ? [ownershipPredicate(eb)] : []),
-                  ...(scopePerBranch && isAlbumConfined(branch) && confinedPredicate ? [confinedPredicate(eb)] : []),
-                ]),
-              ),
-            ),
-          );
-        }
-        return predicates.length > 0 ? eb.and(predicates) : eb.lit(true);
-      })
-  );
-}
+  const [topExif, ...branchExif] = [filter, ...branches].map((branch) => exifPredicates(eb, branch));
+  const predicates = [...branchPredicates(eb, filter, scope), ...topExif];
+  if (branches.length > 0) {
+    predicates.push(
+      eb.or(
+        branches.map((branch, i) =>
+          eb.and([
+            ...branchPredicates(eb, branch, scope),
+            ...branchExif[i],
+            ...(scopePerBranch && !isAlbumConfined(branch) ? [ownership] : []),
+            ...(scopePerBranch && isAlbumConfined(branch) && confined ? [confined] : []),
+          ]),
+        ),
+      ),
+    );
+  }
 
-const searchOrderColumns = {
-  [SearchOrderField.FileCreatedAt]: { column: 'asset.fileCreatedAt', nullable: false },
-  [SearchOrderField.LocalDateTime]: { column: 'asset.localDateTime', nullable: false },
-  [SearchOrderField.FileSizeInBytes]: { column: 'asset_exif.fileSizeInByte', nullable: true },
-  [SearchOrderField.Rating]: { column: 'asset_exif.rating', nullable: true },
-} as const;
-
-export function withSearchOrder(qb: ReturnType<typeof searchAssetBuilder>, order?: SearchOrder) {
-  const { field, direction } = order ?? DEFAULT_SEARCH_ORDER;
-  const { column, nullable } = searchOrderColumns[field];
-  return (
-    qb
-      .orderBy(column, (ob) => {
-        const ordered = direction === AssetOrder.Asc ? ob.asc() : ob.desc();
-        // nulls last: assets without an asset_exif row would otherwise lead descending results
-        return nullable ? ordered.nullsLast() : ordered;
-      })
-      // id tie-break for deterministic pagination
-      .orderBy('asset.id', direction)
-  );
+  return kysely
+    .withPlugin(joinDeduplicationPlugin)
+    .selectFrom('asset')
+    .$if(
+      [topExif, ...branchExif].some((exif) => exif.length > 0),
+      (qb) => qb.leftJoin('asset_exif', 'asset.id', 'asset_exif.assetId'),
+    )
+    .$if(!!options.withExif, (qb) => qb.select(selectReturnedExifInfo))
+    .$if(scopeGlobally, (qb) => qb.where(ownership))
+    .$if(topConfined && !!confined, (qb) => qb.where(confined!))
+    .where(eb.or([eb('asset.visibility', '!=', AssetVisibility.Locked), eb('asset.ownerId', '=', scope.lockedOwnerId)]))
+    .$if(!!(options.withFaces || options.withPeople), (qb) =>
+      qb.select(withFacesAndPeople({ viewingUserId: scope.viewingUserId! })),
+    )
+    .$if(options.withStacked === false, (qb) => qb.where('asset.stackId', 'is', null))
+    .$if(predicates.length > 0, (qb) => qb.where(eb.and(predicates)));
 }
 
 const scopeExample: AssetSearchScope = { userIds: [DummyValue.UUID], lockedOwnerId: DummyValue.UUID };
@@ -1277,13 +1229,42 @@ export const searchMetadataV3Examples: GenerateSqlQueries[] = [
     ],
   },
   {
-    name: 'cursor-offset',
-    // #763: `authUserId` is required by any example whose filter uses `isFavorite` -- the predicate
-    // resolves against the per-user `asset_favorite` overlay, so omitting it binds `undefined` and
-    // sync-sql logs `UNDEFINED_VALUE` instead of failing, which is easy to miss.
+    name: 'cursor',
     params: [
-      { take: 100, skip: 100 },
+      {
+        take: 100,
+        cursor: {
+          field: SearchOrderField.FileCreatedAt,
+          direction: AssetOrder.Desc,
+          value: DummyValue.TIME_BUCKET,
+          id: DummyValue.UUID,
+        },
+      },
+      // #763: `authUserId` is required by any example whose filter uses `isFavorite` -- the predicate
+      // resolves against the per-user `asset_favorite` overlay.
       { authUserId: DummyValue.UUID, filter: { isFavorite: { eq: true } } },
+      scopeExample,
+    ],
+  },
+  {
+    name: 'cursor-nullable-order',
+    params: [
+      {
+        take: 100,
+        cursor: { field: SearchOrderField.Rating, direction: AssetOrder.Desc, value: 3, id: DummyValue.UUID },
+      },
+      { order: { field: SearchOrderField.Rating, direction: AssetOrder.Desc } },
+      scopeExample,
+    ],
+  },
+  {
+    name: 'cursor-null-tail',
+    params: [
+      {
+        take: 100,
+        cursor: { field: SearchOrderField.Rating, direction: AssetOrder.Desc, value: null, id: DummyValue.UUID },
+      },
+      { order: { field: SearchOrderField.Rating, direction: AssetOrder.Desc } },
       scopeExample,
     ],
   },
@@ -1314,8 +1295,8 @@ export const searchSmartV3Examples: GenerateSqlQueries[] = [
     ],
   },
   {
-    name: 'cursor-offset',
-    params: [{ take: 100, skip: 100 }, { embedding: DummyValue.VECTOR }, scopeExample],
+    name: 'cursor',
+    params: [{ take: 100, cursor: { distance: 0.5 } }, { embedding: DummyValue.VECTOR }, scopeExample],
   },
 ];
 
@@ -1351,14 +1332,15 @@ export type ReindexVectorIndexOptions = { indexName: string; lists?: number };
 
 type VectorIndexQueryOptions = { table: string; vectorExtension: VectorExtension } & ReindexVectorIndexOptions;
 
-export function vectorIndexQuery({ vectorExtension, table, indexName, lists }: VectorIndexQueryOptions): string {
+export function vectorIndexQuery({ vectorExtension, table, indexName, lists = 1 }: VectorIndexQueryOptions): string {
   switch (vectorExtension) {
     case DatabaseExtension.VectorChord: {
       return `
-        CREATE INDEX IF NOT EXISTS ${indexName} ON ${table} USING vchordrq (embedding vector_cosine_ops) WITH (options = $$
-        residual_quantization = false
+        CREATE INDEX IF NOT EXISTS ${indexName} ON ${table} USING vchordrq (embedding halfvec_cosine_ops) WITH (options = $$
+        rerank_in_table = true
+        residual_quantization = ${indexName === VectorIndex.Clip}
         [build.internal]
-        lists = [${lists ?? 1}]
+        lists = [${lists}]
         spherical_centroids = true
         build_threads = 4
         sampling_factor = 1024
@@ -1367,7 +1349,7 @@ export function vectorIndexQuery({ vectorExtension, table, indexName, lists }: V
     case DatabaseExtension.Vector: {
       return `
         CREATE INDEX IF NOT EXISTS ${indexName} ON ${table}
-        USING hnsw (embedding vector_cosine_ops)
+        USING hnsw (embedding halfvec_cosine_ops)
         WITH (ef_construction = 300, m = 16)`;
     }
     default: {
@@ -1375,26 +1357,6 @@ export function vectorIndexQuery({ vectorExtension, table, indexName, lists }: V
     }
   }
 }
-
-/** A pet face: has a pet embedding, or is assigned to a pet person. Pet faces share
- *  sourceType 'machine-learning' with human faces, so this predicate is the ONLY way
- *  human-pipeline queries can avoid destroying pet data (F1–F4). */
-export const petFacePredicate = (eb: ExpressionBuilder<DB, 'asset_face'>) =>
-  eb.or([
-    eb.exists(
-      eb
-        .selectFrom('pet_search')
-        .select(sql`1`.as('one'))
-        .whereRef('pet_search.faceId', '=', 'asset_face.id'),
-    ),
-    eb.exists(
-      eb
-        .selectFrom('person')
-        .innerJoin('person_pet', 'person_pet.personGroupId', 'person.personGroupId')
-        .select(sql`1`.as('one'))
-        .whereRef('person.personGroupId', '=', 'asset_face.personGroupId'),
-    ),
-  ]);
 
 export const updateLockedColumns = <T extends Record<string, unknown> & { lockedProperties?: LockableProperty[] }>(
   exif: T,

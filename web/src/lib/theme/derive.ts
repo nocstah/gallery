@@ -233,8 +233,7 @@ export const themeCss = (theme: GalleryTheme) => {
   if (fonts.mono && FONT.test(fonts.mono)) {
     geometry.push(`--omarchy-font-mono:'${fonts.mono}'`);
   }
-  return `/* Gallery theme: ${theme.name.replaceAll('*/', '')} */
-:root:root, :root:root.light {
+  return `:root:root, :root:root.light {
   ${join([...faceVars(light, lightRamp), ...legacyVars(light, dark)])};
 }
 :root:root.dark {
@@ -260,9 +259,13 @@ export const swatches = (theme: GalleryTheme) => {
 
 const HEX = /^#[\da-f]{6}$/i;
 const ID = /^[a-z\d][a-z\d-]{0,63}$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u{0000}-\u{001F}\u{007F}]/u;
+// eslint-disable-next-line no-control-regex
+const CONTROL_ALL = /[\u{0000}-\u{001F}\u{007F}]/gu;
 
 /** A theme read from a file or a URL, checked field by field: only colours, numbers and plain names pass, so a
- * theme can change how Gallery looks and nothing else. Throws with what is wrong. */
+theme can change how Gallery looks and nothing else. Throws with what is wrong. */
 export const parseTheme = (data: unknown): GalleryTheme => {
   if (!data || typeof data !== 'object') {
     throw new Error('not a theme file');
@@ -275,8 +278,8 @@ export const parseTheme = (data: unknown): GalleryTheme => {
   if (typeof t.id !== 'string' || !ID.test(t.id)) {
     throw new Error('the id must be lower-case letters, digits and dashes');
   }
-  if (typeof t.name !== 'string' || t.name.length === 0 || t.name.length > 60) {
-    throw new Error('the name must be 1-60 characters');
+  if (typeof t.name !== 'string' || t.name.length === 0 || t.name.length > 60 || CONTROL.test(t.name)) {
+    throw new Error('the name must be 1-60 printable characters');
   }
   if (t.mode !== 'light' && t.mode !== 'dark') {
     throw new Error('the mode must be "light" or "dark"');
@@ -299,11 +302,15 @@ export const parseTheme = (data: unknown): GalleryTheme => {
       background: palette.background as string,
       foreground: palette.foreground as string,
       accent: palette.accent as string,
-      ...(!!palette.lighterBackground && { lighterBackground: String(palette.lighterBackground) }),
+      ...(typeof palette.lighterBackground === 'string' &&
+        palette.lighterBackground && { lighterBackground: palette.lighterBackground }),
     },
   };
   if (typeof t.author === 'string') {
-    theme.author = t.author.slice(0, 60);
+    const cleanAuthor = t.author.replaceAll(CONTROL_ALL, '').slice(0, 60);
+    if (cleanAuthor) {
+      theme.author = cleanAuthor;
+    }
   }
   const geometry = t.geometry as Record<string, unknown> | undefined;
   if (geometry && typeof geometry === 'object') {

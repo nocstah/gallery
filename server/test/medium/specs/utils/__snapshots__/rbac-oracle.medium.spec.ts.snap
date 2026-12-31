@@ -1,11 +1,79 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`viewer-scope RBAC oracle > album stacks 1`] = `
+{
+  "albumEditor": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "albumLink": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "albumViewer": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "individualLink": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "owner": {
+    "ownAlbum": [
+      "ownAsset*",
+    ],
+    "spaceAlbum": [],
+  },
+  "ownerElevated": {
+    "ownAlbum": [
+      "ownAsset*",
+    ],
+    "spaceAlbum": [],
+  },
+  "partner": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "spaceAlbumLink": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "spaceEditor": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "spaceLink": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "spaceViewer": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "spaceViewerOff": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "stockOwner": {
+    "ownAlbum": [
+      "ownAsset*",
+    ],
+    "spaceAlbum": [],
+  },
+  "stranger": {
+    "ownAlbum": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+}
+`;
+
 exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates and stacks 1`] = `
 {
   "albumEditor": {
     "albums": {
       "ownAlbum": 2,
     },
+    "canEdit": [],
     "detail": [
       "ownArchived",
       "ownAsset",
@@ -30,6 +98,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "ownAlbum": 2,
       "spaceAlbum": 2,
     },
+    "canEdit": [],
     "detail": [
       "ownArchived",
       "ownAsset",
@@ -66,6 +135,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
     "albums": {
       "ownAlbum": 2,
     },
+    "canEdit": [],
     "detail": [
       "ownArchived",
       "ownAsset*",
@@ -90,6 +160,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "ownAlbum": 2,
       "spaceAlbum": 2,
     },
+    "canEdit": [],
     "detail": [
       "ownArchived",
       "ownAsset",
@@ -127,6 +198,24 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "ownAlbum": 2,
       "spaceAlbum": 2,
     },
+    "canEdit": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "dupAsset",
+      "dupAsset2",
+      "editorAsset",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownHidden",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceHidden",
+      "spaceTrashed",
+      "stackAsset",
+    ],
     "detail": [
       "albumSpaceAsset",
       "contributedAsset*",
@@ -178,6 +267,26 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "ownAlbum": 2,
       "spaceAlbum": 2,
     },
+    "canEdit": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "dupAsset",
+      "dupAsset2",
+      "editorAsset",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownHidden",
+      "ownLocked",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceHidden",
+      "spaceLocked",
+      "spaceTrashed",
+      "stackAsset",
+    ],
     "detail": [
       "albumSpaceAsset",
       "contributedAsset*",
@@ -228,6 +337,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
   },
   "partner": {
     "albums": {},
+    "canEdit": [],
     "detail": [
       "albumSpaceAsset",
       "dupAsset",
@@ -260,6 +370,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "ownAlbum": 2,
       "spaceAlbum": 2,
     },
+    "canEdit": [],
     "detail": [
       "albumSpaceAsset",
       "contributedAsset",
@@ -294,6 +405,15 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
   },
   "spaceEditor": {
     "albums": {},
+    "canEdit": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "editorAsset",
+      "libraryAsset",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+    ],
     "detail": [
       "albumSpaceAsset",
       "contributedAsset",
@@ -323,6 +443,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "ownAlbum": 2,
       "spaceAlbum": 2,
     },
+    "canEdit": [],
     "detail": [
       "editorAsset",
       "spaceAsset",
@@ -357,6 +478,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
   },
   "spaceViewer": {
     "albums": {},
+    "canEdit": [],
     "detail": [
       "albumSpaceAsset*",
       "contributedAsset",
@@ -383,6 +505,7 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
   },
   "spaceViewerOff": {
     "albums": {},
+    "canEdit": [],
     "detail": [
       "albumSpaceAsset",
       "contributedAsset",
@@ -407,8 +530,80 @@ exports[`viewer-scope RBAC oracle > asset detail, statistics, albums, duplicates
       "videos": 0,
     },
   },
+  "stockOwner": {
+    "albums": {
+      "ownAlbum": 2,
+      "spaceAlbum": 1,
+    },
+    "canEdit": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "dupAsset",
+      "dupAsset2",
+      "editorAsset",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownHidden",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceHidden",
+      "spaceTrashed",
+      "stackAsset",
+    ],
+    "detail": [
+      "albumSpaceAsset",
+      "contributedAsset*",
+      "dupAsset*",
+      "dupAsset2",
+      "editorAsset*",
+      "libraryAsset",
+      "ownArchived*",
+      "ownAsset*",
+      "ownHidden",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset*",
+      "spaceHidden",
+      "spaceTrashed",
+      "stackAsset",
+    ],
+    "duplicates": [
+      [
+        "dupAsset*",
+        "dupAsset2",
+      ],
+    ],
+    "favoriteStatistics": {
+      "images": 4,
+      "total": 4,
+      "videos": 0,
+    },
+    "ownAlbum": 2,
+    "spaceAlbum": 1,
+    "stacks": [
+      {
+        "assets": [
+          "ownAsset*",
+          "stackAsset",
+        ],
+        "stack": "stack",
+      },
+    ],
+    "statistics": {
+      "images": 10,
+      "total": 10,
+      "videos": 0,
+    },
+  },
   "stranger": {
     "albums": {},
+    "canEdit": [
+      "strangerAsset",
+    ],
     "detail": [
       "strangerAsset*",
     ],
@@ -630,6 +825,53 @@ exports[`viewer-scope RBAC oracle > download info 1`] = `
     "me": [],
     "ownAlbum": "error:BadRequestException",
     "partnerTimeline": "error:BadRequestException",
+    "space": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "editorAsset",
+      "libraryAsset",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+    ],
+    "spaceAlbum": [
+      "albumSpaceAsset",
+      "contributedAsset",
+    ],
+  },
+  "stockOwner": {
+    "me": [
+      "albumSpaceAsset",
+      "dupAsset",
+      "dupAsset2",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownLocked",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceLocked",
+      "stackAsset",
+    ],
+    "ownAlbum": [
+      "ownArchived",
+      "ownAsset",
+    ],
+    "partnerTimeline": [
+      "albumSpaceAsset",
+      "dupAsset",
+      "dupAsset2",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownLocked",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceLocked",
+      "stackAsset",
+    ],
     "space": [
       "albumSpaceAsset",
       "contributedAsset",
@@ -1004,6 +1246,47 @@ exports[`viewer-scope RBAC oracle > explore and places 1`] = `
       "places": [],
     },
   },
+  "stockOwner": {
+    "default": {
+      "cities": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "explore": {
+        "createdAt": [
+          "albumSpaceAsset",
+          "dupAsset*",
+          "dupAsset2",
+          "libraryAsset",
+          "ownAsset*",
+          "petAsset",
+          "spaceAsset*",
+          "stackAsset",
+        ],
+        "exifInfo.city": [],
+      },
+      "places": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+    },
+  },
   "stranger": {
     "default": {
       "cities": [
@@ -1251,6 +1534,34 @@ exports[`viewer-scope RBAC oracle > folders 1`] = `
     "default": {
       "assets": [],
       "paths": [],
+    },
+  },
+  "stockOwner": {
+    "default": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "paths": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
     },
   },
   "stranger": {
@@ -4072,6 +4383,371 @@ exports[`viewer-scope RBAC oracle > legacy search: metadata, statistics, random 
       "statistics": 0,
     },
   },
+  "stockOwner": {
+    "archive": {
+      "large": [
+        "ownArchived*",
+        "spaceArchived",
+      ],
+      "metadata": [
+        "ownArchived*",
+        "spaceArchived",
+      ],
+      "random": [
+        "ownArchived*",
+        "spaceArchived",
+      ],
+      "statistics": 2,
+    },
+    "default": {
+      "large": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "metadata": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "statistics": 12,
+    },
+    "deleted": {
+      "large": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "metadata": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "statistics": 14,
+    },
+    "favorites": {
+      "large": [
+        "dupAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "metadata": [
+        "dupAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "random": [
+        "dupAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "statistics": 4,
+    },
+    "hidden": {
+      "large": [
+        "ownHidden",
+        "spaceHidden",
+      ],
+      "metadata": [
+        "ownHidden",
+        "spaceHidden",
+      ],
+      "random": [
+        "ownHidden",
+        "spaceHidden",
+      ],
+      "statistics": 2,
+    },
+    "locked": {
+      "large": "error:UnauthorizedException",
+      "metadata": "error:UnauthorizedException",
+      "random": "error:UnauthorizedException",
+      "statistics": "error:UnauthorizedException",
+    },
+    "ownAlbum": {
+      "large": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "metadata": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "random": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "statistics": 2,
+    },
+    "pet": {
+      "large": [
+        "petAsset",
+      ],
+      "metadata": [
+        "petAsset",
+      ],
+      "random": [
+        "petAsset",
+      ],
+      "statistics": 1,
+    },
+    "shared": {
+      "large": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "metadata": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "statistics": 14,
+    },
+    "sharedFavorites": {
+      "large": [
+        "contributedAsset*",
+        "dupAsset*",
+        "editorAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "metadata": [
+        "contributedAsset*",
+        "dupAsset*",
+        "editorAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "random": [
+        "contributedAsset*",
+        "dupAsset*",
+        "editorAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "statistics": 6,
+    },
+    "sharedNotFavorites": {
+      "large": [
+        "albumSpaceAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "petAsset",
+        "spaceArchived",
+        "stackAsset",
+      ],
+      "metadata": [
+        "albumSpaceAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "statistics": 8,
+    },
+    "space": {
+      "large": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+      ],
+      "metadata": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+      ],
+      "statistics": 8,
+    },
+    "spaceAlbum": {
+      "large": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+      ],
+      "metadata": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+      ],
+      "statistics": 2,
+    },
+    "spaceFavorites": {
+      "large": [
+        "contributedAsset*",
+        "editorAsset*",
+        "spaceAsset*",
+      ],
+      "metadata": [
+        "contributedAsset*",
+        "editorAsset*",
+        "spaceAsset*",
+      ],
+      "random": [
+        "contributedAsset*",
+        "editorAsset*",
+        "spaceAsset*",
+      ],
+      "statistics": 3,
+    },
+    "tag": {
+      "large": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "metadata": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "random": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "statistics": 2,
+    },
+  },
   "stranger": {
     "archive": {
       "large": [],
@@ -4564,6 +5240,57 @@ exports[`viewer-scope RBAC oracle > map markers 1`] = `
         "albumSpaceAsset",
       ],
       "spaceFavorites": [
+        "spaceAsset",
+      ],
+    },
+    "stockOwner": {
+      "default": [
+        "albumSpaceAsset",
+        "dupAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "ownAlbum": [
+        "ownArchived",
+        "ownAsset",
+      ],
+      "shared": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "sharedFavorites": [
+        "contributedAsset",
+        "dupAsset",
+        "editorAsset",
+        "ownAsset",
+        "spaceAsset",
+      ],
+      "space": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "editorAsset",
+        "libraryAsset",
+        "petAsset",
+        "spaceAsset",
+      ],
+      "spaceAlbum": [
+        "albumSpaceAsset",
+      ],
+      "spaceFavorites": [
+        "contributedAsset",
+        "editorAsset",
         "spaceAsset",
       ],
     },
@@ -5136,6 +5863,78 @@ exports[`viewer-scope RBAC oracle > map markers 1`] = `
       "sharedArchived": [],
       "sharedFavorites": [],
     },
+    "stockOwner": {
+      "default": [
+        "albumSpaceAsset",
+        "dupAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "favorites": [
+        "dupAsset",
+        "ownAsset",
+        "spaceAsset",
+      ],
+      "partners": [
+        "albumSpaceAsset",
+        "dupAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "shared": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "sharedAlbums": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownAsset",
+        "petAsset",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "sharedArchived": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownArchived",
+        "ownAsset",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset",
+        "stackAsset",
+      ],
+      "sharedFavorites": [
+        "contributedAsset",
+        "dupAsset",
+        "editorAsset",
+        "ownAsset",
+        "spaceAsset",
+      ],
+    },
     "stranger": {
       "default": [
         "strangerAsset",
@@ -5302,6 +6101,24 @@ exports[`viewer-scope RBAC oracle > map markers 1`] = `
         ],
       },
     },
+    "stockOwner": {
+      "default": {
+        "ownAlbum": [
+          "ownArchived",
+          "ownAsset",
+        ],
+        "space": [
+          "editorAsset",
+          "libraryAsset",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+        ],
+        "spaceAlbum": [
+          "albumSpaceAsset",
+        ],
+      },
+    },
     "stranger": {
       "default": {
         "ownAlbum": "error:BadRequestException",
@@ -5330,12 +6147,18 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       "memOwner": "error:BadRequestException",
       "memViewer": "error:BadRequestException",
       "search": {
+        "memBirthday": [
+          "ownAsset*",
+        ],
         "memOwner": [
+          "ownAsset*",
+        ],
+        "memRule": [
           "ownAsset*",
         ],
       },
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5354,12 +6177,18 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       "memOwner": "error:BadRequestException",
       "memViewer": "error:BadRequestException",
       "search": {
+        "memBirthday": [
+          "ownAsset*",
+        ],
         "memOwner": [
+          "ownAsset*",
+        ],
+        "memRule": [
           "ownAsset*",
         ],
       },
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5371,9 +6200,15 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       ],
       "memViewer": "error:BadRequestException",
       "search": {
+        "memBirthday": [
+          "ownAsset*",
+        ],
         "memOwner": [
           "ownAsset*",
           "spaceAsset*",
+        ],
+        "memRule": [
+          "ownAsset*",
         ],
         "memViewer": [
           "libraryAsset",
@@ -5382,7 +6217,7 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
         ],
       },
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5394,9 +6229,15 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       ],
       "memViewer": "error:BadRequestException",
       "search": {
+        "memBirthday": [
+          "ownAsset*",
+        ],
         "memOwner": [
           "ownAsset*",
           "spaceAsset*",
+        ],
+        "memRule": [
+          "ownAsset*",
         ],
         "memViewer": [
           "libraryAsset",
@@ -5405,7 +6246,7 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
         ],
       },
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5414,9 +6255,15 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       "memOwner": "error:BadRequestException",
       "memViewer": "error:BadRequestException",
       "search": {
+        "memBirthday": [
+          "ownAsset*",
+        ],
         "memOwner": [
           "ownAsset*",
           "spaceAsset",
+        ],
+        "memRule": [
+          "ownAsset*",
         ],
         "memViewer": [
           "libraryAsset",
@@ -5425,7 +6272,7 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
         ],
       },
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5435,7 +6282,7 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       "memViewer": "error:BadRequestException",
       "search": {},
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5471,7 +6318,7 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
         ],
       },
       "statistics": {
-        "total": 2,
+        "total": 4,
       },
     },
   },
@@ -5517,6 +6364,32 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
       },
     },
   },
+  "stockOwner": {
+    "default": {
+      "memOwner": [
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "memViewer": "error:BadRequestException",
+      "search": {
+        "memBirthday": [
+          "ownAsset*",
+        ],
+        "memOwner": [
+          "ownAsset*",
+          "spaceAsset*",
+        ],
+        "memViewer": [
+          "libraryAsset",
+          "petAsset",
+          "spaceAsset*",
+        ],
+      },
+      "statistics": {
+        "total": 3,
+      },
+    },
+  },
   "stranger": {
     "default": {
       "memOwner": "error:BadRequestException",
@@ -5526,6 +6399,98 @@ exports[`viewer-scope RBAC oracle > memories 1`] = `
         "total": 0,
       },
     },
+  },
+}
+`;
+
+exports[`viewer-scope RBAC oracle > representative face picker 1`] = `
+{
+  "albumEditor": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "albumLink": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "albumViewer": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "individualLink": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "owner": {
+    "editorHuman": "error:BadRequestException",
+    "human": [
+      "editorAsset",
+      "ownAsset",
+      "spaceAsset",
+    ],
+    "strangerHuman": "error:BadRequestException",
+  },
+  "ownerElevated": {
+    "editorHuman": "error:BadRequestException",
+    "human": [
+      "editorAsset",
+      "ownAsset",
+      "spaceAsset",
+    ],
+    "strangerHuman": "error:BadRequestException",
+  },
+  "partner": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "spaceAlbumLink": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "spaceEditor": {
+    "editorHuman": [
+      "editorAsset",
+      "spaceAsset",
+    ],
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "spaceLink": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "spaceViewer": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "spaceViewerOff": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": "error:BadRequestException",
+  },
+  "stockOwner": {
+    "editorHuman": "error:BadRequestException",
+    "human": [
+      "editorAsset",
+      "ownAsset",
+      "spaceAsset",
+    ],
+    "strangerHuman": "error:BadRequestException",
+  },
+  "stranger": {
+    "editorHuman": "error:BadRequestException",
+    "human": "error:BadRequestException",
+    "strangerHuman": [
+      "strangerAsset",
+    ],
   },
 }
 `;
@@ -7040,6 +8005,233 @@ exports[`viewer-scope RBAC oracle > search V3: metadata, statistics and random 1
       "statistics": 0,
     },
   },
+  "stockOwner": {
+    "archive": {
+      "metadata": [
+        "ownArchived*",
+        "spaceArchived",
+      ],
+      "random": [
+        "ownArchived*",
+        "spaceArchived",
+      ],
+      "statistics": 2,
+    },
+    "default": {
+      "metadata": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "statistics": 14,
+    },
+    "deleted": {
+      "metadata": [
+        "ownTrashed",
+        "spaceTrashed",
+      ],
+      "random": [
+        "ownTrashed",
+        "spaceTrashed",
+      ],
+      "statistics": 2,
+    },
+    "favorites": {
+      "metadata": [
+        "dupAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "random": [
+        "dupAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "statistics": 4,
+    },
+    "hidden": {
+      "metadata": [
+        "ownHidden",
+        "spaceHidden",
+      ],
+      "random": [
+        "ownHidden",
+        "spaceHidden",
+      ],
+      "statistics": 2,
+    },
+    "locked": {
+      "metadata": "error:UnauthorizedException",
+      "random": "error:UnauthorizedException",
+      "statistics": "error:UnauthorizedException",
+    },
+    "ownAlbum": {
+      "metadata": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "random": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "statistics": 2,
+    },
+    "pet": {
+      "metadata": [
+        "petAsset",
+      ],
+      "random": [
+        "petAsset",
+      ],
+      "statistics": 1,
+    },
+    "shared": {
+      "metadata": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "statistics": 16,
+    },
+    "sharedFavorites": {
+      "metadata": [
+        "contributedAsset*",
+        "dupAsset*",
+        "editorAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "random": [
+        "contributedAsset*",
+        "dupAsset*",
+        "editorAsset*",
+        "ownArchived*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "statistics": 6,
+    },
+    "sharedNotFavorites": {
+      "metadata": [
+        "albumSpaceAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownHidden",
+        "ownTrashed",
+        "petAsset",
+        "spaceArchived",
+        "spaceHidden",
+        "spaceTrashed",
+        "stackAsset",
+      ],
+      "statistics": 10,
+    },
+    "space": {
+      "metadata": "error:BadRequestException",
+      "random": "error:BadRequestException",
+      "statistics": "error:BadRequestException",
+    },
+    "spaceAlbum": {
+      "metadata": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+      ],
+      "random": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+      ],
+      "statistics": 2,
+    },
+    "spaceFavorites": {
+      "metadata": "error:BadRequestException",
+      "random": "error:BadRequestException",
+      "statistics": "error:BadRequestException",
+    },
+    "tag": {
+      "metadata": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "random": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "statistics": 2,
+    },
+  },
   "stranger": {
     "archive": {
       "metadata": [],
@@ -7136,11 +8328,2296 @@ exports[`viewer-scope RBAC oracle > search V3: metadata, statistics and random 1
 }
 `;
 
+exports[`viewer-scope RBAC oracle > search options with counts 1`] = `
+{
+  "albumEditor": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "ownAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": false,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "people": [
+        "human:1",
+      ],
+      "tags": [
+        "tagOwn:1",
+      ],
+      "total": 2,
+    },
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "space": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "albumLink": {
+    "archive": "error:ForbiddenException",
+    "favorites": "error:ForbiddenException",
+    "ownAlbum": "error:ForbiddenException",
+    "ownerArchive": "error:ForbiddenException",
+    "photos": "error:ForbiddenException",
+    "shared": "error:ForbiddenException",
+    "sharedFavorites": "error:ForbiddenException",
+    "space": "error:ForbiddenException",
+    "spaceAlbum": "error:ForbiddenException",
+  },
+  "albumViewer": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "ownAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "people": [
+        "human:1",
+      ],
+      "tags": [
+        "tagOwn:1",
+      ],
+      "total": 2,
+    },
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "space": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "individualLink": {
+    "archive": "error:ForbiddenException",
+    "favorites": "error:ForbiddenException",
+    "ownAlbum": "error:ForbiddenException",
+    "ownerArchive": "error:ForbiddenException",
+    "photos": "error:ForbiddenException",
+    "shared": "error:ForbiddenException",
+    "sharedFavorites": "error:ForbiddenException",
+    "space": "error:ForbiddenException",
+    "spaceAlbum": "error:ForbiddenException",
+  },
+  "owner": {
+    "archive": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "dupAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "dupAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "human:2",
+      ],
+      "tags": [
+        "tagOwn:1",
+        "tagSpace:1",
+      ],
+      "total": 4,
+    },
+    "ownAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "people": [
+        "human:1",
+      ],
+      "tags": [
+        "tagOwn:1",
+      ],
+      "total": 2,
+    },
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+        "tagOwn:1",
+      ],
+      "total": 10,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+        "tagOwn:1",
+      ],
+      "total": 12,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "contributedAsset:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "contributedAsset:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagEditor:1",
+        "tagOwn:1",
+        "tagSpace:1",
+      ],
+      "total": 5,
+    },
+    "space": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 7,
+    },
+    "spaceAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+  },
+  "ownerElevated": {
+    "archive": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "dupAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "dupAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "human:2",
+      ],
+      "tags": [
+        "tagOwn:1",
+        "tagSpace:1",
+      ],
+      "total": 4,
+    },
+    "ownAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "people": [
+        "human:1",
+      ],
+      "tags": [
+        "tagOwn:1",
+      ],
+      "total": 2,
+    },
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+        "tagOwn:1",
+      ],
+      "total": 10,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+        "tagOwn:1",
+      ],
+      "total": 12,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "contributedAsset:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "contributedAsset:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagEditor:1",
+        "tagOwn:1",
+        "tagSpace:1",
+      ],
+      "total": 5,
+    },
+    "space": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 7,
+    },
+    "spaceAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+  },
+  "partner": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "ownAlbum": "error:BadRequestException",
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "human:2",
+        "pet:1",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagOwn:1",
+      ],
+      "total": 8,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "space": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+  "spaceAlbumLink": {
+    "archive": "error:ForbiddenException",
+    "favorites": "error:ForbiddenException",
+    "ownAlbum": "error:ForbiddenException",
+    "ownerArchive": "error:ForbiddenException",
+    "photos": "error:ForbiddenException",
+    "shared": "error:ForbiddenException",
+    "sharedFavorites": "error:ForbiddenException",
+    "space": "error:ForbiddenException",
+    "spaceAlbum": "error:ForbiddenException",
+  },
+  "spaceEditor": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "editorAsset:1",
+      ],
+      "countries": [
+        "editorAsset:1",
+      ],
+      "people": [
+        "editorHuman:1",
+      ],
+      "tags": [
+        "tagEditor:1",
+      ],
+      "total": 1,
+    },
+    "ownAlbum": "error:BadRequestException",
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "editorHumanToken:2",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 4,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "editorHumanToken:2",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 4,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "editorAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "editorAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "editorHumanToken:2",
+      ],
+      "tags": [
+        "tagEditor:1",
+        "tagSpace:1",
+      ],
+      "total": 2,
+    },
+    "space": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 7,
+    },
+    "spaceAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": false,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+  },
+  "spaceLink": {
+    "archive": "error:ForbiddenException",
+    "favorites": "error:ForbiddenException",
+    "ownAlbum": "error:ForbiddenException",
+    "ownerArchive": "error:ForbiddenException",
+    "photos": "error:ForbiddenException",
+    "shared": "error:ForbiddenException",
+    "sharedFavorites": "error:ForbiddenException",
+    "space": "error:ForbiddenException",
+    "spaceAlbum": "error:ForbiddenException",
+  },
+  "spaceViewer": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "ownAlbum": "error:BadRequestException",
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 6,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 6,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "libraryAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "libraryAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+      ],
+      "total": 3,
+    },
+    "space": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 7,
+    },
+    "spaceAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+  },
+  "spaceViewerOff": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "ownAlbum": "error:BadRequestException",
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": true,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": true,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:1",
+      ],
+      "total": 1,
+    },
+    "space": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 7,
+    },
+    "spaceAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": false,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+  },
+  "stockOwner": {
+    "archive": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "dupAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "dupAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "human:2",
+      ],
+      "tags": [
+        "tagOwn:1",
+        "tagSpace:1",
+      ],
+      "total": 4,
+    },
+    "ownAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "ownAsset:1",
+      ],
+      "people": [
+        "human:1",
+      ],
+      "tags": [
+        "tagOwn:1",
+      ],
+      "total": 2,
+    },
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "countries": [
+        "ownArchived:1",
+        "spaceArchived:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+        "tagOwn:1",
+      ],
+      "total": 10,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "dupAsset2:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "ownArchived:1",
+        "ownAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+        "stackAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+        "tagOwn:1",
+      ],
+      "total": 12,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "contributedAsset:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "contributedAsset:1",
+        "dupAsset:1",
+        "editorAsset:1",
+        "ownAsset:1",
+        "spaceAsset:1",
+      ],
+      "people": [
+        "humanToken:3",
+      ],
+      "tags": [
+        "tagEditor:1",
+        "tagOwn:1",
+        "tagSpace:1",
+      ],
+      "total": 5,
+    },
+    "space": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": true,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+        "editorAsset:1",
+        "libraryAsset:1",
+        "petAsset:1",
+        "spaceArchived:1",
+        "spaceAsset:1",
+      ],
+      "people": [],
+      "tags": [
+        "tagSpace:2",
+        "tagEditor:1",
+      ],
+      "total": 7,
+    },
+    "spaceAlbum": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": false,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "countries": [
+        "albumSpaceAsset:1",
+        "contributedAsset:1",
+      ],
+      "people": [],
+      "tags": [],
+      "total": 2,
+    },
+  },
+  "stranger": {
+    "archive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "favorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "strangerAsset:1",
+      ],
+      "countries": [
+        "strangerAsset:1",
+      ],
+      "people": [
+        "strangerHuman:1",
+      ],
+      "tags": [],
+      "total": 1,
+    },
+    "ownAlbum": "error:BadRequestException",
+    "ownerArchive": {
+      "availability": {
+        "hasAssets": false,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": false,
+        "hasCameras": false,
+        "hasFavorites": false,
+        "hasImages": false,
+        "hasPeople": false,
+        "hasPlaces": false,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [],
+      "countries": [],
+      "people": [],
+      "tags": [],
+      "total": 0,
+    },
+    "photos": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "strangerAsset:1",
+      ],
+      "countries": [
+        "strangerAsset:1",
+      ],
+      "people": [
+        "strangerHuman:1",
+      ],
+      "tags": [],
+      "total": 1,
+    },
+    "shared": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "strangerAsset:1",
+      ],
+      "countries": [
+        "strangerAsset:1",
+      ],
+      "people": [
+        "strangerHuman:1",
+      ],
+      "tags": [],
+      "total": 1,
+    },
+    "sharedFavorites": {
+      "availability": {
+        "hasAssets": true,
+        "hasAssetsInAlbum": false,
+        "hasAssetsNotInAlbum": true,
+        "hasCameras": true,
+        "hasFavorites": true,
+        "hasImages": true,
+        "hasPeople": true,
+        "hasPlaces": true,
+        "hasRatings": false,
+        "hasTags": false,
+        "hasVideos": false,
+      },
+      "cameraMakes": [
+        "strangerAsset:1",
+      ],
+      "countries": [
+        "strangerAsset:1",
+      ],
+      "people": [
+        "strangerHuman:1",
+      ],
+      "tags": [],
+      "total": 1,
+    },
+    "space": "error:BadRequestException",
+    "spaceAlbum": "error:BadRequestException",
+  },
+}
+`;
+
 exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
 {
   "albumEditor": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -7157,6 +10634,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "ownAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "ownArchived",
           "ownAsset",
@@ -7172,7 +10650,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "human",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7189,6 +10676,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -7205,6 +10693,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -7233,6 +10722,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "albumLink": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -7319,6 +10809,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "ownAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "ownArchived",
           "ownAsset",
@@ -7334,7 +10825,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7355,6 +10855,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -7394,7 +10895,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7435,6 +10945,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "dupAsset",
@@ -7458,7 +10969,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7507,6 +11027,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "albumViewer": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -7523,6 +11044,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "ownAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "ownArchived",
           "ownAsset",
@@ -7538,7 +11060,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "human",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7555,6 +11086,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -7571,6 +11103,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -7599,6 +11132,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "individualLink": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -7694,6 +11228,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -7733,7 +11268,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7774,6 +11318,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "dupAsset",
@@ -7797,7 +11342,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7846,6 +11400,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "owner": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -7932,6 +11487,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "ownAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "ownArchived",
           "ownAsset",
@@ -7947,7 +11503,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -7968,6 +11533,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -8007,7 +11573,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8048,6 +11623,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "dupAsset",
@@ -8071,7 +11647,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8104,6 +11689,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "space": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -8161,15 +11747,18 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "spaceAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "countries": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": false,
-        "hasFavorites": false,
+        "hasFavorites": true,
         "hasUnnamedPeople": false,
         "mediaTypes": [
           "IMAGE",
@@ -8180,6 +11769,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
       },
       "makes": [
         "albumSpaceAsset",
+        "contributedAsset",
       ],
       "tags": [
         "tagEditor",
@@ -8191,6 +11781,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "ownerElevated": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -8283,6 +11874,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "ownAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "ownArchived",
           "ownAsset",
@@ -8298,7 +11890,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8319,6 +11920,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -8362,7 +11964,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8405,6 +12016,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "dupAsset",
@@ -8428,7 +12040,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8461,6 +12082,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "space": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -8521,15 +12143,18 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "spaceAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "countries": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": false,
-        "hasFavorites": false,
+        "hasFavorites": true,
         "hasUnnamedPeople": false,
         "mediaTypes": [
           "IMAGE",
@@ -8540,6 +12165,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
       },
       "makes": [
         "albumSpaceAsset",
+        "contributedAsset",
       ],
       "tags": [
         "tagEditor",
@@ -8551,6 +12177,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "partner": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -8579,7 +12206,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
           "spaceHidden",
           "stackAsset",
         ],
-        "hasAssetsInAlbum": true,
+        "hasAssetsInAlbum": false,
         "hasAssetsNotInAlbum": true,
         "hasFavorites": true,
         "hasUnnamedPeople": false,
@@ -8645,6 +12272,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -8673,7 +12301,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
           "spaceHidden",
           "stackAsset",
         ],
-        "hasAssetsInAlbum": true,
+        "hasAssetsInAlbum": false,
         "hasAssetsNotInAlbum": true,
         "hasFavorites": true,
         "hasUnnamedPeople": false,
@@ -8731,6 +12359,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "dupAsset2",
           "ownAsset",
@@ -8739,14 +12368,23 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
           "dupAsset2",
           "ownAsset",
         ],
-        "hasAssetsInAlbum": true,
+        "hasAssetsInAlbum": false,
         "hasAssetsNotInAlbum": true,
         "hasFavorites": true,
         "hasUnnamedPeople": false,
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "human",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8781,6 +12419,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "spaceAlbumLink": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -8876,6 +12515,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -8915,7 +12555,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -8956,6 +12605,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "dupAsset",
@@ -8979,7 +12629,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -9017,15 +12676,18 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "spaceAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "countries": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": false,
-        "hasFavorites": false,
+        "hasFavorites": true,
         "hasUnnamedPeople": false,
         "mediaTypes": [
           "IMAGE",
@@ -9036,6 +12698,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
       },
       "makes": [
         "albumSpaceAsset",
+        "contributedAsset",
       ],
       "tags": [
         "tagEditor",
@@ -9047,6 +12710,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "spaceEditor": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "editorAsset",
@@ -9055,14 +12719,23 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
           "contributedAsset",
           "editorAsset",
         ],
-        "hasAssetsInAlbum": false,
+        "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": true,
         "hasFavorites": true,
         "hasUnnamedPeople": false,
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "editorHuman",
+            "name": "Ann (editor)",
+            "primaryProfile": {
+              "id": "editorHuman",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -9089,6 +12762,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -9112,7 +12786,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "editorHumanToken",
+            "name": "Ann (editor)",
+            "primaryProfile": {
+              "id": "editorHuman",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -9140,6 +12823,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "editorAsset",
           "spaceAsset",
@@ -9155,7 +12839,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "editorHumanToken",
+            "name": "Ann (editor)",
+            "primaryProfile": {
+              "id": "editorHuman",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -9179,6 +12872,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "space": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -9233,11 +12927,14 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "spaceAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "countries": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": false,
@@ -9252,6 +12949,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
       },
       "makes": [
         "albumSpaceAsset",
+        "contributedAsset",
       ],
       "tags": [
         "tagEditor",
@@ -9262,6 +12960,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "spaceLink": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "dupAsset",
@@ -9357,6 +13056,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -9396,7 +13096,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -9437,6 +13146,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "contributedAsset",
           "dupAsset",
@@ -9460,7 +13170,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [
           {
@@ -9509,6 +13228,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "spaceViewer": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -9533,6 +13253,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -9584,6 +13305,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "libraryAsset",
@@ -9622,6 +13344,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "space": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -9676,11 +13399,14 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "spaceAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "countries": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": false,
@@ -9695,6 +13421,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
       },
       "makes": [
         "albumSpaceAsset",
+        "contributedAsset",
       ],
       "tags": [
         "tagEditor",
@@ -9705,6 +13432,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
   "spaceViewerOff": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -9726,6 +13454,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -9742,6 +13471,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [],
         "countries": [],
         "hasAssetsInAlbum": false,
@@ -9758,6 +13488,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "space": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
           "contributedAsset",
@@ -9812,11 +13543,14 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "spaceAlbum": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "countries": [
           "albumSpaceAsset",
+          "contributedAsset",
         ],
         "hasAssetsInAlbum": true,
         "hasAssetsNotInAlbum": false,
@@ -9831,13 +13565,396 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
       },
       "makes": [
         "albumSpaceAsset",
+        "contributedAsset",
       ],
       "tags": [],
+    },
+  },
+  "stockOwner": {
+    "default": {
+      "facets": {
+        "aspectClasses": [],
+        "cameraMakes": [
+          "albumSpaceAsset",
+          "dupAsset",
+          "dupAsset2",
+          "libraryAsset",
+          "ownArchived",
+          "ownAsset",
+          "ownHidden",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+          "spaceHidden",
+          "stackAsset",
+        ],
+        "countries": [
+          "albumSpaceAsset",
+          "dupAsset",
+          "dupAsset2",
+          "libraryAsset",
+          "ownArchived",
+          "ownAsset",
+          "ownHidden",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+          "spaceHidden",
+          "stackAsset",
+        ],
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasFavorites": true,
+        "hasUnnamedPeople": false,
+        "mediaTypes": [
+          "IMAGE",
+        ],
+        "people": [
+          {
+            "id": "human",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+          {
+            "id": "pet",
+            "name": "Rex",
+            "primaryProfile": {
+              "id": "pet",
+              "type": "user-person",
+            },
+          },
+        ],
+        "ratings": [],
+        "tags": [
+          {
+            "id": "tagOwn",
+            "value": "tagOwn",
+          },
+          {
+            "id": "tagSpace",
+            "value": "tagSpace",
+          },
+        ],
+      },
+      "makes": [
+        "albumSpaceAsset",
+        "dupAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived",
+        "ownAsset",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "tags": [
+        "tagOwn",
+        "tagSpace",
+      ],
+    },
+    "ownAlbum": {
+      "facets": {
+        "aspectClasses": [],
+        "cameraMakes": [
+          "ownArchived",
+          "ownAsset",
+        ],
+        "countries": [
+          "ownArchived",
+          "ownAsset",
+        ],
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasFavorites": true,
+        "hasUnnamedPeople": false,
+        "mediaTypes": [
+          "IMAGE",
+        ],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
+        "ratings": [],
+        "tags": [
+          {
+            "id": "tagOwn",
+            "value": "tagOwn",
+          },
+        ],
+      },
+      "makes": [
+        "ownArchived",
+        "ownAsset",
+      ],
+      "tags": [
+        "tagEditor",
+        "tagOwn",
+        "tagSpace",
+      ],
+    },
+    "shared": {
+      "facets": {
+        "aspectClasses": [],
+        "cameraMakes": [
+          "albumSpaceAsset",
+          "contributedAsset",
+          "dupAsset",
+          "dupAsset2",
+          "editorAsset",
+          "libraryAsset",
+          "ownArchived",
+          "ownAsset",
+          "ownHidden",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+          "spaceHidden",
+          "stackAsset",
+        ],
+        "countries": [
+          "albumSpaceAsset",
+          "contributedAsset",
+          "dupAsset",
+          "dupAsset2",
+          "editorAsset",
+          "libraryAsset",
+          "ownArchived",
+          "ownAsset",
+          "ownHidden",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+          "spaceHidden",
+          "stackAsset",
+        ],
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasFavorites": true,
+        "hasUnnamedPeople": false,
+        "mediaTypes": [
+          "IMAGE",
+        ],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
+        "ratings": [],
+        "tags": [
+          {
+            "id": "tagEditor",
+            "value": "tagEditor",
+          },
+          {
+            "id": "tagOwn",
+            "value": "tagOwn",
+          },
+          {
+            "id": "tagSpace",
+            "value": "tagSpace",
+          },
+        ],
+      },
+      "makes": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "dupAsset",
+        "dupAsset2",
+        "editorAsset",
+        "libraryAsset",
+        "ownArchived",
+        "ownAsset",
+        "ownHidden",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset",
+        "spaceHidden",
+        "stackAsset",
+      ],
+      "tags": [
+        "tagEditor",
+        "tagOwn",
+        "tagSpace",
+      ],
+    },
+    "sharedFavorites": {
+      "facets": {
+        "aspectClasses": [],
+        "cameraMakes": [
+          "contributedAsset",
+          "dupAsset",
+          "editorAsset",
+          "ownArchived",
+          "ownAsset",
+          "spaceAsset",
+        ],
+        "countries": [
+          "contributedAsset",
+          "dupAsset",
+          "editorAsset",
+          "ownArchived",
+          "ownAsset",
+          "spaceAsset",
+        ],
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasFavorites": true,
+        "hasUnnamedPeople": false,
+        "mediaTypes": [
+          "IMAGE",
+        ],
+        "people": [
+          {
+            "id": "humanToken",
+            "name": "Ann",
+            "primaryProfile": {
+              "id": "human",
+              "type": "user-person",
+            },
+          },
+        ],
+        "ratings": [],
+        "tags": [
+          {
+            "id": "tagEditor",
+            "value": "tagEditor",
+          },
+          {
+            "id": "tagOwn",
+            "value": "tagOwn",
+          },
+          {
+            "id": "tagSpace",
+            "value": "tagSpace",
+          },
+        ],
+      },
+      "makes": [
+        "contributedAsset",
+        "dupAsset",
+        "editorAsset",
+        "ownArchived",
+        "ownAsset",
+        "spaceAsset",
+      ],
+      "tags": [
+        "tagEditor",
+        "tagOwn",
+        "tagSpace",
+      ],
+    },
+    "space": {
+      "facets": {
+        "aspectClasses": [],
+        "cameraMakes": [
+          "albumSpaceAsset",
+          "contributedAsset",
+          "editorAsset",
+          "libraryAsset",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+          "spaceHidden",
+        ],
+        "countries": [
+          "albumSpaceAsset",
+          "contributedAsset",
+          "editorAsset",
+          "libraryAsset",
+          "petAsset",
+          "spaceArchived",
+          "spaceAsset",
+          "spaceHidden",
+        ],
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": true,
+        "hasFavorites": true,
+        "hasUnnamedPeople": false,
+        "mediaTypes": [
+          "IMAGE",
+        ],
+        "people": [],
+        "ratings": [],
+        "tags": [
+          {
+            "id": "tagEditor",
+            "value": "tagEditor",
+          },
+          {
+            "id": "tagSpace",
+            "value": "tagSpace",
+          },
+        ],
+      },
+      "makes": [
+        "albumSpaceAsset",
+        "contributedAsset",
+        "editorAsset",
+        "libraryAsset",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset",
+        "spaceHidden",
+      ],
+      "tags": [
+        "tagEditor",
+        "tagSpace",
+      ],
+    },
+    "spaceAlbum": {
+      "facets": {
+        "aspectClasses": [],
+        "cameraMakes": [
+          "albumSpaceAsset",
+          "contributedAsset",
+        ],
+        "countries": [
+          "albumSpaceAsset",
+          "contributedAsset",
+        ],
+        "hasAssetsInAlbum": true,
+        "hasAssetsNotInAlbum": false,
+        "hasFavorites": true,
+        "hasUnnamedPeople": false,
+        "mediaTypes": [
+          "IMAGE",
+        ],
+        "people": [],
+        "ratings": [],
+        "tags": [],
+      },
+      "makes": [
+        "albumSpaceAsset",
+        "contributedAsset",
+      ],
+      "tags": [
+        "tagEditor",
+        "tagOwn",
+        "tagSpace",
+      ],
     },
   },
   "stranger": {
     "default": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "strangerAsset",
         ],
@@ -9851,7 +13968,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "strangerHuman",
+            "name": "Ann (stranger)",
+            "primaryProfile": {
+              "id": "strangerHuman",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [],
       },
@@ -9867,6 +13993,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "shared": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "strangerAsset",
         ],
@@ -9880,7 +14007,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "strangerHuman",
+            "name": "Ann (stranger)",
+            "primaryProfile": {
+              "id": "strangerHuman",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [],
       },
@@ -9891,6 +14027,7 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
     },
     "sharedFavorites": {
       "facets": {
+        "aspectClasses": [],
         "cameraMakes": [
           "strangerAsset",
         ],
@@ -9904,7 +14041,16 @@ exports[`viewer-scope RBAC oracle > search suggestions and filter facets 1`] = `
         "mediaTypes": [
           "IMAGE",
         ],
-        "people": [],
+        "people": [
+          {
+            "id": "strangerHuman",
+            "name": "Ann (stranger)",
+            "primaryProfile": {
+              "id": "strangerHuman",
+              "type": "user-person",
+            },
+          },
+        ],
         "ratings": [],
         "tags": [],
       },
@@ -10067,12 +14213,300 @@ exports[`viewer-scope RBAC oracle > shared links 1`] = `
     "spaceAlbumLink": "error:BadRequestException",
     "spaceLink": "error:BadRequestException",
   },
+  "stockOwner": {
+    "albumLink": [],
+    "individualLink": [
+      "ownArchived",
+      "ownAsset",
+    ],
+    "mine": "error:ForbiddenException",
+    "spaceAlbumLink": [],
+    "spaceLink": [
+      "editorAsset",
+      "spaceAsset",
+    ],
+  },
   "stranger": {
     "albumLink": "error:BadRequestException",
     "individualLink": "error:BadRequestException",
     "mine": "error:ForbiddenException",
     "spaceAlbumLink": "error:BadRequestException",
     "spaceLink": "error:BadRequestException",
+  },
+}
+`;
+
+exports[`viewer-scope RBAC oracle > spaces showing each asset (thumbnail badge) 1`] = `
+{
+  "albumEditor": {},
+  "albumLink": {},
+  "albumViewer": {},
+  "individualLink": {},
+  "owner": {
+    "albumSpaceAsset": [
+      "space",
+    ],
+    "contributedAsset": [
+      "space",
+    ],
+    "editorAsset": [
+      "space",
+    ],
+    "libraryAsset": [
+      "space",
+    ],
+    "petAsset": [
+      "space",
+    ],
+    "spaceArchived": [
+      "space",
+    ],
+    "spaceAsset": [
+      "space",
+    ],
+  },
+  "ownerElevated": {
+    "albumSpaceAsset": [
+      "space",
+    ],
+    "contributedAsset": [
+      "space",
+    ],
+    "editorAsset": [
+      "space",
+    ],
+    "libraryAsset": [
+      "space",
+    ],
+    "petAsset": [
+      "space",
+    ],
+    "spaceArchived": [
+      "space",
+    ],
+    "spaceAsset": [
+      "space",
+    ],
+  },
+  "partner": {},
+  "spaceAlbumLink": {},
+  "spaceEditor": {
+    "albumSpaceAsset": [
+      "space",
+    ],
+    "contributedAsset": [
+      "space",
+    ],
+    "editorAsset": [
+      "space",
+    ],
+    "libraryAsset": [
+      "space",
+    ],
+    "petAsset": [
+      "space",
+    ],
+    "spaceArchived": [
+      "space",
+    ],
+    "spaceAsset": [
+      "space",
+    ],
+  },
+  "spaceLink": {},
+  "spaceViewer": {
+    "albumSpaceAsset": [
+      "space",
+    ],
+    "contributedAsset": [
+      "space",
+    ],
+    "editorAsset": [
+      "space",
+    ],
+    "libraryAsset": [
+      "space",
+    ],
+    "petAsset": [
+      "space",
+    ],
+    "spaceArchived": [
+      "space",
+    ],
+    "spaceAsset": [
+      "space",
+    ],
+  },
+  "spaceViewerOff": {
+    "albumSpaceAsset": [
+      "space",
+    ],
+    "contributedAsset": [
+      "space",
+    ],
+    "editorAsset": [
+      "space",
+    ],
+    "libraryAsset": [
+      "space",
+    ],
+    "petAsset": [
+      "space",
+    ],
+    "spaceArchived": [
+      "space",
+    ],
+    "spaceAsset": [
+      "space",
+    ],
+  },
+  "stockOwner": {
+    "albumSpaceAsset": [
+      "space",
+    ],
+    "contributedAsset": [
+      "space",
+    ],
+    "editorAsset": [
+      "space",
+    ],
+    "libraryAsset": [
+      "space",
+    ],
+    "petAsset": [
+      "space",
+    ],
+    "spaceArchived": [
+      "space",
+    ],
+    "spaceAsset": [
+      "space",
+    ],
+  },
+  "stranger": {},
+}
+`;
+
+exports[`viewer-scope RBAC oracle > tag writes 1`] = `
+{
+  "albumEditor": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "albumLink": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "albumViewer": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "individualLink": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "owner": {
+    "bulk": 16,
+    "tagged": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "dupAsset",
+      "dupAsset2",
+      "editorAsset",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownHidden",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceHidden",
+      "spaceTrashed",
+      "stackAsset",
+    ],
+  },
+  "ownerElevated": {
+    "bulk": 18,
+    "tagged": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "dupAsset",
+      "dupAsset2",
+      "editorAsset",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownHidden",
+      "ownLocked",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceHidden",
+      "spaceLocked",
+      "spaceTrashed",
+      "stackAsset",
+    ],
+  },
+  "partner": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "spaceAlbumLink": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "spaceEditor": {
+    "bulk": 7,
+    "tagged": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "editorAsset",
+      "libraryAsset",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+    ],
+  },
+  "spaceLink": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "spaceViewer": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "spaceViewerOff": {
+    "bulk": 0,
+    "tagged": [],
+  },
+  "stockOwner": {
+    "bulk": 16,
+    "tagged": [
+      "albumSpaceAsset",
+      "contributedAsset",
+      "dupAsset",
+      "dupAsset2",
+      "editorAsset",
+      "libraryAsset",
+      "ownArchived",
+      "ownAsset",
+      "ownHidden",
+      "ownTrashed",
+      "petAsset",
+      "spaceArchived",
+      "spaceAsset",
+      "spaceHidden",
+      "spaceTrashed",
+      "stackAsset",
+    ],
+  },
+  "stranger": {
+    "bulk": 1,
+    "tagged": [
+      "strangerAsset",
+    ],
   },
 }
 `;
@@ -10148,6 +14582,13 @@ exports[`viewer-scope RBAC oracle > tags 1`] = `
       "tagSpace",
     ],
   },
+  "stockOwner": {
+    "default": [
+      "tagEditor",
+      "tagOwn",
+      "tagSpace",
+    ],
+  },
   "stranger": {
     "default": [],
   },
@@ -10210,6 +14651,12 @@ exports[`viewer-scope RBAC oracle > time buckets for trash with shared spaces, b
   "spaceViewerOff": {
     "trashShared": [],
   },
+  "stockOwner": {
+    "trashShared": [
+      "ownTrashed",
+      "spaceTrashed",
+    ],
+  },
   "stranger": {
     "trashShared": [],
   },
@@ -10260,6 +14707,14 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "shared": {
+      "assets": [],
+      "count": 0,
+    },
+    "sharedAnyVisibility": {
+      "assets": [],
+      "count": 0,
+    },
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
@@ -10271,6 +14726,9 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": {
       "assets": [],
       "count": 0,
@@ -10295,11 +14753,16 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
     "personal": "error:BadRequestException",
     "personalAnyVisibility": "error:BadRequestException",
     "personalPlain": "error:BadRequestException",
+    "shared": "error:BadRequestException",
+    "sharedAnyVisibility": "error:BadRequestException",
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
     "stacked": "error:BadRequestException",
     "tag": "error:BadRequestException",
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": "error:BadRequestException",
     "trashShared": "error:BadRequestException",
   },
@@ -10347,6 +14810,14 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "shared": {
+      "assets": [],
+      "count": 0,
+    },
+    "sharedAnyVisibility": {
+      "assets": [],
+      "count": 0,
+    },
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
@@ -10358,6 +14829,9 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": {
       "assets": [],
       "count": 0,
@@ -10376,11 +14850,16 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
     "personal": "error:BadRequestException",
     "personalAnyVisibility": "error:BadRequestException",
     "personalPlain": "error:BadRequestException",
+    "shared": "error:BadRequestException",
+    "sharedAnyVisibility": "error:BadRequestException",
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
     "stacked": "error:BadRequestException",
     "tag": "error:BadRequestException",
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": "error:BadRequestException",
     "trashShared": "error:BadRequestException",
   },
@@ -10490,6 +14969,38 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       ],
       "count": 8,
     },
+    "shared": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 10,
+    },
+    "sharedAnyVisibility": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 12,
+    },
     "space": {
       "assets": [
         "albumSpaceAsset",
@@ -10532,6 +15043,26 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "count": 9,
     },
     "tag": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageOwn": {
+      "assets": [
+        "ownAsset*",
+      ],
+      "count": 1,
+    },
+    "tagPageSpace": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageSpaceAnyVisibility": {
       "assets": [
         "libraryAsset",
         "spaceAsset*",
@@ -10659,6 +15190,38 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       ],
       "count": 8,
     },
+    "shared": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 10,
+    },
+    "sharedAnyVisibility": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 12,
+    },
     "space": {
       "assets": [
         "albumSpaceAsset",
@@ -10701,6 +15264,26 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "count": 9,
     },
     "tag": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageOwn": {
+      "assets": [
+        "ownAsset*",
+      ],
+      "count": 1,
+    },
+    "tagPageSpace": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageSpaceAnyVisibility": {
       "assets": [
         "libraryAsset",
         "spaceAsset*",
@@ -10770,6 +15353,14 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "shared": {
+      "assets": [],
+      "count": 0,
+    },
+    "sharedAnyVisibility": {
+      "assets": [],
+      "count": 0,
+    },
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
@@ -10781,6 +15372,9 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": {
       "assets": [],
       "count": 0,
@@ -10799,6 +15393,8 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
     "personal": "error:BadRequestException",
     "personalAnyVisibility": "error:BadRequestException",
     "personalPlain": "error:BadRequestException",
+    "shared": "error:BadRequestException",
+    "sharedAnyVisibility": "error:BadRequestException",
     "space": "error:BadRequestException",
     "spaceAlbum": {
       "assets": [
@@ -10810,6 +15406,9 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
     "spaceFavorites": "error:BadRequestException",
     "stacked": "error:BadRequestException",
     "tag": "error:BadRequestException",
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": "error:BadRequestException",
     "trashShared": "error:BadRequestException",
   },
@@ -10862,6 +15461,24 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       ],
       "count": 1,
     },
+    "shared": {
+      "assets": [
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceAsset*",
+      ],
+      "count": 4,
+    },
+    "sharedAnyVisibility": {
+      "assets": [
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceAsset*",
+      ],
+      "count": 4,
+    },
     "space": {
       "assets": [
         "albumSpaceAsset",
@@ -10904,6 +15521,21 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       ],
       "count": 2,
     },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageSpaceAnyVisibility": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
     "trash": {
       "assets": [],
       "count": 0,
@@ -10922,11 +15554,16 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
     "personal": "error:BadRequestException",
     "personalAnyVisibility": "error:BadRequestException",
     "personalPlain": "error:BadRequestException",
+    "shared": "error:BadRequestException",
+    "sharedAnyVisibility": "error:BadRequestException",
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
     "stacked": "error:BadRequestException",
     "tag": "error:BadRequestException",
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": "error:BadRequestException",
     "trashShared": "error:BadRequestException",
   },
@@ -10978,6 +15615,28 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "shared": {
+      "assets": [
+        "albumSpaceAsset*",
+        "contributedAsset",
+        "editorAsset",
+        "libraryAsset*",
+        "petAsset",
+        "spaceAsset*",
+      ],
+      "count": 6,
+    },
+    "sharedAnyVisibility": {
+      "assets": [
+        "albumSpaceAsset*",
+        "contributedAsset",
+        "editorAsset",
+        "libraryAsset*",
+        "petAsset",
+        "spaceAsset*",
+      ],
+      "count": 6,
+    },
     "space": {
       "assets": [
         "albumSpaceAsset*",
@@ -11018,6 +15677,21 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "count": 6,
     },
     "tag": {
+      "assets": [
+        "libraryAsset*",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": {
+      "assets": [
+        "libraryAsset*",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageSpaceAnyVisibility": {
       "assets": [
         "libraryAsset*",
         "spaceAsset*",
@@ -11065,6 +15739,14 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "shared": {
+      "assets": [],
+      "count": 0,
+    },
+    "sharedAnyVisibility": {
+      "assets": [],
+      "count": 0,
+    },
     "space": {
       "assets": [
         "albumSpaceAsset",
@@ -11098,9 +15780,233 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": {
+      "assets": [],
+      "count": 0,
+    },
+    "tagPageSpaceAnyVisibility": {
+      "assets": [],
+      "count": 0,
+    },
     "trash": {
       "assets": [],
       "count": 0,
+    },
+    "trashShared": "error:BadRequestException",
+  },
+  "stockOwner": {
+    "archive": {
+      "assets": [
+        "ownArchived*",
+        "spaceArchived",
+      ],
+      "count": 2,
+    },
+    "favorites": {
+      "assets": [
+        "contributedAsset*",
+        "dupAsset*",
+        "editorAsset*",
+        "ownAsset*",
+        "spaceAsset*",
+      ],
+      "count": 5,
+    },
+    "hidden": {
+      "assets": [
+        "ownHidden",
+        "spaceHidden",
+      ],
+      "count": 2,
+    },
+    "locked": "error:UnauthorizedException",
+    "notFavorites": {
+      "assets": [
+        "albumSpaceAsset",
+        "dupAsset2",
+        "libraryAsset",
+        "petAsset",
+        "stackAsset",
+      ],
+      "count": 5,
+    },
+    "ownAlbum": {
+      "assets": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "count": 2,
+    },
+    "ownAlbumFavorites": {
+      "assets": [
+        "ownArchived*",
+        "ownAsset*",
+      ],
+      "count": 2,
+    },
+    "partnerTimeline": {
+      "assets": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 8,
+    },
+    "personal": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 10,
+    },
+    "personalAnyVisibility": {
+      "assets": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 10,
+    },
+    "personalPlain": {
+      "assets": [
+        "albumSpaceAsset",
+        "dupAsset*",
+        "dupAsset2",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 8,
+    },
+    "shared": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownAsset*",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 10,
+    },
+    "sharedAnyVisibility": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "ownArchived*",
+        "ownAsset*",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 12,
+    },
+    "space": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceArchived",
+        "spaceAsset*",
+      ],
+      "count": 7,
+    },
+    "spaceAlbum": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+      ],
+      "count": 2,
+    },
+    "spaceFavorites": {
+      "assets": [
+        "contributedAsset*",
+        "editorAsset*",
+        "spaceAsset*",
+      ],
+      "count": 3,
+    },
+    "stacked": {
+      "assets": [
+        "albumSpaceAsset",
+        "contributedAsset*",
+        "dupAsset*",
+        "dupAsset2",
+        "editorAsset*",
+        "libraryAsset",
+        "petAsset",
+        "spaceAsset*",
+        "stackAsset",
+      ],
+      "count": 9,
+    },
+    "tag": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageOwn": {
+      "assets": [
+        "ownAsset*",
+      ],
+      "count": 1,
+    },
+    "tagPageSpace": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "tagPageSpaceAnyVisibility": {
+      "assets": [
+        "libraryAsset",
+        "spaceAsset*",
+      ],
+      "count": 2,
+    },
+    "trash": {
+      "assets": [
+        "ownTrashed",
+        "spaceTrashed",
+      ],
+      "count": 2,
     },
     "trashShared": "error:BadRequestException",
   },
@@ -11145,6 +16051,18 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       ],
       "count": 1,
     },
+    "shared": {
+      "assets": [
+        "strangerAsset*",
+      ],
+      "count": 1,
+    },
+    "sharedAnyVisibility": {
+      "assets": [
+        "strangerAsset*",
+      ],
+      "count": 1,
+    },
     "space": "error:BadRequestException",
     "spaceAlbum": "error:BadRequestException",
     "spaceFavorites": "error:BadRequestException",
@@ -11158,6 +16076,9 @@ exports[`viewer-scope RBAC oracle > timeline buckets and bucket contents 1`] = `
       "assets": [],
       "count": 0,
     },
+    "tagPageOwn": "error:BadRequestException",
+    "tagPageSpace": "error:BadRequestException",
+    "tagPageSpaceAnyVisibility": "error:BadRequestException",
     "trash": {
       "assets": [],
       "count": 0,

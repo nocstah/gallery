@@ -1,11 +1,11 @@
 <script lang="ts">
-  import SearchPeople from '$lib/components/faces-page/PeopleSearch.svelte';
-  import { bestMatchFirst, sortInPeopleOrder } from '$lib/utils/people-order';
+  import PeopleSearch from '#lib/components/faces-page/PeopleSearch.svelte';
+  import { bestMatchFirst, sortInPeopleOrder } from '#lib/utils/people-order.ts';
   import { type PersonResponseDto } from '@immich/sdk';
+  import { IconButton } from '@immich/ui';
+  import { mdiSwapVertical } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import FaceThumbnail from './FaceThumbnail.svelte';
-  import { mdiSwapVertical } from '@mdi/js';
-  import { IconButton } from '@immich/ui';
 
   interface Props {
     people: PersonResponseDto[];
@@ -33,7 +33,7 @@
 
 <div class="flex h-14 w-full shrink-0 place-items-center gap-2 md:gap-4">
   <div class="min-w-0 grow md:w-96 md:grow-0">
-    <SearchPeople type="searchBar" placeholder={$t('search_people')} bind:searchName={name} bind:searchedPeopleLocal />
+    <PeopleSearch type="searchBar" placeholder={$t('search_people')} bind:searchName={name} bind:searchedPeopleLocal />
   </div>
 
   {#if handleSearch}

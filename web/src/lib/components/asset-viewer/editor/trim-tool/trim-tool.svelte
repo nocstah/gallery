@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { trimManager, TrimManager } from '$lib/managers/edit/trim-manager.svelte';
+  import { TrimManager, trimManager } from '#lib/managers/edit/trim-manager.svelte.ts';
   import { t } from 'svelte-i18n';
 
   const formatTime = TrimManager.formatTime;
 
   function parseTime(value: string): number | undefined {
-    const match = value.match(/^(\d+):(\d{2})(?:\.(\d))?$/);
+    const match = /^(\d+):(\d{2})(?:\.(\d))?$/.exec(value);
     if (!match) {
       return undefined;
     }

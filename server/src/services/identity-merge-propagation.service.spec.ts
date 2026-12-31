@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { JobName, SharedSpaceActivityType } from 'src/enum.js';
-import { PersonRepository } from 'src/repositories/person.repository.js';
+import { GalleryPersonRepository } from 'src/gallery/repositories/gallery-person.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { IdentityMergePropagationService, MergeProfile } from 'src/services/identity-merge-propagation.service.js';
 
@@ -48,6 +48,16 @@ class PersonalMergeDb {
   // builders above — this is a no-op stub that only needs to satisfy the chained call shape without throwing.
   insertInto(table: string) {
     return new PersonalMergeInsertBuilder(this, table);
+  }
+
+  // The identity-favorite helpers (reconcileIdentityFavorites, moveIdentityFavorites) run raw SQL, which Kysely
+  // executes through this. No fixture here seeds face_identity_favorite, so it answers with no rows.
+  getExecutor() {
+    return {
+      transformQuery: (node: unknown) => node,
+      compileQuery: (node: unknown) => ({ query: node, sql: '', parameters: [] }),
+      executeQuery: () => Promise.resolve({ rows: [] }),
+    };
   }
 }
 
@@ -509,7 +519,7 @@ const makeService = (profiles: MergeProfile[], options: { unrepairableSpaceIds?:
   const unrepairableSpaceIds = new Set(options.unrepairableSpaceIds);
   const transaction = { transaction: true };
   const databaseRepository = {
-    transaction: vi.fn((callback: (db: typeof transaction) => Promise<unknown>) => callback(transaction)),
+    runInTransaction: vi.fn((callback: (db: typeof transaction) => Promise<unknown>) => callback(transaction)),
   };
   const personRepository = {
     lockPeopleForMerge: vi.fn().mockResolvedValue(void 0),
@@ -553,6 +563,8 @@ const makeService = (profiles: MergeProfile[], options: { unrepairableSpaceIds?:
     ),
     linkPersonFaces: vi.fn().mockResolvedValue(void 0),
     mergeIdentitiesAfterProfileResolution: vi.fn().mockResolvedValue(void 0),
+    markManualLinks: vi.fn().mockResolvedValue(void 0),
+    carryManualLinks: vi.fn().mockResolvedValue(void 0),
     // Mirrors the repository contract: a ref resolves only to a profile the actor may repair — their own
     // person, or a space person in a space where they are Owner/Editor. Anything else resolves to null and
     // the whole merge is refused.
@@ -614,6 +626,7 @@ const makeService = (profiles: MergeProfile[], options: { unrepairableSpaceIds?:
     jobRepository: jobRepository as never,
     logger: logger as never,
     personRepository: personRepository as never,
+    galleryPersonRepository: personRepository as never,
     sharedSpaceRepository: sharedSpaceRepository as never,
   });
 
@@ -646,6 +659,7 @@ const nonDestructivePlan = () => ({
   sourceIdentityIds: ['identity-y'],
   personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
   spaceProfileMerges: [],
+  manualLinkPersonIds: [],
   profileIdentityUpdates: [],
   affectedOwnerIds: ['owner-1'],
   repointedOwnerIds: [],
@@ -656,7 +670,7 @@ const nonDestructivePlan = () => ({
   activityEvents: [],
 });
 
-describe(PersonRepository.name, () => {
+describe(GalleryPersonRepository.name, () => {
   describe('mergePersonProfile', () => {
     it('preserves target personal name, birth date, color, species, hidden, favorite, and feature face', async () => {
       const db = new PersonalMergeDb(
@@ -691,7 +705,7 @@ describe(PersonRepository.name, () => {
           { id: 'source-face', personGroupId: 'source-person', deletedAt: null, isVisible: true },
         ],
       );
-      const sut = new PersonRepository(db as never);
+      const sut = new GalleryPersonRepository(db as never);
 
       const result = await sut.mergePersonProfile(
         { sourcePersonId: 'source-person', targetPersonId: 'target-person', targetIdentityId: 'identity-target' },
@@ -752,7 +766,7 @@ describe(PersonRepository.name, () => {
         ],
         [],
       );
-      const sut = new PersonRepository(db as never);
+      const sut = new GalleryPersonRepository(db as never);
 
       await sut.mergePersonProfile(
         { sourcePersonId: 'source-person', targetPersonId: 'target-person', targetIdentityId: 'identity-target' },
@@ -804,7 +818,7 @@ describe(PersonRepository.name, () => {
         ],
         [{ id: 'source-face', personGroupId: 'source-person', deletedAt: null, isVisible: true }],
       );
-      const sut = new PersonRepository(db as never);
+      const sut = new GalleryPersonRepository(db as never);
 
       const result = await sut.mergePersonProfile(
         { sourcePersonId: 'source-person', targetPersonId: 'target-person', targetIdentityId: 'identity-target' },
@@ -1795,6 +1809,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
           spaceProfileMerges: [],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: ['owner-1'],
           repointedOwnerIds: [],
@@ -1835,6 +1850,7 @@ describe('IdentityMergePropagationService', () => {
             sourceIdentityIds: ['identity-y'],
             personalProfileMerges: [{ ownerId: 'owner-b', targetPersonId: 'b-x', sourcePersonIds: ['b-y'] }],
             spaceProfileMerges: [],
+            manualLinkPersonIds: [],
             profileIdentityUpdates: [],
             affectedOwnerIds: ['owner-b'],
             repointedOwnerIds: [],
@@ -1894,6 +1910,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
           spaceProfileMerges: [],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: ['owner-1'],
           repointedOwnerIds: [],
@@ -1938,6 +1955,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
           spaceProfileMerges: [],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: ['owner-1'],
           repointedOwnerIds: [],
@@ -1977,6 +1995,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
           spaceProfileMerges: [],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: ['owner-1'],
           repointedOwnerIds: [],
@@ -2016,6 +2035,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [],
           spaceProfileMerges: [{ spaceId: 'space-a', targetPersonId: 'space-a-x', sourcePersonIds: ['space-a-y'] }],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: [],
           repointedOwnerIds: [],
@@ -2053,6 +2073,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [],
           spaceProfileMerges: [{ spaceId: 'space-a', targetPersonId: 'space-a-x', sourcePersonIds: ['space-a-y'] }],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: [],
           repointedOwnerIds: [],
@@ -2091,6 +2112,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [],
           spaceProfileMerges: [],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [
             { kind: 'person', profileId: 'person-z', identityId: 'identity-x' },
             { kind: 'space-person', profileId: 'space-a-y', identityId: 'identity-x' },
@@ -2134,6 +2156,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [],
           spaceProfileMerges: [],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [],
           affectedOwnerIds: [],
           repointedOwnerIds: [],
@@ -2182,6 +2205,7 @@ describe('IdentityMergePropagationService', () => {
           sourceIdentityIds: ['identity-y'],
           personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
           spaceProfileMerges: [{ spaceId: 'space-a', targetPersonId: 'space-a-x', sourcePersonIds: ['space-a-y'] }],
+          manualLinkPersonIds: [],
           profileIdentityUpdates: [
             { kind: 'person', profileId: 'person-z', identityId: 'identity-x' },
             { kind: 'space-person', profileId: 'space-a-z', identityId: 'identity-x' },
@@ -2216,7 +2240,7 @@ describe('IdentityMergePropagationService', () => {
         { actorUserId: 'owner-1' },
       );
 
-      expect(mocks.database.transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.database.runInTransaction).toHaveBeenCalledTimes(1);
       expect(mocks.person.mergePersonProfile).toHaveBeenCalledWith(expect.anything(), transaction);
       expect(mocks.faceIdentity.linkPersonFaces).toHaveBeenCalledWith(expect.anything(), transaction);
       expect(mocks.sharedSpace.mergeSpacePersonProfile).toHaveBeenCalledWith(expect.anything(), transaction);
@@ -2248,6 +2272,7 @@ describe('IdentityMergePropagationService', () => {
             sourceIdentityIds: ['identity-y'],
             personalProfileMerges: [{ ownerId: 'owner-1', targetPersonId: 'person-x', sourcePersonIds: ['person-y'] }],
             spaceProfileMerges: [],
+            manualLinkPersonIds: [],
             profileIdentityUpdates: [],
             affectedOwnerIds: ['owner-1'],
             repointedOwnerIds: [],
@@ -2261,7 +2286,7 @@ describe('IdentityMergePropagationService', () => {
         ),
       ).rejects.toThrow('collapse failed');
 
-      expect(mocks.database.transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.database.runInTransaction).toHaveBeenCalledTimes(1);
       expect(mocks.job.queue).not.toHaveBeenCalled();
     });
 
@@ -2277,7 +2302,7 @@ describe('IdentityMergePropagationService', () => {
         sut.mergePersonalPeople({ user: { id: 'owner-1' } } as never, 'person-x', ['person-y']),
       ).resolves.toEqual([{ id: 'person-y', success: true }]);
 
-      expect(mocks.database.transaction).toHaveBeenCalledTimes(1);
+      expect(mocks.database.runInTransaction).toHaveBeenCalledTimes(1);
       expect(mocks.person.mergePersonProfile).toHaveBeenCalled();
       expect(mocks.faceIdentity.mergeIdentitiesAfterProfileResolution).toHaveBeenCalled();
       expect(mocks.sharedSpace.logActivity).toHaveBeenCalledWith(

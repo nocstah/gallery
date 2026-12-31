@@ -1,34 +1,50 @@
 <script lang="ts">
-  import SpaceActivityFeed from '$lib/components/spaces/space-activity-feed.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { spaceUiManager } from '$lib/managers/space-ui-manager.svelte';
-  import { handleError } from '$lib/utils/handle-error';
-  import { appendUniqueById } from '$lib/utils/people-utils';
-  import { getSpaceActivities, SharedSpaceRole } from '@immich/sdk';
+  import SpaceActivityFeed from '#lib/components/spaces/space-activity-feed.svelte';
+  import { authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { spaceUiManager } from '#lib/managers/space-ui-manager.svelte.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import { appendUniqueById } from '#lib/utils/people-utils.ts';
+  import { SharedSpaceRole, getSpaceActivities } from '@immich/sdk';
   import { t } from 'svelte-i18n';
   import type { PageData } from './$types';
 
   const ACTIVITY_PAGE_SIZE = 20;
 
   let { data }: { data: PageData } = $props();
-  const space = $derived(data.space);
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && Array.isArray(next.activities),
+  );
+  const current = $derived(routeData.current);
+  const space = $derived(current.space);
 
   // Local Omarchy layer: what an empty feed offers, by what this member may do: an editor adds photos (the Space's
   // Photos opens in its add mode, as the bar's Add photos does), and the owner can bring someone in
   const role = $derived.by(() => {
-    const userId = authManager.authenticated ? authManager.user.id : undefined;
-    return data.members?.find((member) => member.userId === userId)?.role;
+    const userId = authUser()?.id;
+    return current.members?.find((member) => member.userId === userId)?.role;
   });
   const isOwner = $derived(role === SharedSpaceRole.Owner);
   const isEditor = $derived(isOwner || role === SharedSpaceRole.Editor);
 
-  let activities = $state(data.activities);
-  let hasMoreActivities = $state(data.hasMoreActivities);
-  let activityOffset = $state(data.activities.length);
+  let activities = $derived(current.activities);
+  let hasMoreActivities = $derived(current.hasMoreActivities);
+  let activityOffset = $derived(current.activities.length);
+  let loadGeneration = 0;
+
+  $effect(() => {
+    void current;
+    loadGeneration++;
+  });
 
   async function loadMoreActivities() {
+    const targetSpaceId = space.id;
+    const generation = loadGeneration;
     try {
-      const result = await getSpaceActivities({ id: space.id, limit: ACTIVITY_PAGE_SIZE, offset: activityOffset });
+      const result = await getSpaceActivities({ id: targetSpaceId, limit: ACTIVITY_PAGE_SIZE, offset: activityOffset });
+      if (generation !== loadGeneration || space.id !== targetSpaceId) {
+        return;
+      }
       // Merged by id: this feed grows at the head, so anything written in the space while it is
       // open pushes the OFFSET boundary down and re-sends a row this page already holds -- and the
       // items are rendered in a keyed block, which a repeated id kills outright. The offset still
@@ -38,7 +54,9 @@
       activityOffset += result.length;
       hasMoreActivities = result.length === ACTIVITY_PAGE_SIZE;
     } catch (error) {
-      handleError(error, $t('errors.error_loading_activities'));
+      if (generation === loadGeneration && space.id === targetSpaceId) {
+        handleError(error, $t('errors.error_loading_activities'));
+      }
     }
   }
 </script>

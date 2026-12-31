@@ -3,8 +3,8 @@
   // albums' tree under Albums (sidebar/album-tree.svelte): the page itself is the first row, as Albums is in the main
   // sidebar, lit at the top level; below it the tree, a level one rem further in, each row with a chevron when it holds
   // more, the row on screen inverted and the rows above it open. Names are read in the UI face, not upstream's mono.
-  import SidebarNavItem from '$lib/components/sidebar/sidebar-nav-item.svelte';
-  import type { TreeNode } from '$lib/utils/tree-utils';
+  import SidebarNavItem from '#lib/components/sidebar/sidebar-nav-item.svelte';
+  import type { TreeNode } from '#lib/utils/tree-utils.ts';
   import { Icon, type IconLike, type IconProps } from '@immich/ui';
   import { mdiChevronDown, mdiChevronRight } from '@mdi/js';
   import { tick, untrack } from 'svelte';
@@ -75,9 +75,9 @@
 
 {#snippet level(parent: TreeNode, depth: number)}
   {#each childrenOf(parent) as node (node.path)}
-    {@const filled = node.size > 0}
-    {@const isOpen = filled && open.has(node.path)}
-    {@const current = node.path === active}
+    {const filled = $derived(node.size > 0)}
+    {const isOpen = $derived(filled && open.has(node.path))}
+    {const current = $derived(node.path === active)}
     <li>
       <div class="ws-tree-row" style:--depth={depth} data-active={current}>
         {#if filled}
@@ -141,20 +141,26 @@
   /* the albums' tree's rows (sidebar/album-tree.svelte), measure for measure */
   .ws-tree,
   .ws-tree-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ws-nav-row-gap, 0.125rem);
     list-style: none;
     margin: 0;
     padding: 0;
   }
   .ws-tree {
-    padding-block: 2px 6px;
+    padding-block: var(--ws-nav-row-gap, 0.125rem) 0;
+  }
+  .ws-tree-group {
+    margin-top: var(--ws-nav-row-gap, 0.125rem);
   }
   .ws-tree-row {
     display: flex;
     align-items: center;
     gap: 2px;
-    min-height: 2rem;
+    min-height: var(--ws-nav-row-h, 2.375rem);
     margin-inline: 0.75rem;
-    padding-inline: calc(1.25rem + var(--depth) * 1rem) 0.5rem;
+    padding-inline: calc(1.25rem + var(--depth) * 1rem) 0.75rem;
     border-radius: var(--ws-radius);
     color: var(--immich-ui-dark);
   }
@@ -184,9 +190,10 @@
     display: flex;
     flex: 1;
     align-items: center;
-    gap: 0.5rem;
+    align-self: stretch;
+    gap: 0.625rem;
     min-width: 0;
-    padding-block: 0.3rem;
+    padding-block: 0.4375rem;
     color: inherit;
     font-size: var(--ws-text-ui);
     font-weight: 500;

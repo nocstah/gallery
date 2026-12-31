@@ -1,7 +1,13 @@
 import { AuthDto } from 'src/dtos/auth.dto.js';
 import { AssetVisibility } from 'src/enum.js';
 import { TimelineHiddenScope } from 'src/utils/shared-space-album-scope.js';
-import { ViewerScope, ViewerScopeRequest, ViewerSurface, resolveViewerScope } from 'src/utils/viewer-scope.js';
+import {
+  ViewerScope,
+  ViewerScopeRequest,
+  ViewerSurface,
+  resolveViewerScope,
+  structuredSearchViewerRequest,
+} from 'src/utils/viewer-scope.js';
 import { AuthFactory } from 'test/factories/auth.factory.js';
 import { newUuid } from 'test/small.factory.js';
 
@@ -418,5 +424,29 @@ describe('resolveViewerScope', () => {
     await resolveViewerScope(repos, authFor(), 'timeline', { userId, withSharedSpaces: true, isFavorite: true }, trx);
 
     expect(sharedSpaceRepository.getAllMemberSpaceIds).toHaveBeenCalledWith(userId, trx);
+  });
+
+  // F6: a stock or third-party client sends takenAfter/takenBefore as upstream defines them.
+  it('keeps upstream’s taken range for a stock client on the search surface only', async () => {
+    const { repos } = setup();
+    const stock = { ...authFor(), stockClient: true as const };
+
+    await expect(resolveViewerScope(repos, stock, 'search', {})).resolves.toMatchObject({ upstreamTakenRange: true });
+    await expect(resolveViewerScope(repos, authFor(), 'search', {})).resolves.not.toHaveProperty('upstreamTakenRange');
+    await expect(resolveViewerScope(repos, stock, 'timeline', { userId })).resolves.not.toHaveProperty(
+      'upstreamTakenRange',
+    );
+  });
+});
+
+describe('structuredSearchViewerRequest', () => {
+  it('rejects aspectClasses next to a structured filter, which would otherwise answer with a wider set', () => {
+    expect(() => structuredSearchViewerRequest({ filter: {}, aspectClasses: ['square'] }, [])).toThrow(
+      'aspectClasses and libraryView need the flat search fields',
+    );
+  });
+
+  it('treats an empty aspectClasses list as no filter', () => {
+    expect(() => structuredSearchViewerRequest({ filter: {}, aspectClasses: [] }, [])).not.toThrow();
   });
 });

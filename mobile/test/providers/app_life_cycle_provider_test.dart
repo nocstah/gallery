@@ -43,7 +43,6 @@ class TestAuthNotifier extends AuthNotifier {
         ref,
       ) {
     state = const AuthState(
-      deviceId: 'device-1',
       userId: 'user-1',
       userEmail: 'user@example.com',
       name: 'User',
@@ -119,6 +118,7 @@ void main() {
     logService = await LogService.init(
       logRepository: logRepository,
       settingsRepository: settingsRepository,
+      storeService: MockStoreService(),
       shouldBuffer: false,
     );
   });

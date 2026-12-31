@@ -38,7 +38,6 @@ class _MockAuthNotifier extends StateNotifier<AuthState> with Mock implements Au
   _MockAuthNotifier(String userId)
     : super(
         AuthState(
-          deviceId: 'device-1',
           userId: userId,
           userEmail: '$userId@test.dev',
           name: userId,
@@ -58,6 +57,7 @@ class _StubCurrentUserNotifier extends CurrentUserProvider {
 UserDto _user(String id) => UserDto(id: id, email: '$id@example.com', name: id, profileChangedAt: DateTime(2024));
 
 RemoteAlbum _albumFixture(String ownerId) => RemoteAlbum(
+  isPinned: false,
   id: 'album-1',
   name: 'Test Album',
   ownerId: ownerId,

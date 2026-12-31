@@ -34,10 +34,8 @@ class MemoryData {
 
   String? get title => raw['title'] as String?;
 
-  // ignore: unused-code
   String? get subtitle => raw['subtitle'] as String?;
 
-  // ignore: unused-code
   MemoryData copyWith({Map<String, dynamic>? raw}) {
     return MemoryData(raw ?? this.raw);
   }
@@ -73,7 +71,7 @@ class MemoryData {
 
 /// A specialized collection of assets with some novel display mechanism
 // TODO(agg23): MemoryRepository currently mutates `assets`
-@Freezed(makeCollectionsUnmodifiable: false)
+@freezed
 abstract class Memory with _$Memory {
   const factory Memory({
     required String id,

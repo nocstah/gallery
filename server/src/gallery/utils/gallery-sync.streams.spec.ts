@@ -1,4 +1,5 @@
 import { Writable } from 'node:stream';
+import { TransactionHandle } from 'src/database.js';
 import { SyncEntityType, SyncRequestType } from 'src/enum.js';
 import { GallerySyncRepository } from 'src/gallery/repositories/gallery-sync.repository.js';
 import { GallerySyncStreams } from 'src/gallery/utils/gallery-sync.streams.js';
@@ -10,6 +11,7 @@ import { makeStream } from 'test/utils.js';
 const upstreamRequestTypes = new Set<string>([
   'AlbumsV1',
   'AlbumsV2',
+  'AlbumsV3',
   'AlbumUsersV1',
   'AlbumToAssetsV1',
   'AlbumAssetsV1',
@@ -39,6 +41,7 @@ const upstreamRequestTypes = new Set<string>([
   'AssetFacesV2',
   'AssetFacesV3',
   'UserMetadataV1',
+  'PendingResetV1',
 ]);
 
 const upstreamEntityTypes = new Set<string>([
@@ -70,6 +73,7 @@ const upstreamEntityTypes = new Set<string>([
   'PartnerStackV1',
   'AlbumV1',
   'AlbumV2',
+  'AlbumV3',
   'AlbumDeleteV1',
   'AlbumUserV1',
   'AlbumUserBackfillV1',
@@ -101,6 +105,7 @@ const upstreamEntityTypes = new Set<string>([
   'AssetFaceV3',
   'AssetFaceDeleteV1',
   'UserMetadataV1',
+  'SyncPendingResetV1',
   'UserMetadataDeleteV1',
   'SyncAckV1',
   'SyncResetV1',
@@ -139,7 +144,7 @@ const streamHandler = async (type: SyncRequestType) => {
   const handlers = GallerySyncStreams.handlers({
     repository,
     upsertBackfillCheckpoint: () => Promise.resolve(),
-    options: { nowId: 'now-id', userId: 'user-id' },
+    options: { trx: {} as TransactionHandle, nowId: 'now-id', userId: 'user-id' },
     response,
     checkpointMap,
     sessionId: 'session-id',

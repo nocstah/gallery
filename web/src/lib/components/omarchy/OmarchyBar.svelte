@@ -1,41 +1,46 @@
 <script lang="ts">
   // Local Omarchy layer: the one bar. User pages get this in place of upstream's NavigationBar (which stays for the
   // admin shell): the menu and the mark on the left; the page's own content in the middle (Photos: its month heading
-  // and time ruler, lib/managers/bar-slot); and on the right search (an icon that opens into the search field), undo
+  // and time ruler, passed through UserPageLayout); and on the right search (an icon that opens into the search field), undo
   // (the recent actions that can be taken back), the view menu, upload, notifications and the account. One 56px row,
   // so the photos start right under it. On a phone upload waits for a wider screen and notifications move into the
   // account menu, so the page's title row has the room.
-  import { page } from '$app/state';
-  import { clickOutside } from '$lib/actions/click-outside';
-  import BarSearch from '$lib/components/omarchy/BarSearch.svelte';
-  import BarUndo from '$lib/components/omarchy/BarUndo.svelte';
-  import BarViewMenu from '$lib/components/omarchy/BarViewMenu.svelte';
-  import Logo from '$lib/components/shared-components/Logo.svelte';
-  import LibraryChip from '$lib/gallery/libraries/LibraryChip.svelte';
-  import AccountInfoPanel from '$lib/components/shared-components/navigation-bar/AccountInfoPanel.svelte';
-  import NotificationPanel from '$lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
-  import UserAvatar from '$lib/components/shared-components/UserAvatar.svelte';
-  import SkipLink from '$lib/elements/SkipLink.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { barSlot } from '$lib/managers/bar-slot.svelte';
-  import { Route } from '$lib/route';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import { notificationManager } from '$lib/stores/notification-manager.svelte';
-  import { sidebarModeStore } from '$lib/stores/sidebar-mode.svelte';
-  import { sidebarStore } from '$lib/stores/sidebar.svelte';
-  import { skipToContent } from '$lib/utils/skip-to-content';
+  import { clickOutside } from '#lib/actions/click-outside.ts';
+  import BarSearch from '#lib/components/omarchy/BarSearch.svelte';
+  import BarUndo from '#lib/components/omarchy/BarUndo.svelte';
+  import BarViewMenu from '#lib/components/omarchy/BarViewMenu.svelte';
+  import Logo from '#lib/components/shared-components/Logo.svelte';
+  import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
+  import AccountInfoPanel from '#lib/components/shared-components/navigation-bar/AccountInfoPanel.svelte';
+  import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
+  import SkipLink from '#lib/elements/SkipLink.svelte';
+  import LibraryChip from '#lib/gallery/libraries/LibraryChip.svelte';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
+  import { Route } from '#lib/route.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { sidebarModeStore } from '#lib/stores/sidebar-mode.svelte.ts';
+  import { sidebarStore } from '#lib/stores/sidebar.svelte.ts';
+  import { markNavbar } from '#lib/theme/chrome.svelte.ts';
+  import { skipToContent } from '#lib/utils/skip-to-content.ts';
   import { Icon } from '@immich/ui';
   import { mdiBellBadgeOutline, mdiBellOutline, mdiMenu, mdiTrayArrowUp } from '@mdi/js';
-  import { onMount } from 'svelte';
+  import { createQuery } from '@tanstack/svelte-query';
+  import type { Snippet } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { page } from '$app/state';
 
   type Props = {
     onUploadClick?: () => void;
     /** as NavigationBar: the menu button and the first column follow the rail-aware sidebar */
     railAware?: boolean;
+    /** middle content owned by the layout/page hosting this bar */
+    content?: Snippet;
+    /** extra tool icons placed before the bar's own actions */
+    tools?: Snippet;
   };
 
-  let { onUploadClick, railAware = false }: Props = $props();
+  let { onUploadClick, railAware = false, content, tools }: Props = $props();
 
   // the id upstream's NavigationBar gives its menu button (the sidebar returns focus to it), kept here rather than
   // imported, so the bar does not depend on the component it replaces
@@ -43,7 +48,9 @@
 
   let showAccount = $state(false);
   let showNotifications = $state(false);
-  const unread = $derived(notificationManager.notifications.length);
+  // what is unread (queries/notification.query: loaded with the bar, kept current by the websocket)
+  const notificationsQuery = createQuery(getNotificationsQuery);
+  const unread = $derived(notificationsQuery.data?.length ?? 0);
   // on a phone the bell lives in the account menu: a row there with what is unread, and a dot on the avatar while
   // something is; the panel opens from the account in its place
   const bellInAccount = $derived(mediaQueryManager.isPhone);
@@ -69,14 +76,6 @@
       ? `${authManager.user.name}, ${$t('notifications_unread_count', { values: { count: unread } })}`
       : authManager.user.name,
   );
-
-  onMount(async () => {
-    try {
-      await notificationManager.refresh();
-    } catch (error) {
-      console.error('Failed to load notifications on mount', error);
-    }
-  });
 
   // the menu button and the first column, exactly as NavigationBar sizes them, so the middle starts where the
   // content panel starts below
@@ -105,7 +104,12 @@
   };
 </script>
 
-<nav id="dashboard-navbar" class="ws-bar h-(--navbar-height) w-dvw max-md:h-(--navbar-height-md)" data-column={column}>
+<nav
+  id="dashboard-navbar"
+  class="ws-bar h-(--navbar-height) w-dvw max-md:h-(--navbar-height-md)"
+  data-column={column}
+  use:markNavbar
+>
   <!-- lands on the page's content: a page of photos on its grid, the first photo the next Tab (utils/skip-to-content) -->
   <SkipLink text={$t('skip_to_content')} onSkip={skipToContent} />
   <div class="ws-bar-start">
@@ -128,31 +132,20 @@
     <a class="ws-bar-mark" data-sveltekit-preload-data="hover" href={Route.photos()} aria-label={$t('photos')}>
       <!-- one step down the Logo scale (2.5rem -> 2rem): at 2.5rem the mark outweighed the 56px bar ("make the logo at
            the top slightly smaller") -->
-      <Logo variant={barSlot.content || !isExpandedLayout ? 'icon' : 'inline'} size="tiny" ink />
+      <Logo variant={content || !isExpandedLayout ? 'icon' : 'inline'} size="tiny" ink />
     </a>
     <!-- the open library, in the room the column leaves after the mark (gallery/libraries) -->
     <LibraryChip />
   </div>
 
-  <!-- A page's content is drawn here, outside the page, so a page that is being closed can still be asked for its
-       title after its data is gone (a Space left through Photos in the sidebar); each boundary keeps such a throw in the
-       bar instead of stopping the whole navigation, and starts over with the next page's content. -->
+  <!-- Scoped per layout/page via direct props rather than a global singleton so an incoming bar never renders
+       the outgoing route's snippet during SvelteKit 3 route swaps. -->
   <div class="ws-bar-middle">
-    {#key barSlot.content}
-      <svelte:boundary>
-        {@render barSlot.content?.()}
-        {#snippet failed()}{/snippet}
-      </svelte:boundary>
-    {/key}
+    {@render content?.()}
   </div>
 
   <div class="ws-bar-end">
-    {#key barSlot.tools}
-      <svelte:boundary>
-        {@render barSlot.tools?.()}
-        {#snippet failed()}{/snippet}
-      </svelte:boundary>
-    {/key}
+    {@render tools?.()}
     <BarSearch />
     <BarUndo />
     <BarViewMenu />
@@ -172,10 +165,10 @@
     {#if !bellInAccount}
       <div
         class="ws-bar-anchor"
-        use:clickOutside={{
+        {@attach clickOutside({
           onOutclick: () => (showNotifications = false),
           onEscape: () => (showNotifications = false),
-        }}
+        })}
       >
         <button
           type="button"
@@ -196,7 +189,7 @@
 
     <!-- the account, once someone is signed in (authManager.user throws before) -->
     {#if authManager.authenticated}
-      <div class="ws-bar-anchor" use:clickOutside={{ onOutclick: closeAccount, onEscape: closeAccount }}>
+      <div class="ws-bar-anchor" {@attach clickOutside({ onOutclick: closeAccount, onEscape: closeAccount })}>
         <button
           type="button"
           class="ws-bar-avatar"

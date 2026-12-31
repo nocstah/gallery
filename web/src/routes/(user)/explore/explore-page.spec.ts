@@ -1,20 +1,23 @@
+import TestWrapper from '#lib/gallery/components/query-test-wrapper.svelte';
+import { queryClient } from '#lib/queries/client.ts';
+import { getAllPeopleQuery } from '#lib/queries/person.query.ts';
+import { getExploreDataQuery } from '#lib/queries/search.query.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
+import { personFactory } from '#test/kioku/factories/person-factory.ts';
 import { Type, type AssetResponseDto, type PersonResponseDto, type SearchExploreResponseDto } from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/svelte';
 import type { Component } from 'svelte';
-import TestWrapper from '$lib/components/TestWrapper.svelte';
-import { assetFactory } from '@test-data/factories/asset-factory';
-import { personFactory } from '@test-data/factories/person-factory';
 import ExplorePage from './+page.svelte';
 
 // Local Omarchy layer: the places row ranks every place by its photos (managers/place-stats); here nothing is counted,
 // so the places keep the order they came in
-vi.mock('$lib/managers/place-stats.svelte', () => ({
-  placeStats: { settle: () => Promise.resolve(), get: () => undefined },
+vi.mock('#lib/managers/place-stats.svelte.ts', () => ({
+  placeStats: { settle: vi.fn(() => Promise.resolve()), get: () => undefined },
 }));
 
-vi.mock('$lib/components/layouts/UserPageLayout.svelte', async () => {
-  const { default: MockComponent } = await import('$lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
+vi.mock('#lib/components/layouts/UserPageLayout.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
   return { default: MockComponent };
 });
 
@@ -34,15 +37,16 @@ function renderPage(
   items: SearchExploreResponseDto[] = [],
   cities: AssetResponseDto[] = [],
 ) {
+  queryClient.setQueryData(getExploreDataQuery().queryKey, items);
+  queryClient.setQueryData(getAllPeopleQuery({ withHidden: false, withSharedSpaces: true }).queryKey, {
+    people,
+    total: people.length,
+    hidden: 0,
+    hasNextPage: false,
+  });
   const props = {
     data: {
-      explore: items,
-      people: {
-        people,
-        total: people.length,
-        hidden: 0,
-        hasNextPage: false,
-      },
+      memories: [],
       cities,
       week: [],
       meta: { title: 'Explore' },
@@ -167,5 +171,28 @@ describe('Explore page', () => {
     renderPage([], [], [assetFactory.build({ id: 'asset-1', exifInfo: { city: 'Cape Town', country: null } })]);
 
     expect(await screen.findByRole('link', { name: /Cape Town/ })).toHaveAttribute('href', '/photos?city=Cape%20Town');
+  });
+
+  it('aborts city-stats settlement on unmount and survives route teardown data without throwing', async () => {
+    const { placeStats } = await import('#lib/managers/place-stats.svelte.ts');
+    vi.mocked(placeStats.settle).mockClear();
+    const { rerender, unmount } = renderPage(
+      [makePerson()],
+      [],
+      [assetFactory.build({ id: 'asset-1', exifInfo: { city: 'Cape Town', country: 'South Africa' } })],
+    );
+
+    const signal = vi.mocked(placeStats.settle).mock.calls[0]?.[2];
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal?.aborted).toBe(false);
+
+    await rerender({
+      component: ExplorePage,
+      componentProps: { data: { meta: { title: 'Photos' } } as never },
+    });
+    expect(screen.getByRole('link', { name: 'Alice' })).toBeInTheDocument();
+
+    unmount();
+    expect(signal?.aborted).toBe(true);
   });
 });

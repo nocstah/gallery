@@ -1,6 +1,7 @@
+import type { Encode, Fit, Bitmap as NativeBitmap } from '@immich/native-core';
+import { WorkflowTrigger } from '@immich/plugin-sdk';
 import { ShallowDehydrateObject } from 'kysely';
 import { Mocked } from 'vitest';
-import type { ImageAdjust } from 'src/gallery/dtos/image-adjust.dto.js';
 import { VECTOR_EXTENSIONS } from 'src/constants.js';
 import { AssetFile } from 'src/database.js';
 import { UploadFieldName } from 'src/dtos/asset-media.dto.js';
@@ -18,10 +19,8 @@ import {
   ColorTransfer,
   DvProfile,
   DvSignalCompatibility,
-  ExifOrientation,
   H264Profile,
   HevcProfile,
-  ImageFormat,
   IntegrityReport,
   JobName,
   MemoryType,
@@ -33,6 +32,17 @@ import {
   TranscodeTarget,
   UserMetadataKey,
 } from 'src/enum.js';
+import type { ImageAdjust } from 'src/gallery/dtos/image-adjust.dto.js';
+import type {
+  GalleryJobItem,
+  GallerySystemMetadata,
+  IAssetDetectFacesJob,
+  IAssetEditJob,
+  IFacialRecognitionJob,
+  RuleMemoryData,
+} from 'src/gallery/types.js';
+
+export * from 'src/gallery/types.js';
 
 export type DeepPartial<T> = T extends Date
   ? T
@@ -44,53 +54,18 @@ export type DeepPartial<T> = T extends Date
 
 export type RepositoryInterface<T extends object> = Pick<T, keyof T>;
 
-export type FullsizeImageOptions = {
-  format: ImageFormat;
-  quality: number;
-  enabled: boolean;
-  progressive?: boolean;
-};
-
-export type ImageOptions = {
-  format: ImageFormat;
-  quality: number;
-  size: number;
-  progressive?: boolean;
-};
-
-export type RawImageInfo = {
-  width: number;
-  height: number;
-  channels: 1 | 2 | 3 | 4;
-};
-
-export type Bitmap = {
-  data: Buffer;
-  info: RawImageInfo;
-};
-
-type ImageColorOptions = {
-  colorspace: string;
-  processInvalidImages: boolean;
-};
-
-export interface DecodeToBufferOptions extends ImageColorOptions {
-  size?: number;
-  orientation?: ExifOrientation;
-}
+export type Bitmap = NativeBitmap & Disposable;
 
 export type TransformOptions = {
   size?: number;
-  fit?: 'inside' | 'outside';
+  fit?: Fit;
   edits?: AssetEditActionItem[];
   /** Gallery: the Adjust panel's colour adjustment, applied after `edits` (src/gallery/utils/image-adjust.ts). */
   adjust?: ImageAdjust;
 };
 
-export type GenerateThumbnailOptions = Pick<ImageOptions, 'format' | 'quality' | 'progressive'> &
-  ImageColorOptions &
-  TransformOptions;
-export type GenerateThumbhashOptions = ImageColorOptions & Pick<TransformOptions, 'edits' | 'adjust'>;
+export type GenerateThumbnailOptions = Encode & TransformOptions;
+export type GenerateThumbhashOptions = Pick<TransformOptions, 'edits' | 'adjust'>;
 
 export interface VideoStreamInfo {
   index: number;
@@ -103,6 +78,7 @@ export interface VideoStreamInfo {
   frameCount: number;
   frameRate: number | null;
   timeBase: number | null;
+  timeBaseNum: number | null;
   bitrate: number;
   pixelFormat: string;
   colorPrimaries: ColorPrimaries;
@@ -141,6 +117,7 @@ export interface VideoFormat {
   formatLongName?: string;
   duration: number;
   bitrate: number;
+  isFragmented: boolean;
 }
 
 export interface ImageDimensions {
@@ -180,6 +157,7 @@ export interface HlsCommandOptions {
   startSegment: number;
   target: TranscodeTarget;
   timeBase: number;
+  timeBaseNum: number;
   totalDuration: number;
 }
 
@@ -250,121 +228,18 @@ export interface IAssetDeleteJob extends IEntityJob {
 export interface ILibraryFileJob {
   libraryId: string;
   paths: string[];
-  progressCounter?: number;
-  totalAssets?: number;
-}
-
-export interface ILibraryBulkIdsJob {
-  libraryId: string;
-  importPaths: string[];
-  exclusionPatterns: string[];
-  assetIds: string[];
-  progressCounter: number;
-  totalAssets: number;
 }
 
 export interface IDeleteFilesJob extends IBaseJob {
   files: Array<string | null | undefined>;
 }
 
-export interface IAssetDetectFacesJob extends IEntityJob {
-  force?: boolean;
-}
-
 export interface IDeferrableJob extends IEntityJob {
   deferred?: boolean;
 }
 
-export interface IFacialRecognitionJob extends IDeferrableJob {
-  skipSharedSpaceMatch?: boolean;
-}
-
-export interface IPetRecognitionJob extends IDeferrableJob {
-  /**
-   * The species/breed label from ML pet detection. `asset_face` has no species column, so this is
-   * how the label reaches the point (Part B, brand-new-person creation) that needs it — set by
-   * `handlePetDetection` when it queues the job, and carried through the one deferred re-queue.
-   * Optional because a future caller without a freshly-detected label (e.g. Slice 6 reprocessing
-   * an existing unassigned face) may have none to offer.
-   */
-  label?: string;
-}
-
 export interface INightlyJob extends IBaseJob {
   nightly?: boolean;
-}
-
-export interface IFaceIdentityBackfillJob extends IBaseJob {
-  stage?: 'person' | 'space-person';
-  cursor?: string;
-  continuationId?: string;
-  /** Number of full re-scan passes this chain has already taken; capped to prevent endless loops. */
-  continuationCount?: number;
-}
-
-export interface IPersonSuggestionScanJob extends IBaseJob {
-  id: string;
-}
-
-export interface ISpacePersonSuggestionScanJob extends IBaseJob {
-  id: string;
-}
-
-export interface ISharedSpaceFaceMatchJob extends IBaseJob {
-  spaceId: string;
-  assetId: string;
-  source?: 'identity-backfill';
-}
-
-export interface ISharedSpaceFaceMatchAllJob extends IBaseJob {
-  spaceId: string;
-}
-
-export interface ISharedSpaceFaceMatchPageJob extends IBaseJob {
-  spaceId: string;
-  afterAssetId?: string;
-  batchSize?: number;
-}
-
-export interface ISharedSpaceLibraryFaceSyncJob extends IBaseJob {
-  spaceId: string;
-  libraryId: string;
-}
-
-export interface ISharedSpaceAlbumFaceSyncJob extends IBaseJob {
-  spaceId: string;
-  albumId: string;
-}
-
-export interface ISharedSpaceIdentityReconciliationJob extends IBaseJob {
-  spaceId: string;
-  userId?: string;
-  spacePersonId?: string;
-}
-
-export interface ISharedSpacePersonDedupJob extends IBaseJob {
-  spaceId: string;
-  /** 1-based pass number. Each dedup job runs one pass and re-queues the next with pass + 1. */
-  pass?: number;
-}
-
-export interface IFaceRepairScanJob extends IBaseJob {
-  scanId: string;
-}
-
-export interface ISharedSpacePersonMetadataBackfillJob extends IBaseJob {
-  cursor?: string;
-  identityId?: string;
-  limit?: number;
-}
-
-export interface ISharedSpaceBulkAddAssetsJob extends IBaseJob {
-  spaceId: string;
-  userId: string;
-}
-
-export interface ISharedSpaceAlbumGrantReconcileJob extends IBaseJob {
-  albumIds: string[];
 }
 
 export type EmailImageAttachment = {
@@ -380,6 +255,13 @@ export interface IEmailJob {
   text: string;
   imageAttachments?: EmailImageAttachment[];
 }
+
+export type IAppriseJob = {
+  recipientId: string;
+  title: string;
+  body: string;
+  type?: 'info' | 'success' | 'warning' | 'failure';
+};
 
 export interface INotifySignupJob extends IEntityJob {
   password?: string;
@@ -430,33 +312,6 @@ export interface IIntegrityPathWithChecksumJob {
   items: { path: string; reportId: string | null; checksum?: string | null }[];
 }
 
-export interface IStorageMigrationJob {
-  entityType: 'asset' | 'assetFile' | 'person' | 'user';
-  entityId: string;
-  fileType: string | null;
-  sourcePath: string;
-  batchId: string;
-  direction: 'toS3' | 'toDisk';
-  deleteSource: boolean;
-}
-
-export interface IStorageMigrationQueueAllJob {
-  direction: 'toS3' | 'toDisk';
-  deleteSource: boolean;
-  fileTypes: {
-    originals: boolean;
-    thumbnails: boolean;
-    previews: boolean;
-    fullsize: boolean;
-    encodedVideos: boolean;
-    sidecars: boolean;
-    personThumbnails: boolean;
-    profileImages: boolean;
-  };
-  concurrency: number;
-  batchId: string;
-}
-
 export interface IFacialRecognitionQueueAll extends INightlyJob {
   clusterGroupId?: string;
 }
@@ -467,18 +322,10 @@ export interface JobCounts {
   failed: number;
   delayed: number;
   waiting: number;
-  paused: number;
-}
-
-export interface JobTypeCounts {
-  name: JobName;
-  active: number;
-  waiting: number;
-  delayed: number;
-  paused: number;
 }
 
 export type JobItem =
+  | GalleryJobItem
   // Audit
   | { name: JobName.AuditTableCleanup; data?: IBaseJob }
 
@@ -523,15 +370,8 @@ export type JobItem =
   | { name: JobName.AssetDetectFacesQueueAll; data: IBaseJob }
   | { name: JobName.AssetDetectFaces; data: IAssetDetectFacesJob }
   | { name: JobName.FacialRecognitionQueueAll; data: IFacialRecognitionQueueAll }
-  | { name: JobName.PersonGenerateThumbnail; data: IPersonJob }
   | { name: JobName.FacialRecognition; data: IFacialRecognitionJob }
-  | { name: JobName.FaceIdentityBackfill; data: IFaceIdentityBackfillJob }
-  | { name: JobName.FaceIdentityMaintenanceAfterRecognition; data: IDelayedJob }
-  | { name: JobName.FaceSuggestionMaintenance; data: IBaseJob }
-  | { name: JobName.PersonSuggestionScanQueueAll; data: IBaseJob }
-  | { name: JobName.PersonSuggestionScan; data: IPersonSuggestionScanJob }
-  | { name: JobName.SpacePersonSuggestionScanQueueAll; data: IBaseJob }
-  | { name: JobName.SpacePersonSuggestionScan; data: ISpacePersonSuggestionScanJob }
+  | { name: JobName.PersonGenerateThumbnail; data: IPersonJob }
 
   // Smart Search
   | { name: JobName.SmartSearchQueueAll; data: IBaseJob }
@@ -551,6 +391,7 @@ export type JobItem =
 
   // Cleanup
   | { name: JobName.SessionCleanup; data?: IBaseJob }
+  | { name: JobName.AuthChallengeCleanup; data?: IBaseJob }
   | { name: JobName.HlsSessionCleanup; data?: IBaseJob }
 
   // Tags
@@ -560,12 +401,12 @@ export type JobItem =
   | { name: JobName.PersonCleanup; data?: IBaseJob }
   | { name: JobName.AssetDelete; data: IAssetDeleteJob }
   | { name: JobName.AssetDeleteCheck; data?: IBaseJob }
+  | { name: JobName.AssetUploadCleanup; data: IEntityJob }
+  | { name: JobName.AssetUploadCleanupQueueAll; data?: IBaseJob }
 
   // Library Management
   | { name: JobName.LibrarySyncFiles; data: ILibraryFileJob }
   | { name: JobName.LibrarySyncFilesQueueAll; data: IEntityJob }
-  | { name: JobName.LibrarySyncAssetsQueueAll; data: IEntityJob }
-  | { name: JobName.LibrarySyncAssets; data: ILibraryBulkIdsJob }
   | { name: JobName.LibraryRemoveAsset; data: ILibraryFileJob }
   | { name: JobName.LibraryDelete; data: IEntityJob }
   | { name: JobName.LibraryScanQueueAll; data?: IBaseJob }
@@ -573,6 +414,7 @@ export type JobItem =
 
   // Notification
   | { name: JobName.SendMail; data: IEmailJob }
+  | { name: JobName.SendApprise; data: IAppriseJob }
   | { name: JobName.NotifyAlbumInvite; data: INotifyAlbumInviteJob }
   | { name: JobName.NotifyAlbumUpdate; data: INotifyAlbumUpdateJob }
   | { name: JobName.NotifyUserSignup; data: INotifySignupJob }
@@ -584,16 +426,8 @@ export type JobItem =
   | { name: JobName.OcrQueueAll; data: IBaseJob }
   | { name: JobName.Ocr; data: IEntityJob }
 
-  // Pet Detection
-  | { name: JobName.PetDetectionQueueAll; data: IBaseJob }
-  | { name: JobName.PetDetection; data: IEntityJob }
-
-  // Pet Recognition
-  | { name: JobName.PetRecognitionQueueAll; data: INightlyJob }
-  | { name: JobName.PetRecognition; data: IPetRecognitionJob }
-
   // Workflow
-  | { name: JobName.WorkflowAssetTrigger; data: { workflowId: string; assetId: string } }
+  | { name: JobName.WorkflowAssetTrigger; data: { workflowId: string; assetId: string; trigger: WorkflowTrigger } }
 
   // Integrity
   | { name: JobName.IntegrityUntrackedFilesQueueAll; data?: IIntegrityJob }
@@ -608,37 +442,7 @@ export type JobItem =
   | { name: JobName.IntegrityDeleteReports; data: IIntegrityDeleteReportsJob }
 
   // Editor
-  | { name: JobName.AssetEditThumbnailGeneration; data: IEntityJob }
-
-  // Storage Backend Migration
-  | { name: JobName.StorageBackendMigrationQueueAll; data: IStorageMigrationQueueAllJob }
-  | { name: JobName.StorageBackendMigrationSingle; data: IStorageMigrationJob }
-
-  // Shared Space Face Recognition
-  | { name: JobName.SharedSpaceFaceMatch; data: ISharedSpaceFaceMatchJob }
-  | { name: JobName.SharedSpaceFaceMatchAll; data: ISharedSpaceFaceMatchAllJob }
-  | { name: JobName.SharedSpaceFaceMatchPage; data: ISharedSpaceFaceMatchPageJob }
-  | { name: JobName.SharedSpaceFaceMatchFromBackfill; data: ISharedSpaceFaceMatchJob }
-  | { name: JobName.SharedSpaceLibraryFaceSync; data: ISharedSpaceLibraryFaceSyncJob }
-  | { name: JobName.SharedSpaceAlbumFaceSync; data: ISharedSpaceAlbumFaceSyncJob }
-  | { name: JobName.SharedSpaceIdentityReconciliation; data: ISharedSpaceIdentityReconciliationJob }
-  | { name: JobName.SharedSpacePersonDedup; data: ISharedSpacePersonDedupJob }
-  | { name: JobName.SharedSpacePersonMetadataBackfill; data: ISharedSpacePersonMetadataBackfillJob }
-
-  // Shared Space Bulk Operations
-  | { name: JobName.SharedSpaceBulkAddAssets; data: ISharedSpaceBulkAddAssetsJob }
-
-  // Shared Space Album Grant Reconciliation
-  | { name: JobName.SharedSpaceAlbumGrantReconcile; data: ISharedSpaceAlbumGrantReconcileJob }
-  | { name: JobName.SharedSpaceAlbumGrantReconcileSweep; data?: IBaseJob }
-  | { name: JobName.SharedSpaceIdentityReconciliationSweep; data?: IBaseJob }
-
-  // Classification
-  | { name: JobName.AssetClassifyQueueAll; data: IBaseJob }
-  | { name: JobName.AssetClassify; data: IEntityJob }
-
-  // Face Repair
-  | { name: JobName.FaceRepairScan; data: IFaceRepairScanJob };
+  | { name: JobName.AssetEditThumbnailGeneration; data: IAssetEditJob };
 
 export type VectorExtension = (typeof VECTOR_EXTENSIONS)[number];
 
@@ -712,15 +516,6 @@ export type StorageAsset = {
 export type OnThisDayData = { year: number };
 export type BirthdayData = { personId: string; personName: string; year: number };
 
-export type RuleMemoryData = {
-  ruleId: string;
-  dedupeKey: string;
-  title?: string;
-  subtitle?: string;
-  score?: number;
-  context?: Record<string, unknown>;
-};
-
 export interface MemoryDataByType {
   [MemoryType.OnThisDay]: OnThisDayData;
   [MemoryType.Birthday]: BirthdayData;
@@ -740,25 +535,21 @@ export type MemoriesState = {
   /** rule memories have already been created through this date */
   lastRuleDate?: string;
   /**
-   * Overlap reconciliation has already swept history through this date. Set once by the one-off
-   * backfill; when it reaches today the backfill never runs again.
-   */
+  Overlap reconciliation has already swept history through this date. Set once by the one-off
+  backfill; when it reaches today the backfill never runs again.
+  */
   overlapBackfilledAt?: string;
 };
 export type MediaLocation = { location: string };
 
-export interface SystemMetadata extends Record<SystemMetadataKey, Record<string, any>> {
+export interface SystemMetadata extends GallerySystemMetadata {
   [SystemMetadataKey.AdminOnboarding]: { isOnboarded: boolean };
-  [SystemMetadataKey.ClassificationConfigState]: SystemConfig['classification'];
-  [SystemMetadataKey.FaceSuggestionDefaultOnState]: { sweptAt?: string };
   [SystemMetadataKey.FacialRecognitionState]: { lastRun?: string };
-  [SystemMetadataKey.PetRecognitionState]: { lastRun?: string; modelName?: string; pendingReprocess?: boolean };
   [SystemMetadataKey.License]: { licenseKey: string; activationKey: string; activatedAt: Date };
   [SystemMetadataKey.MaintenanceMode]: MaintenanceModeState;
   [SystemMetadataKey.MediaLocation]: MediaLocation;
-  [SystemMetadataKey.PersonSuggestionScanJobCleanupState]: { cleanedAt?: string };
+  [SystemMetadataKey.Setup]: { isComplete: true };
   [SystemMetadataKey.ReverseGeocodingState]: { lastUpdate?: string; lastImportFileName?: string };
-  [SystemMetadataKey.SharedSpaceFaceJobCleanupState]: { cleanedAt?: string };
   [SystemMetadataKey.SystemConfig]: DeepPartial<SystemConfig>;
   [SystemMetadataKey.SystemFlags]: DeepPartial<SystemFlags>;
   [SystemMetadataKey.VersionCheckState]: VersionCheckMetadata;
@@ -802,6 +593,14 @@ export type UserPreferences = {
     enabled: boolean;
     albumInvite: boolean;
     albumUpdate: boolean;
+  };
+  appriseNotifications: {
+    enabled: boolean;
+    albumInvite: boolean;
+    albumUpdate: boolean;
+    urls: string[];
+    useServerConfig: boolean;
+    tag: string;
   };
   download: {
     archiveSize: number;

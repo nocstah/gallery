@@ -1,3 +1,6 @@
+import { memoryCards } from '#lib/utils/memory-cards.ts';
+import { assetFactory } from '#test/kioku/factories/asset-factory.ts';
+import { BRIGHT } from '#test/kioku/thumbhash.ts';
 import {
   AssetTypeEnum,
   MemoryType,
@@ -5,14 +8,11 @@ import {
   type AssetResponseDto,
   type MemoryResponseDto,
 } from '@immich/sdk';
-import { memoryCards } from '$lib/utils/memory-cards';
-import { assetFactory } from '@test-data/factories/asset-factory';
-import { BRIGHT } from '@test-data/thumbhash';
 import {
+  LIVING_ALBUM,
   dimFilmsLast,
   inTimeOrder,
   livingAlbums,
-  LIVING_ALBUM,
   roomCaption,
   roomRequest,
   shareOut,
@@ -163,12 +163,11 @@ describe(todayReels.name, () => {
       type: MemoryType.OnThisDay,
       assets: lit('day', 8).map((photo) => ({ ...photo, localDateTime: '2001-10-18T10:00:00.000Z' })),
     } as MemoryResponseDto;
-    const trip = {
-      id: 'trip',
-      type: MemoryType.Rule,
+    const trip: MemoryResponseDto = {
+      ...memory('trip', MemoryType.Rule, 0),
       data: { ruleId: 'trip_anniversary' },
       assets: lit('trip', 4),
-    } as MemoryResponseDto;
+    };
 
     expect(todayReels(cardsOf([day, trip]), [], 10).map(({ key }) => key)).toEqual(['memory:trip', 'memory:day']);
   });

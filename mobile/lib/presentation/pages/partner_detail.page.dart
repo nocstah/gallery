@@ -19,10 +19,6 @@ class PartnerDetailPage extends StatelessWidget {
 
   const PartnerDetailPage({super.key, required this.partner});
 
-  // ignore: unused-code
-  static const timelineOverviewControlsEnabled = true;
-  static const partnerInfoBoxTopSliverHeight = 110.0;
-
   @override
   Widget build(BuildContext context) {
     return TimelineRouteScope(
@@ -30,9 +26,9 @@ class PartnerDetailPage extends StatelessWidget {
           ref.watch(timelineFactoryProvider).remoteAssets(partner.id, groupBy: groupBy, temporalScope: scope),
       child: Timeline(
         withGroupingPill: true,
+        justified: true,
         appBar: MesmerizingSliverAppBar(title: partner.name),
         topSliverWidget: _InfoBox(partner: partner),
-        topSliverWidgetHeight: PartnerDetailPage.partnerInfoBoxTopSliverHeight,
         bottomSheet: const PartnerDetailBottomSheet(),
       ),
     );

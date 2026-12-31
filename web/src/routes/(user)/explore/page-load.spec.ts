@@ -1,4 +1,4 @@
-import { sdkMock } from '$lib/__mocks__/sdk.mock';
+import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
 import { load } from './+page';
 
 const { authenticate, getFormatter } = vi.hoisted(() => ({
@@ -6,10 +6,10 @@ const { authenticate, getFormatter } = vi.hoisted(() => ({
   getFormatter: vi.fn(),
 }));
 
-vi.mock('$lib/utils/auth', () => ({ authenticate }));
-// Partial mock: upstream's loader pulls in the memory manager, which pulls in `$lib/utils` ->
+vi.mock('#lib/utils/auth.js', () => ({ authenticate }));
+// Partial mock: upstream's loader pulls in the memory manager, which pulls in `#lib/utils.ts` ->
 // `preferences.store` -> `getPreferredLocale`. Replacing the whole module would drop it.
-vi.mock(import('$lib/utils/i18n'), async (importOriginal) => ({
+vi.mock(import('#lib/utils/i18n.js'), async (importOriginal) => ({
   ...(await importOriginal()),
   getFormatter,
 }));
@@ -31,8 +31,11 @@ describe('explore page load', () => {
     await load({ url } as never);
 
     expect(authenticate).toHaveBeenCalledWith(url);
-    expect(sdkMock.getExploreData).toHaveBeenCalledWith();
-    expect(sdkMock.getAllPeople).toHaveBeenCalledWith({ withHidden: false, withSharedSpaces: true });
+    expect(sdkMock.getExploreData).toHaveBeenCalledOnce();
+    expect(sdkMock.getAllPeople).toHaveBeenCalledWith(
+      { withHidden: false, withSharedSpaces: true },
+      { signal: expect.any(AbortSignal) },
+    );
   });
 
   // Local Omarchy layer: every place, so the row can show those that hold the most photos (managers/place-stats)

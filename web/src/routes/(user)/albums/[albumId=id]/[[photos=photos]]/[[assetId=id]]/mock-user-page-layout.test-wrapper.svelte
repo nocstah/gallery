@@ -11,10 +11,12 @@
     description?: string;
     leading?: Snippet;
     buttons?: Snippet;
+    barTools?: Snippet;
     children?: Snippet;
   };
 
-  const { title, description, leading, buttons, children, hideNavbar, barFitsNavbar, scrollbar }: Props = $props();
+  const { title, description, leading, buttons, barTools, children, hideNavbar, barFitsNavbar, scrollbar }: Props =
+    $props();
 </script>
 
 <header data-testid="mock-page-bar">
@@ -22,6 +24,7 @@
   {#if title}<span data-testid="page-header">{title}</span>{/if}
   {#if description}<span data-testid="page-header-description">{description}</span>{/if}
   {@render buttons?.()}
+  {@render barTools?.()}
 </header>
 <main data-hide-navbar={hideNavbar} data-bar-fits-navbar={barFitsNavbar} data-scrollbar={scrollbar}>
   {@render children?.()}

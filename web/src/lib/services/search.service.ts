@@ -1,7 +1,8 @@
 import {
-  searchAssets,
   searchAssetStatistics,
+  searchAssets,
   searchSmart,
+  type AssetResponseDto,
   type MetadataSearchDto,
   type SmartSearchDto,
   type StatisticsSearchDto,
@@ -11,15 +12,18 @@ const COLLECT_PAGE_SIZE = 1000;
 
 export type SearchTerms = MetadataSearchDto & Pick<SmartSearchDto, 'query' | 'queryAssetId'>;
 
+export type CollectedSearchAsset = Pick<AssetResponseDto, 'id' | 'ownerId' | 'visibility'>;
+
 /**
- * Pages through the search API for the given filter and returns the ids of every matching asset.
- * IDs only — `withExif: false` keeps each page payload minimal.
- */
-export const collectSearchResultAssetIds = async (
+Pages through the search API for the given filter and returns the id, owner and visibility of every matching
+asset: what a caller needs to tell which of them a space accepts (see `resolveSpaceShareableAssetIds`). Only those
+fields are kept; `withExif: false` keeps each page payload minimal.
+*/
+export const collectSearchResultAssets = async (
   terms: SearchTerms,
   options: { smartSearchEnabled: boolean; language: string },
-): Promise<string[]> => {
-  const ids: string[] = [];
+): Promise<CollectedSearchAsset[]> => {
+  const collected: CollectedSearchAsset[] = [];
   let page: number | undefined = 1;
 
   while (page) {
@@ -31,20 +35,20 @@ export const collectSearchResultAssetIds = async (
       ? await searchSmart({ smartSearchDto: { ...searchDto, language: options.language } })
       : await searchAssets({ metadataSearchDto: searchDto });
 
-    ids.push(...assets.items.map((asset) => asset.id));
+    collected.push(...assets.items.map(({ id, ownerId, visibility }) => ({ id, ownerId, visibility })));
 
     page = assets.items.length > 0 && assets.nextPage ? Number(assets.nextPage) : undefined;
   }
 
-  return ids;
+  return collected;
 };
 
 /**
- * Local Omarchy layer: how many photos a smart search finds when the server cuts its ranking off
- * (machineLearning.clip.maxDistance, the smartSearchHasCutoff feature): the results end there, so paging their ids
- * counts them, as Add all collects them. The facets endpoint's total cannot stand in: it counts archived photos too.
- * Undefined past `cap` photos, where the count would cost more than it says.
- */
+Local Omarchy layer: how many photos a smart search finds when the server cuts its ranking off
+(machineLearning.clip.maxDistance, the smartSearchHasCutoff feature): the results end there, so paging their ids
+counts them, as Add all collects them. The facets endpoint's total cannot stand in: it counts archived photos too.
+Undefined past `cap` photos, where the count would cost more than it says.
+*/
 export const countSmartSearchResults = async (
   terms: SearchTerms,
   options: { language: string; signal?: AbortSignal; cap?: number },
@@ -107,10 +111,10 @@ const STATISTICS_TERMS = new Set<string>([
 const PAGING_TERMS = new Set<string>(['page', 'size', 'withExif', 'withPeople', 'withStacked', 'order']);
 
 /**
- * Local Omarchy layer: how many photos a metadata search finds (the search page's count), or undefined when the
- * statistics endpoint cannot count these terms: a smart search, which ranks every photo rather than matching some,
- * or a term it does not know, such as a file name.
- */
+Local Omarchy layer: how many photos a metadata search finds (the search page's count), or undefined when the
+statistics endpoint cannot count these terms: a smart search, which ranks every photo rather than matching some,
+or a term it does not know, such as a file name.
+*/
 export const countSearchResults = async (
   terms: SearchTerms,
   options: { signal?: AbortSignal } = {},

@@ -1,5 +1,11 @@
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import { libraryContextFile, mainLibrary, secondLibrary, serving } from '@test-data/factories/library-context-factory';
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import {
+  libraryContextFile,
+  mainLibrary,
+  secondLibrary,
+  serving,
+} from '#test/kioku/factories/library-context-factory.ts';
 import { movePageUrl } from './move-gates';
 import { MOVE_KEY_NAME, SOURCE_PERMISSIONS } from './move-keys';
 import { ACTIVE_HIDDEN_MS, ACTIVE_VISIBLE_MS, beginMove, moveManager } from './move-manager.svelte';
@@ -17,7 +23,9 @@ const mocks = vi.hoisted(() => ({
   getApiKeys: vi.fn(),
 }));
 vi.mock('$app/navigation', () => ({ invalidateAll: mocks.invalidateAll, goto: vi.fn() }));
-vi.mock('$lib/managers/asset-multi-select-manager.svelte', () => ({ assetMultiSelectManager: { clear: mocks.clear } }));
+vi.mock('#lib/managers/asset-multi-select-manager.svelte.ts', () => ({
+  assetMultiSelectManager: { clear: mocks.clear },
+}));
 vi.mock('@immich/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@immich/sdk')>()),
   createApiKey: mocks.createApiKey,
@@ -122,6 +130,79 @@ describe('moveManager polling', () => {
     moveManager.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(requests).toHaveLength(1);
+  });
+
+  it('ignores stale out-of-order refresh responses', async () => {
+    let resolveFirst!: (response: Response) => void;
+    let resolveSecond!: (response: Response) => void;
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const first = moveManager.refresh();
+    const second = moveManager.refresh();
+
+    resolveSecond(Response.json({ v: 1, moves: [status('done')] }));
+    await second;
+    expect(moveManager.moves.map(({ state }) => state)).toEqual(['done']);
+
+    resolveFirst(Response.json({ v: 1, moves: [status('running')] }));
+    await first;
+    // Stale first response must not overwrite the newer second response
+    expect(moveManager.moves.map(({ state }) => state)).toEqual(['done']);
+  });
+
+  it('resets state on stop() and ignores in-flight responses arriving after stop()', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    moveManager.start();
+    moveManager.stop();
+    expect(moveManager.moves).toEqual([]);
+    expect(moveManager.reachable).toBeUndefined();
+
+    resolveFetch(Response.json({ v: 1, moves: [status('running')] }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(moveManager.moves).toEqual([]);
+    expect(moveManager.reachable).toBeUndefined();
+    expect(mocks.getApiKeys).not.toHaveBeenCalled();
+  });
+
+  it('resets state and discards in-flight polls on AuthLogout', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+
+    moveManager.start();
+    eventManager.emit('AuthLogout');
+
+    resolveFetch(Response.json({ v: 1, moves: [status('running')] }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(moveManager.moves).toEqual([]);
+    expect(moveManager.reachable).toBeUndefined();
   });
 });
 

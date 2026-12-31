@@ -1,10 +1,10 @@
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import { CURATOR_FEATURES, type CuratorFeature } from '$lib/gallery/libraries/library-file';
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { CURATOR_FEATURES, type CuratorFeature } from '#lib/gallery/libraries/library-file.ts';
 import {
+  CuratorError,
   bookFileUrl,
   chatStream,
   curator,
-  CuratorError,
   curatorPort,
   curatorSubject,
   filmFileUrl,
@@ -12,17 +12,17 @@ import {
   reelUrl,
   restoredUrl,
   shareVideoUrl,
-} from '$lib/utils/curator';
+} from '#lib/utils/curator.ts';
 import {
+  SECOND_CURATOR_FEATURES,
   libraryContextFile,
   mainLibrary,
-  SECOND_CURATOR_FEATURES,
   secondLibrary,
   secondOffering,
   secondWithCurator,
   secondWithout,
   serving,
-} from '@test-data/factories/library-context-factory';
+} from '#test/kioku/factories/library-context-factory.ts';
 
 describe('Curator transport', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -59,13 +59,43 @@ describe('Curator transport', () => {
     expect(shareVideoUrl('asset-1', 'whatsapp')).toBe(`${address}/curator/api/share/asset-1/whatsapp.mp4`);
     expect(musicUrl('/api/music/track')).toBe(`${address}/curator/api/music/track`);
   });
+
+  it('percent-encodes dynamic path parameters while preserving safe identifiers', async () => {
+    vi.stubGlobal('location', new URL('http://localhost:2283'));
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({}) });
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(shareVideoUrl('a/b?c#d', 'whatsapp')).toBe('http://localhost:2290/api/share/a%2Fb%3Fc%23d/whatsapp.mp4');
+    await curator.nextLabels('burst/pick?x=1', 5);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:2290/api/labels/burst%2Fpick%3Fx%3D1/next?count=5',
+      expect.anything(),
+    );
+    await curator.labelStats('set #1');
+    expect(fetchMock).toHaveBeenLastCalledWith('http://localhost:2290/api/labels/set%20%231', expect.anything());
+    await curator.putLabel('set/a', 'key/b', { ok: true });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:2290/api/labels/set%2Fa/key%2Fb',
+      expect.objectContaining({ method: 'PUT' }),
+    );
+    await curator.pickBest('../stack?id=1');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:2290/api/stacks/..%2Fstack%3Fid%3D1/best',
+      expect.anything(),
+    );
+    await curator.smartForAlbum('album/1?x=2');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:2290/api/smart-albums/by-album/album%2F1%3Fx%3D2',
+      expect.anything(),
+    );
+  });
 });
 
 // Local Omarchy layer: a library with a Curator of its own names that one's port in its kioku-library.json
 // (gallery/libraries); Main, with no file or with a file that names none, keeps port 2290 exactly as before.
 describe("Curator's port, from the library's file", () => {
   /** Every address of Curator's files a page makes: a song, a video made ready for a chat app, a photo book, a film,
-   * a highlight reel and a restored photo. */
+  a highlight reel and a restored photo. */
   const files = () => [
     musicUrl('/api/music/a'),
     shareVideoUrl('asset-1', 'whatsapp'),
@@ -184,6 +214,7 @@ describe("Curator's features, from the library's file", () => {
   /** every call the client makes, with what it is for (null: what every Curator answers) */
   const CALLS: Record<keyof typeof curator, [CuratorFeature | null, Ask]> = {
     personStacks: [null, () => curator.personStacks('person')],
+    albumPins: [null, () => curator.albumPins('album')],
     health: [null, () => curator.health()],
     inbox: ['inbox', () => curator.inbox()],
     group: ['inbox', () => curator.group('junk.scan:2026-10-29')],

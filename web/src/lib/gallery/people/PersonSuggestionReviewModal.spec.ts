@@ -1,15 +1,16 @@
+import { reactivePageMock } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
+import PersonSuggestionReviewModal from '#lib/gallery/people/PersonSuggestionReviewModal.svelte';
+import { faceSuggestionContextExpanded } from '#lib/gallery/people/face-suggestion-context.store.ts';
+import { frameAroundFace } from '#lib/gallery/utils/face-frame.ts';
+import { handleError } from '#lib/utils/handle-error.ts';
 import type { PersonFaceSuggestionPageResponseDto, PersonResponseDto } from '@immich/sdk';
 import { toastManager } from '@immich/ui';
 import '@testing-library/jest-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { get } from 'svelte/store';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { beforeNavigate } from '$app/navigation';
-import PersonSuggestionReviewModal from '$lib/gallery/people/PersonSuggestionReviewModal.svelte';
-import { faceSuggestionContextExpanded } from '$lib/gallery/people/face-suggestion-context.store';
-import { handleError } from '$lib/utils/handle-error';
-import { reactivePageMock } from '@test-data/mocks/reactive-page.mock.svelte';
 
 vi.mock('svelte-i18n', () => ({
   t: { subscribe: (run: (f: (k: string) => string) => void) => (run((k) => k), () => {}) },
@@ -18,16 +19,16 @@ vi.mock('svelte-i18n', () => ({
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn() }));
 vi.mock('$app/state', async () => {
-  const { reactivePageMock } = await import('@test-data/mocks/reactive-page.mock.svelte');
+  const { reactivePageMock } = await import('#lib/gallery/__mocks__/reactive-page.mock.svelte.ts');
   return { page: reactivePageMock };
 });
-vi.mock('$lib/managers/AssetCacheManager.svelte', () => ({ assetCacheManager: { getAsset: vi.fn() } }));
+vi.mock('#lib/managers/AssetCacheManager.svelte.ts', () => ({ assetCacheManager: { getAsset: vi.fn() } }));
 vi.mock('@immich/sdk', async (importOriginal: () => Promise<typeof import('@immich/sdk')>) => ({
   ...(await importOriginal()),
   getAllAlbums: vi.fn().mockResolvedValue([]),
 }));
 
-vi.mock('$lib/utils/handle-error', () => ({ handleError: vi.fn() }));
+vi.mock('#lib/utils/handle-error.ts', () => ({ handleError: vi.fn() }));
 
 vi.mock('@immich/ui', async (importOriginal: () => Promise<typeof import('@immich/ui')>) => {
   const actual = await importOriginal();
@@ -71,23 +72,28 @@ function item(id: string) {
 }
 const page1: PersonFaceSuggestionPageResponseDto = { total: 2, items: [item('f1'), item('f2')] };
 
-function setup(
-  overrides: Partial<{
-    loadPage: ReturnType<typeof vi.fn>;
-    confirm: ReturnType<typeof vi.fn>;
-    dismiss: ReturnType<typeof vi.fn>;
-    ignore: ReturnType<typeof vi.fn>;
-    onClose: ReturnType<typeof vi.fn>;
-  }> = {},
-) {
+// The modal's callback props, spelled out here: tsc reads a .svelte import without its props. svelte-check holds them
+// to the component's own at render().
+type LoadPage = (req: { page: number; size: number }) => Promise<PersonFaceSuggestionPageResponseDto>;
+// confirm, dismiss and ignore share one signature
+type Act = (assetFaceId: string) => Promise<{ acted: boolean }>;
+type Callbacks = {
+  loadPage: LoadPage;
+  confirm: Act;
+  dismiss: Act;
+  ignore: Act;
+  onClose: (result: { confirmed: number }) => void;
+};
+
+function setup(overrides: Partial<{ [K in keyof Callbacks]: Mock<Callbacks[K]> }> = {}) {
   const props = {
     person,
     referenceThumbnailUrl: '/api/people/p1/thumbnail',
-    loadPage: overrides.loadPage ?? vi.fn().mockResolvedValue(page1),
-    confirm: overrides.confirm ?? vi.fn().mockResolvedValue(acted()),
-    dismiss: overrides.dismiss ?? vi.fn().mockResolvedValue(acted()),
-    ignore: overrides.ignore ?? vi.fn().mockResolvedValue(acted()),
-    onClose: overrides.onClose ?? vi.fn(),
+    loadPage: overrides.loadPage ?? vi.fn<LoadPage>().mockResolvedValue(page1),
+    confirm: overrides.confirm ?? vi.fn<Act>().mockResolvedValue(acted()),
+    dismiss: overrides.dismiss ?? vi.fn<Act>().mockResolvedValue(acted()),
+    ignore: overrides.ignore ?? vi.fn<Act>().mockResolvedValue(acted()),
+    onClose: overrides.onClose ?? vi.fn<Callbacks['onClose']>(),
   };
   render(PersonSuggestionReviewModal, { props });
   return props;
@@ -186,11 +192,86 @@ describe('PersonSuggestionReviewModal', () => {
     //   offsetX = (400 - 400) / 2 = 0,    offsetY = (300 - 200) / 2 = 50
     //   left = 0.1 * 400 + 0 = 40,   top    = 0.1 * 200 + 50 = 70
     //   width = 0.4 * 400 - 40 = 120, height = 0.4 * 200 + 50 - 70 = 60
-    const overlay = screen.getByTestId('suggestion-highlight');
-    expect(overlay.style.left).toBe('40px');
-    expect(overlay.style.top).toBe('70px');
-    expect(overlay.style.width).toBe('120px');
-    expect(overlay.style.height).toBe('60px');
+    // The overlay is the frame around that box (face-frame.spec.ts covers the frame itself).
+    const { style } = screen.getByTestId('suggestion-highlight');
+    const placed = { left: style.left, top: style.top, width: style.width, height: style.height };
+    const frame = frameAroundFace({ left: 40, top: 70, width: 120, height: 60 });
+    expect(placed).toEqual({
+      left: `${frame.left}px`,
+      top: `${frame.top}px`,
+      width: `${frame.width}px`,
+      height: `${frame.height}px`,
+    });
+  });
+
+  // #1363: whole-video face detection finds faces at moments the poster does not show.
+  describe('video faces', () => {
+    const load = async () => {
+      const img = screen.getByTestId('suggestion-full-photo') as HTMLImageElement;
+      Object.defineProperties(img, {
+        width: { value: 400, configurable: true },
+        height: { value: 400, configurable: true },
+        naturalWidth: { value: 100, configurable: true },
+        naturalHeight: { value: 100, configurable: true },
+      });
+      await fireEvent.load(img);
+    };
+    const review = (videoFrameTime?: number | null) =>
+      setup({ loadPage: vi.fn().mockResolvedValue({ total: 1, items: [{ ...item('f1'), videoFrameTime }] }) });
+
+    it('shows the frame the face was found in, with the face framed and the time', async () => {
+      review(42);
+      const photo = await screen.findByTestId('suggestion-full-photo');
+      expect(photo).toHaveAttribute('src', expect.stringContaining('/faces/f1/frame?'));
+      expect(screen.getByTestId('face-crop')).toHaveAttribute('style', expect.stringContaining('/faces/f1/thumbnail?'));
+      expect(screen.getByTestId('suggestion-context-video-time')).toBeInTheDocument();
+      await load();
+      await waitFor(() => expect(screen.getByTestId('suggestion-highlight')).toBeInTheDocument());
+    });
+
+    it('asks for a new frame when a rescan moved the face', async () => {
+      setup({
+        loadPage: vi.fn().mockResolvedValue({
+          total: 2,
+          items: [
+            { ...item('f1'), videoFrameTime: 42 },
+            { ...item('f2'), assetFaceId: 'f1x', boundingBoxX2: 41, videoFrameTime: 43 },
+          ],
+        }),
+      });
+      const version = () =>
+        new URL((screen.getByTestId('suggestion-full-photo') as HTMLImageElement).src).searchParams.get('c');
+      await screen.findByTestId('suggestion-full-photo');
+      const first = version();
+      await userEvent.keyboard('{ArrowRight}');
+      await waitFor(() =>
+        expect(screen.getByTestId('suggestion-full-photo')).toHaveAttribute(
+          'src',
+          expect.stringContaining('/faces/f1x/frame?'),
+        ),
+      );
+      expect(first).toBeTruthy();
+      expect(version()).not.toBe(first);
+    });
+
+    it('shows the poster without a frame around it when the moment is trimmed away', async () => {
+      review(null);
+      const photo = await screen.findByTestId('suggestion-full-photo');
+      expect(photo).toHaveAttribute('src', expect.stringContaining('/assets/asset-f1/thumbnail'));
+      await load();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByTestId('suggestion-highlight')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('suggestion-context-video-time')).not.toBeInTheDocument();
+    });
+
+    it('leaves a photo, and any face of an older server, as it was', async () => {
+      review();
+      const photo = await screen.findByTestId('suggestion-full-photo');
+      expect(photo).toHaveAttribute('src', expect.stringContaining('/assets/asset-f1/thumbnail'));
+      await load();
+      await waitFor(() => expect(screen.getByTestId('suggestion-highlight')).toBeInTheDocument());
+      expect(screen.queryByTestId('suggestion-context-video-time')).not.toBeInTheDocument();
+    });
   });
 
   it('keeps choices editable through the last face, then saves and closes explicitly', async () => {
@@ -448,10 +529,10 @@ describe('PersonSuggestionReviewModal', () => {
     await waitFor(() => screen.getByTestId('suggestion-same-btn'));
     const cancel = vi.fn();
     const callback = vi.mocked(beforeNavigate).mock.calls.at(-1)![0];
-    callback({ type: 'leave', cancel, from: null, to: null, willUnload: true, complete: Promise.resolve() });
+    callback({ type: 'leave', cancel, from: null, to: null, willUnload: true, complete: Promise.resolve() } as never);
     expect(cancel).not.toHaveBeenCalled();
     await userEvent.keyboard('{Enter}');
-    callback({ type: 'leave', cancel, from: null, to: null, willUnload: true, complete: Promise.resolve() });
+    callback({ type: 'leave', cancel, from: null, to: null, willUnload: true, complete: Promise.resolve() } as never);
     expect(cancel).toHaveBeenCalledOnce();
   });
 

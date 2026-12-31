@@ -1,18 +1,14 @@
-import {
-  emptyQueue,
-  getQueue,
-  JobName,
-  QueueCommand,
-  QueueName,
-  runQueueCommandLegacy,
-  updateQueue,
-  type QueueJobTypeCountsDto,
-  type QueueResponseDto,
-} from '@immich/sdk';
+import { OpenQueryParam } from '#lib/constants.ts';
+import { galleryQueueItems } from '#lib/gallery/utils/queue-jobs.ts';
+import JobCreateModal from '#lib/modals/JobCreateModal.svelte';
+import { executeMutation } from '#lib/queries/client.ts';
+import { emptyQueueMutation, runQueueCommandLegacyMutation, updateQueueMutation } from '#lib/queries/queue.query.ts';
+import { Route } from '#lib/route.ts';
+import type { HeaderButtonActionItem } from '#lib/types.ts';
+import { QueueCommand, QueueName, type QueueResponseDto } from '@immich/sdk';
 import { modalManager, toastManager, type ActionItem, type IconLike } from '@immich/ui';
 import {
   mdiClose,
-  mdiCloudSyncOutline,
   mdiCog,
   mdiContentDuplicate,
   mdiDatabaseOutline,
@@ -25,84 +21,22 @@ import {
   mdiLibraryShelves,
   mdiOcr,
   mdiPause,
-  mdiPaw,
-  mdiPawOutline,
   mdiPencil,
   mdiPlay,
   mdiPlus,
   mdiStateMachine,
   mdiTable,
   mdiTagFaces,
-  mdiTagMultipleOutline,
   mdiTrashCanOutline,
   mdiTrayFull,
   mdiVideo,
 } from '@mdi/js';
 import type { MessageFormatter } from 'svelte-i18n';
-import { goto } from '$app/navigation';
-import { OpenQueryParam } from '$lib/constants';
-import { eventManager } from '$lib/managers/event-manager.svelte';
-import { queueManager } from '$lib/managers/queue-manager.svelte';
-import JobCreateModal from '$lib/modals/JobCreateModal.svelte';
-import { Route } from '$lib/route';
-import type { HeaderButtonActionItem } from '$lib/types';
-import { handleError } from '$lib/utils/handle-error';
-import { getFormatter } from '$lib/utils/i18n';
 
 type QueueItem = {
   icon: IconLike;
   title: string;
   subtitle?: string;
-};
-
-export type QueueJobTypeCounts = QueueJobTypeCountsDto;
-
-export const formatSampledJobTypeCount = (count: number, formatNumber: (count: number) => string) => {
-  return count > 1000 ? `${formatNumber(1000)}+` : formatNumber(count);
-};
-
-export const getQueueJobTypeLabel = (name: JobName) => {
-  switch (name) {
-    case JobName.FacialRecognition:
-    case JobName.FacialRecognitionQueueAll: {
-      return 'Facial recognition';
-    }
-    case JobName.SharedSpaceFaceMatch:
-    case JobName.SharedSpaceFaceMatchAll:
-    case JobName.SharedSpaceFaceMatchPage: {
-      return 'Shared space face matching';
-    }
-    case JobName.SharedSpacePersonDedup: {
-      return 'Shared space people dedup';
-    }
-    case JobName.SharedSpaceIdentityReconciliation: {
-      return 'Shared space identity reconciliation';
-    }
-    case JobName.SharedSpacePersonMetadataBackfill: {
-      return 'Shared space metadata propagation';
-    }
-    case JobName.FaceIdentityBackfill: {
-      return 'Face identity backfill';
-    }
-    case JobName.FaceSuggestionMaintenance: {
-      return 'Face suggestion maintenance';
-    }
-    case JobName.PersonSuggestionScan:
-    case JobName.PersonSuggestionScanQueueAll: {
-      return 'Personal face suggestion scan';
-    }
-    case JobName.SpacePersonSuggestionScan:
-    case JobName.SpacePersonSuggestionScanQueueAll: {
-      return 'Shared-space face suggestion scan';
-    }
-    case JobName.PetRecognition:
-    case JobName.PetRecognitionQueueAll: {
-      return 'Pet recognition';
-    }
-    default: {
-      return name.replaceAll(/([a-z])([A-Z])/g, '$1 $2');
-    }
-  }
 };
 
 export const getQueuesActions = ($t: MessageFormatter, queues: QueueResponseDto[] | undefined) => {
@@ -112,7 +46,13 @@ export const getQueuesActions = ($t: MessageFormatter, queues: QueueResponseDto[
     title: $t('resume_paused_jobs', { values: { count: pausedQueues.length } }),
     $if: () => pausedQueues.length > 0,
     icon: mdiPlay,
-    onAction: () => handleResumePausedJobs(pausedQueues),
+    onAction: async () => {
+      for (const name of pausedQueues) {
+        await executeMutation(runQueueCommandLegacyMutation, [
+          { name, queueCommandDto: { command: QueueCommand.Resume, force: false } },
+        ]);
+      }
+    },
     data: {
       title: pausedQueues.join(', '),
     },
@@ -129,7 +69,7 @@ export const getQueuesActions = ($t: MessageFormatter, queues: QueueResponseDto[
     icon: mdiCog,
     title: $t('admin.manage_concurrency'),
     description: $t('admin.manage_concurrency_description'),
-    onAction: () => goto(Route.systemSettings({ isOpen: OpenQueryParam.JOB })),
+    href: Route.systemSettings({ isOpen: OpenQueryParam.JOB }),
   };
 
   return { ResumePaused, ManageConcurrency, CreateJob };
@@ -140,80 +80,38 @@ export const getQueueActions = ($t: MessageFormatter, queue: QueueResponseDto) =
     icon: mdiPause,
     title: $t('pause'),
     $if: () => !queue.isPaused,
-    onAction: () => handlePauseQueue(queue),
+    onAction: () => executeMutation(updateQueueMutation, [{ name: queue.name, queueUpdateDto: { isPaused: true } }]),
   };
 
   const Resume: ActionItem = {
     icon: mdiPlay,
     title: $t('resume'),
     $if: () => queue.isPaused,
-    onAction: () => handleResumeQueue(queue),
+    onAction: () => executeMutation(updateQueueMutation, [{ name: queue.name, queueUpdateDto: { isPaused: false } }]),
   };
 
   const Empty: ActionItem = {
     icon: mdiClose,
     title: $t('clear'),
-    onAction: () => handleEmptyQueue(queue),
+    onAction: () =>
+      executeMutation(emptyQueueMutation, [{ name: queue.name, queueDeleteDto: { failed: false } }], {
+        onSuccess: () =>
+          toastManager.primary($t('admin.cleared_jobs', { values: { job: asQueueItem($t, queue).title } })),
+      }),
   };
 
   const RemoveFailedJobs: ActionItem = {
     icon: mdiTrashCanOutline,
     color: 'danger',
     title: $t('admin.remove_failed_jobs'),
-    onAction: () => handleRemoveFailedJobs(queue),
+    onAction: () =>
+      executeMutation(
+        () => emptyQueueMutation({ success: { toast: true } }),
+        [{ name: queue.name, queueDeleteDto: { failed: true } }],
+      ),
   };
 
   return { Pause, Resume, Empty, RemoveFailedJobs };
-};
-
-export const handlePauseQueue = async (queue: QueueResponseDto) => {
-  const response = await updateQueue({ name: queue.name, queueUpdateDto: { isPaused: true } });
-  eventManager.emit('QueueUpdate', response);
-};
-
-export const handleResumeQueue = async (queue: QueueResponseDto) => {
-  const response = await updateQueue({ name: queue.name, queueUpdateDto: { isPaused: false } });
-  eventManager.emit('QueueUpdate', response);
-};
-
-export const handleEmptyQueue = async (queue: QueueResponseDto) => {
-  const $t = await getFormatter();
-  const item = asQueueItem($t, queue);
-
-  try {
-    await emptyQueue({ name: queue.name, queueDeleteDto: { failed: false } });
-    const response = await getQueue({ name: queue.name });
-    eventManager.emit('QueueUpdate', response);
-    toastManager.primary($t('admin.cleared_jobs', { values: { job: item.title } }));
-  } catch (error) {
-    handleError(error, $t('errors.something_went_wrong'));
-  }
-};
-
-const handleResumePausedJobs = async (queues: QueueName[]) => {
-  const $t = await getFormatter();
-
-  try {
-    for (const name of queues) {
-      await runQueueCommandLegacy({ name, queueCommandDto: { command: QueueCommand.Resume, force: false } });
-    }
-    await queueManager.refresh();
-  } catch (error) {
-    handleError(error, $t('admin.failed_job_command', { values: { command: 'resume', job: 'paused jobs' } }));
-  }
-};
-
-const handleRemoveFailedJobs = async (queue: QueueResponseDto) => {
-  const $t = await getFormatter();
-
-  try {
-    await emptyQueue({ name: queue.name, queueDeleteDto: { failed: true } });
-    const response = await getQueue({ name: queue.name });
-    eventManager.emit('QueueUpdate', response);
-    toastManager.primary();
-  } catch (error) {
-    handleError(error, $t('errors.something_went_wrong'));
-  }
 };
 
 export const asQueueItem = ($t: MessageFormatter, queue: { name: QueueName }): QueueItem => {
@@ -259,25 +157,10 @@ export const asQueueItem = ($t: MessageFormatter, queue: { name: QueueName }): Q
       title: $t('admin.machine_learning_facial_recognition'),
       subtitle: $t('admin.facial_recognition_job_description'),
     },
-    [QueueName.PeopleBackfill]: {
-      icon: mdiTagFaces,
-      title: $t('admin.people_backfill_job'),
-      subtitle: $t('admin.people_backfill_job_description'),
-    },
     [QueueName.Ocr]: {
       icon: mdiOcr,
       title: $t('admin.machine_learning_ocr'),
       subtitle: $t('admin.ocr_job_description'),
-    },
-    [QueueName.PetDetection]: {
-      icon: mdiPaw,
-      title: $t('admin.machine_learning_pet_detection'),
-      subtitle: $t('admin.pet_detection_job_description'),
-    },
-    [QueueName.PetRecognition]: {
-      icon: mdiPawOutline,
-      title: $t('admin.machine_learning_pet_recognition'),
-      subtitle: $t('admin.pet_recognition_job_description'),
     },
     [QueueName.VideoConversion]: {
       icon: mdiVideo,
@@ -321,15 +204,7 @@ export const asQueueItem = ($t: MessageFormatter, queue: { name: QueueName }): Q
       icon: mdiPencil,
       title: $t('editor'),
     },
-    [QueueName.StorageBackendMigration]: {
-      icon: mdiCloudSyncOutline,
-      title: 'Storage Backend Migration',
-    },
-    [QueueName.Classification]: {
-      icon: mdiTagMultipleOutline,
-      title: 'Auto-Classification',
-      subtitle: 'Automatically classify and tag photos',
-    },
+    ...galleryQueueItems($t),
   };
 
   return items[queue.name];

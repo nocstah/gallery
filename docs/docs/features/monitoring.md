@@ -177,7 +177,7 @@ If Prometheus or Grafana does not show data:
 
 Gallery does not export auth/IP metrics, upload throughput, face/CLIP score distributions, duplicate metrics, video transcode quality metrics, DB bloat metrics, geocoding/OCR coverage, new memory metrics, cache hit/miss internals, or custom CPU/memory/GPU/network metrics beyond what the existing host and infrastructure exporters give you. Each of those needs its own product and privacy decision first.
 
-## Structured Logging
+## Structured logging
 
 In addition to Prometheus metrics, Gallery supports structured JSON logging which is ideal for log aggregation systems like Grafana Loki, ELK Stack, Datadog, Splunk, and others.
 
@@ -193,7 +193,7 @@ IMMICH_LOG_FORMAT=json
 The default is `IMMICH_LOG_FORMAT=console` for human-readable logs with colors during development. For production deployments using log aggregation, use `IMMICH_LOG_FORMAT=json`.
 :::
 
-### JSON Log Format
+### JSON log format
 
 When enabled, logs are output in structured JSON format:
 

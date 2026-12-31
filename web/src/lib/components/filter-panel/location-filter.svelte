@@ -1,33 +1,33 @@
 <script lang="ts">
-  import type { FilterContext } from './filter-panel';
-
+  import { countryMatchesQuery, localizeCountry, sortCountries } from '#lib/gallery/utils/country-names.ts';
   import { Icon } from '@immich/ui';
   import { mdiMagnify } from '@mdi/js';
   import { untrack } from 'svelte';
-  import { t } from 'svelte-i18n';
+  import { locale, t } from 'svelte-i18n';
+  import type { FilterContext } from './filter-panel';
 
   interface Props {
     countries: string[];
     selectedCity?: string;
     selectedCountry?: string;
     /**
-     * A state/province/region narrowing, which this panel can DISPLAY and CLEAR but not browse:
-     * there is no state list to pick from, so the only way one arrives is a contextual filter
-     * clicked in the asset viewer, typed search, or a shared link.
-     *
-     * It still has to be honoured here, because city / state / country are ONE filter and one chip
-     * (`getActiveFilterCount` counts them once): without this the state was invisible in the panel,
-     * unremovable from it, and silently AND-ed onto the next country or city clicked — which nearly
-     * always returns nothing.
-     */
+    A state/province/region narrowing, which this panel can DISPLAY and CLEAR but not browse:
+    there is no state list to pick from, so the only way one arrives is a contextual filter
+    clicked in the asset viewer, typed search, or a shared link.
+    
+    It still has to be honoured here, because city / state / country are ONE filter and one chip
+    (`getActiveFilterCount` counts them once): without this the state was invisible in the panel,
+    unremovable from it, and silently AND-ed onto the next country or city clicked — which nearly
+    always returns nothing.
+    */
     selectedState?: string;
     context?: FilterContext;
     onCityFetch: (country: string, context?: FilterContext) => Promise<string[]>;
     /**
-     * `state` is the LAST parameter, and omitting it clears the state — every country/city click
-     * replaces the whole location group, so those call sites pass two arguments and get that for
-     * free.
-     */
+    `state` is the LAST parameter, and omitting it clears the state — every country/city click
+    replaces the whole location group, so those call sites pass two arguments and get that for
+    free.
+    */
     onSelectionChange: (country?: string, city?: string, state?: string) => void;
     emptyText?: string;
   }
@@ -94,13 +94,16 @@
     cityCacheKey = nextKey;
   });
 
+  // Alphabetical by the label the row shows, so a localized list does not keep the English order.
+  let sortedCountries = $derived(sortCountries(countries, $locale));
+
   let filteredCountries = $derived.by(() => {
     if (!normalizedSearchQuery) {
-      return countries;
+      return sortedCountries;
     }
 
-    return countries.filter((country) => {
-      const countryMatches = country.toLowerCase().includes(normalizedSearchQuery);
+    return sortedCountries.filter((country) => {
+      const countryMatches = countryMatchesQuery(country, $locale, normalizedSearchQuery);
       const cityMatches =
         shouldFetchCitiesForSearch &&
         (cityCache[country] ?? []).some((city) => city.toLowerCase().includes(normalizedSearchQuery));
@@ -109,12 +112,12 @@
   });
 
   /**
-   * The truncated head of the country list, with the SELECTED country hoisted into it.
-   *
-   * Everything below a country — its cities, and the state row — renders inside that country's
-   * block, so a selected country that falls outside the first ten takes the whole selection off
-   * screen with it. Same reasoning (and same hoist) as the selected tag and the selected person.
-   */
+  The truncated head of the country list, with the SELECTED country hoisted into it.
+  
+  Everything below a country — its cities, and the state row — renders inside that country's
+  block, so a selected country that falls outside the first ten takes the whole selection off
+  screen with it. Same reasoning (and same hoist) as the selected tag and the selected person.
+  */
   let visibleCountries = $derived.by(() => {
     if (searchQuery.trim() || showAll) {
       return filteredCountries;
@@ -241,7 +244,7 @@
       return cachedCities;
     }
 
-    const countryMatches = country.toLowerCase().includes(normalizedSearchQuery);
+    const countryMatches = countryMatchesQuery(country, $locale, normalizedSearchQuery);
     const filtered =
       expandedCountry === country && countryMatches
         ? cachedCities
@@ -379,7 +382,7 @@
 
     <!-- Orphaned country (selected but no longer in suggestions) -->
     {#if orphanedCountry}
-      {@const isCountryTicked = !selectedCity && !selectedState}
+      {const isCountryTicked = $derived(!selectedCity && !selectedState)}
       <button
         type="button"
         class="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium opacity-50 hover:bg-subtle"
@@ -396,7 +399,7 @@
             <div class="size-1.5 rounded-full bg-white dark:bg-black"></div>
           {/if}
         </div>
-        <span class="flex-1 truncate text-left">{orphanedCountry}</span>
+        <span class="flex-1 truncate text-left">{localizeCountry(orphanedCountry, $locale)}</span>
       </button>
       {#if selectedState}
         {@render stateRow(selectedState, orphanedCountry)}
@@ -433,12 +436,12 @@
     {/if}
 
     {#each visibleCountries as country (country)}
-      {@const isCountrySelected = selectedCountry === country}
-      {@const visibleCities = getVisibleCities(country)}
+      {const isCountrySelected = $derived(selectedCountry === country)}
+      {const visibleCities = $derived(getVisibleCities(country))}
       <!-- The dot marks the DEEPEST narrowing, so a selected state takes it off the country exactly
            as a selected city does — a ticked country beside a ticked state would read as "the whole
            country", which is not what is being filtered. -->
-      {@const isCountryTicked = isCountrySelected && !selectedCity && !selectedState}
+      {const isCountryTicked = $derived(isCountrySelected && !selectedCity && !selectedState)}
       <!-- Country row -->
       <button
         type="button"
@@ -460,7 +463,7 @@
         </div>
 
         <!-- Label -->
-        <span class="flex-1 truncate text-left">{country}</span>
+        <span class="flex-1 truncate text-left">{localizeCountry(country, $locale)}</span>
       </button>
 
       {#if selectedState && isCountrySelected}
@@ -470,7 +473,7 @@
       <!-- Cities (indented when country is expanded) -->
       {#if (expandedCountry === country || (normalizedSearchQuery && visibleCities.length > 0)) && !loadingCitiesByCountry[country]}
         {#each visibleCities as city (city)}
-          {@const isCitySelected = selectedCity === city && (!selectedCountry || selectedCountry === country)}
+          {const isCitySelected = $derived(selectedCity === city && (!selectedCountry || selectedCountry === country))}
           <button
             type="button"
             class="-mx-2 ml-5 flex w-[calc(100%-1.25rem+1rem)] items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-subtle {isCitySelected

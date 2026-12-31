@@ -1,20 +1,20 @@
 /**
- * Medium tests for `FacePersonVerdictRepository.isFaceAssignableInSpace` — the data half
- * of the #734-follow-up authority rule (spec §3, §9.1).
- *
- * Rule: a face is assignable in space S if its asset is reachable through S by any of the
- * three paths, the face is live and visible, and the face does not belong to a person its
- * OWNER marked hidden.
- *
- * Deliberately NOT the #992 rule: there is no owner-is-member clause here (F-6). An editor
- * may name Carol's face even though Carol never joined the space. Since §6.3.1 was revised,
- * owner membership instead decides how far the edit reaches: only a member's own library is
- * written, so for Carol the edit stays in the space's own taxonomy (see the §3 block below).
- *
- * Discipline: every deny row below is mutation-proved non-vacuous. Each uses a fixture that
- * a GRANT row in the same block also uses, so a deny can only be explained by the specific
- * property under test.
- */
+Medium tests for `FacePersonVerdictRepository.isFaceAssignableInSpace` — the data half
+of the #734-follow-up authority rule (spec §3, §9.1).
+
+Rule: a face is assignable in space S if its asset is reachable through S by any of the
+three paths, the face is live and visible, and the face does not belong to a person its
+OWNER marked hidden.
+
+Deliberately NOT the #992 rule: there is no owner-is-member clause here (F-6). An editor
+may name Carol's face even though Carol never joined the space. Since §6.3.1 was revised,
+owner membership instead decides how far the edit reaches: only a member's own library is
+written, so for Carol the edit stays in the space's own taxonomy (see the §3 block below).
+
+Discipline: every deny row below is mutation-proved non-vacuous. Each uses a fixture that
+a GRANT row in the same block also uses, so a deny can only be explained by the specific
+property under test.
+*/
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Kysely } from 'kysely';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -218,7 +218,7 @@ describe('attach idempotence (F-14)', () => {
 
     const rows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(rows).toHaveLength(1);
@@ -281,7 +281,7 @@ describe('the owner-named override re-points the face for everyone (F-36 revised
     // The space's own projection shows the face under Anna's person.
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(projectionRows).toEqual([{ personId: spacePerson.id, assetFaceId: faceId }]);
@@ -374,7 +374,7 @@ const carolPersonCount = (ownerId: string) =>
     .select((eb) => eb.fn.countAll<number>().as('count'))
     .where('ownerId', '=', ownerId)
     .executeTakeFirstOrThrow()
-    .then(({ count }) => Number(count));
+    .then(({ count }) => count);
 
 describe('an owner outside the space keeps their library untouched (§3, F-6)', () => {
   it('attaches in the space only, leaving the face tag, identity and person rows alone', async () => {
@@ -386,7 +386,7 @@ describe('an owner outside the space keeps their library untouched (§3, F-6)', 
     // The space shows the face under Anna's person...
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(projectionRows).toEqual([{ personId: spacePerson.id, assetFaceId: faceId }]);
@@ -566,7 +566,7 @@ describe('concurrent attach to the same face (F-37)', () => {
 
     const rows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(rows).toHaveLength(1);
@@ -951,7 +951,7 @@ describe('createSpacePerson', () => {
 
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(projectionRows).toEqual([{ personId: person.id, assetFaceId: faceId }]);
@@ -1044,7 +1044,7 @@ describe('createSpacePerson', () => {
 
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(projectionRows).toEqual([{ personId: existingPerson.id, assetFaceId: faceId }]);
@@ -1394,7 +1394,7 @@ describe('createSpaceAssetFace', () => {
 
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', result.id)
       .execute();
     expect(projectionRows).toEqual([{ personId: person.id, assetFaceId: result.id }]);
@@ -1654,7 +1654,7 @@ describe('deleteSpaceAssetFace', () => {
 
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', drawn.id)
       .execute();
     expect(projectionRows).toEqual([]);
@@ -1703,7 +1703,7 @@ describe('deleteSpaceAssetFace', () => {
     expect(face).toBeDefined();
     const projectionRows = await defaultDatabase
       .selectFrom('shared_space_person_face')
-      .selectAll()
+      .select(['personId', 'assetFaceId'])
       .where('assetFaceId', '=', faceId)
       .execute();
     expect(projectionRows).toEqual([{ personId: person.id, assetFaceId: faceId }]);

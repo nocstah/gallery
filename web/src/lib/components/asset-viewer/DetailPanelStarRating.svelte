@@ -1,11 +1,11 @@
 <script lang="ts">
-  import StarRating, { type Rating } from '$lib/elements/StarRating.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { handlePromiseError } from '$lib/utils';
-  import { applyContextualFilter } from '$lib/utils/filter-target';
-  import { handleError } from '$lib/utils/handle-error';
-  import { ratingDone } from '$lib/utils/undoable';
-  import { updateAsset, type AssetResponseDto } from '@immich/sdk';
+  import StarRating, { type Rating } from '#lib/elements/StarRating.svelte';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { updateAssetMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
+  import { applyContextualFilter } from '#lib/utils/filter-target.ts';
+  import { ratingDone } from '#lib/utils/undoable.ts';
+  import type { AssetResponseDto } from '@immich/sdk';
   import { IconButton } from '@immich/ui';
   import { mdiFilterOutline } from '@mdi/js';
   import { t } from 'svelte-i18n';
@@ -21,30 +21,31 @@
 
   let rating = $derived(asset.exifInfo?.rating ?? null) as Rating;
 
-  const handleChangeRating = async (next: Rating) => {
+  const handleChangeRating = (next: Rating) => {
     const before = rating;
-    try {
-      await updateAsset({ id: asset.id, updateAssetDto: { rating: next } });
-      // Local Omarchy layer: a rating can be taken back from the bar's undo (utils/undoable)
-      ratingDone(asset.id, before, next);
-    } catch (error) {
-      handleError(error, $t('errors.cant_apply_changes'));
-    }
+    return executeMutation(
+      () => updateAssetMutation({ error: { toast: 'errors.cant_apply_changes' } }),
+      [{ id: asset.id, updateAssetDto: { rating: next } }],
+      {
+        // Local Omarchy layer: a rating can be taken back from the bar's undo (utils/undoable)
+        onSuccess: () => ratingDone(asset.id, before, next),
+      },
+    );
   };
 
   /**
-   * R6 — the stars ARE the editing control (a star click already means "set the rating to N"), so
-   * the filter cannot live on the value. It gets its own icon.
-   *
-   * R9 — and only when there is a rating to filter BY: parseRating (filter-url.ts) rejects anything
-   * outside 1..5, so an unrated asset's icon would close the asset viewer and apply nothing at all.
-   */
+  R6 — the stars ARE the editing control (a star click already means "set the rating to N"), so
+  the filter cannot live on the value. It gets its own icon.
+  
+  R9 — and only when there is a rating to filter BY: parseRating (filter-url.ts) rejects anything
+  outside 1..5, so an unrated asset's icon would close the asset viewer and apply nothing at all.
+  */
   let filterableRating = $derived(rating !== null && rating >= 1 && rating <= 5 ? rating : undefined);
 </script>
 
 {#if !authManager.isSharedLink && authManager.authenticated && authManager.preferences.ratings.enabled}
   <section class="flex items-center gap-2 px-4 pt-4" data-testid="detail-panel-rating">
-    <StarRating {rating} readOnly={!isOwner} onRating={(rating) => handlePromiseError(handleChangeRating(rating))} />
+    <StarRating {rating} readOnly={!isOwner} onRating={(rating) => void handleChangeRating(rating)} />
     {#if canFilter && filterableRating !== undefined}
       <IconButton
         icon={mdiFilterOutline}

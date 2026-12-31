@@ -2,13 +2,31 @@
 sidebar_position: 100
 ---
 
-# Config File
+# Config file
 
 A config file can be provided as an alternative to the UI configuration.
 
+The config file does not need to include all keys from the below example. Immich builds its configuration in layers, and each layer overrides the ones before it, one property at a time:
+
+1. Default values
+2. Settings saved from the web UI (stored in the database)
+3. The config file
+4. [`IMMICH_CONFIG_*` environment variables](/install/environment-variables.md#system-config)
+
 :::note Interaction with the web UI
-While the config file does not need to include all keys from the below example, specifying `IMMICH_CONFIG_FILE` will disable the ability to edit other properties from the Immich web UI.
+A property set in the config file cannot be changed from the web UI. It is shown as locked, with a note that it is set via a config file. Every other property can still be edited and saved as usual.
 :::
+
+:::caution Changed in v4
+Before v4, settings saved from the web UI were ignored while a config file was in use. They now apply to every property the config file does not set. If you used the web UI before switching to a config file, check the admin settings for old values, or set those properties in the config file.
+:::
+
+An invalid value in the config file stops the server from starting, and the error names the property:
+
+```
+Invalid config file immich-config.json:
+  ffmpeg.crf=99: Too big: expected number to be <=51
+```
 
 ### Step 1 - Create a new config file
 
@@ -25,7 +43,10 @@ The default configuration looks like this:
     "database": {
       "cronExpression": "0 02 * * *",
       "enabled": true,
-      "keepLastAmount": 14
+      "keepLastAmount": 14,
+      "s3": {
+        "enabled": false
+      }
     }
   },
   "classification": {
@@ -41,6 +62,12 @@ The default configuration looks like this:
     "bframes": -1,
     "cqMode": "auto",
     "crf": 23,
+    "dataSaver": {
+      "enabled": false,
+      "maxBitrate": "1500k",
+      "targetResolution": "720",
+      "targetVideoCodec": "hevc"
+    },
     "gopSize": 0,
     "maxBitrate": "0",
     "preferredHwDevice": "auto",
@@ -59,19 +86,22 @@ The default configuration looks like this:
     "colorspace": "p3",
     "extractEmbedded": false,
     "fullsize": {
+      "effort": "medium",
       "enabled": false,
       "format": "jpeg",
       "quality": 80
     },
     "preview": {
+      "effort": "medium",
       "format": "jpeg",
       "quality": 80,
       "size": 1440
     },
     "thumbnail": {
+      "effort": "medium",
       "format": "webp",
       "quality": 80,
-      "size": 250
+      "size": 360
     }
   },
   "job": {
@@ -136,7 +166,7 @@ The default configuration looks like this:
     },
     "clip": {
       "enabled": true,
-      "modelName": "ViT-B-32__openai",
+      "modelName": "ViT-B-16-SigLIP2__webli",
       "maxDistance": 0
     },
     "duplicateDetection": {
@@ -165,13 +195,31 @@ The default configuration looks like this:
     "petDetection": {
       "enabled": false,
       "minScore": 0.3,
-      "modelName": "rfdetr-nano"
+      "modelName": "rfdetr-nano",
+      "video": {
+        "enabled": false,
+        "maxDistance": 0.55,
+        "maxFrames": 900,
+        "minSightings": 2,
+        "sampleInterval": 2,
+        "sceneDetection": true
+      }
     },
     "petRecognition": {
       "enabled": false,
       "maxDistance": 0.55,
       "minFaces": 1,
       "modelName": "pet-recognition-base"
+    },
+    "spatialScene": {
+      "enabled": false,
+      "maxForegroundRatio": 0.75,
+      "minBoundarySharpness": 0.03,
+      "minEdgeDensity": 0.02,
+      "minFaceHeight": 0.03,
+      "minForegroundRatio": 0.01,
+      "modelName": "depth-anything-v2-small",
+      "offer": "suitable"
     },
     "urls": ["http://immich-machine-learning:3003"]
   },
@@ -205,6 +253,14 @@ The default configuration looks like this:
     "syncQuotaUsage": true
   },
   "notifications": {
+    "apprise": {
+      "configId": "",
+      "enabled": false,
+      "password": "",
+      "timeout": 20,
+      "url": "",
+      "username": ""
+    },
     "smtp": {
       "enabled": false,
       "from": "",
@@ -239,6 +295,11 @@ The default configuration looks like this:
     "storageQuotaClaim": "immich_quota",
     "timeout": 30000,
     "tokenEndpointAuthMethod": "client_secret_post"
+  },
+  "passkey": {
+    "enabled": true,
+    "domain": null,
+    "additionalDomains": []
   },
   "passwordLogin": {
     "enabled": true
@@ -336,6 +397,10 @@ See the [Auto-Classification docs](/features/auto-classification) for the full f
 If pet detection is disabled at that moment, nothing is rebuilt: the reprocess is deferred until detection is enabled again. See [Pet Recognition](/features/pet-recognition).
 :::
 
+:::note Spatial Scene
+`machineLearning.spatialScene.offer` is `suitable` (offer the **Spatial** button only on photos with a clear subject) or `all`. The threshold fields decide what counts as suitable and are applied each time a photo is opened, so changing them needs no reprocessing. Changing `modelName` recomputes every depth map. See [Spatial Scene](/features/spatial-scene).
+:::
+
 :::note Legacy `petDetection.modelName` values
 Pet detection moved from YOLO to RF-DETR, and only cats and dogs are recorded. A legacy `yolo*` value in `machineLearning.petDetection.modelName` is silently rewritten to `rfdetr-nano` on read, so the value the server uses will not match what you wrote here. Set `rfdetr-nano` explicitly to keep the file honest. See [Pet Detection](/features/pet-detection).
 :::
@@ -353,7 +418,6 @@ The `memories` section configures generated memory retention and which memory ty
 - `retentionDays` is the number of days to keep unsaved generated memory records. Set it to `0` to keep memory records forever. Saved memories are not removed by retention cleanup.
 - `types` is a per-type global availability map. Each key is a memory-type key; the value enables (`true`) or disables (`false`) that type for everyone. Omitted keys default to on. Valid keys are:
   - `on_this_day`: "N years ago" memories
-  - `birthday`: birthday memories for named people
   - `recent_trip`: recent trip memories
   - `month_recap`: a past year's photos from this calendar month
   - `favorites_throwback`: your favorite photos from this calendar month in a past year
@@ -385,7 +449,7 @@ The config file only controls **global availability**. Within each available typ
 
 The per-type switches do not control whether the nightly task runs. To disable all generated memories, set `nightlyTasks.generateMemories` to `false`.
 
-The older `memories.birthday` and `memories.recentTrips` booleans are deprecated but still honored as aliases for `types["birthday"]` and `types["recent_trip"]`. An explicit `types` entry takes precedence over the matching legacy field.
+The older `memories.recentTrips` boolean is deprecated but still honored as an alias for `types["recent_trip"]`; an explicit `types` entry takes precedence over it. The older `memories.birthday` boolean is accepted and ignored: birthday memories are Immich's and have no switch.
 
 See the [Memories docs](/features/memories) for details about how retention and generated-memory types work.
 :::

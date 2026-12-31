@@ -5,18 +5,19 @@
   // owner ticks them in (the owner, 30 October). Continue in <library> opens the destination's move page in a new tab
   // inside the click, so no pop-up blocker stands in the way, and only then makes the source key and hands the move
   // over; the owner confirms it there.
+  import { currentLibrary, isMainLibrary } from '#lib/gallery/libraries/library-context.svelte.ts';
+  import type { Library } from '#lib/gallery/libraries/library-file.ts';
+  import { readPreloadedQuery } from '#lib/queries/client.ts';
+  import { getServerConfigQuery } from '#lib/queries/server-info.query.ts';
   import { AssetVisibility, getPersonStatistics, searchAssetStatistics } from '@immich/sdk';
   import { Button, HStack, Modal, ModalBody, ModalFooter } from '@immich/ui';
   import { mdiImageMove } from '@mdi/js';
   import { onDestroy, onMount } from 'svelte';
   import { t } from 'svelte-i18n';
-  import { currentLibrary, isMainLibrary } from '$lib/gallery/libraries/library-context.svelte';
-  import type { Library } from '$lib/gallery/libraries/library-file';
-  import { serverConfigManager } from '$lib/managers/server-config-manager.svelte';
   import { movePageUrl } from './move-gates';
   import { beginMove, moveManager, type MoveRequest } from './move-manager.svelte';
   import { errorWords, progressWords, sideOf } from './move-words';
-  import { isEnded, listMoves, MOVE_LIMIT, moveStatus, type MoverErrorCode, type MoveStatus } from './mover';
+  import { MOVE_LIMIT, isEnded, listMoves, moveStatus, type MoveStatus, type MoverErrorCode } from './mover';
 
   type Props = { request: MoveRequest; destination: Library; onClose: () => void };
 
@@ -31,7 +32,7 @@
   const person = $derived(request.person);
   const trashDays = (() => {
     try {
-      return serverConfigManager.value.trashDays;
+      return readPreloadedQuery(getServerConfigQuery()).trashDays;
     } catch {
       return;
     }
@@ -73,23 +74,52 @@
       : $t('moves_dialog_title_person_unnamed', { values: names });
   });
 
-  onMount(async () => {
-    if (request.kind === 'person') {
-      void getPersonStatistics({ id: request.person.id })
-        .then(({ assets }) => (personCount = assets))
-        .catch(() => undefined);
-      void searchAssetStatistics({
-        statisticsSearchDto: { personIds: [request.person.id], visibility: AssetVisibility.Archive },
-      })
-        .then(({ total }) => (archivedCount = total))
-        .catch(() => (archivedCount = null));
+  $effect(() => {
+    const personId = request.kind === 'person' ? request.person.id : undefined;
+    personCount = undefined;
+    archivedCount = undefined;
+    withArchived = false;
+    if (!personId) {
+      return;
     }
+    let active = true;
+    void getPersonStatistics({ id: personId })
+      .then(({ assets }) => {
+        if (active) {
+          personCount = assets;
+        }
+      })
+      .catch(() => undefined);
+    void searchAssetStatistics({
+      statisticsSearchDto: { personIds: [personId], visibility: AssetVisibility.Archive },
+    })
+      .then(({ total }) => {
+        if (active) {
+          archivedCount = total;
+        }
+      })
+      .catch(() => {
+        if (active) {
+          archivedCount = null;
+        }
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  onMount(async () => {
     try {
       const moves = await listMoves();
+      if (gone) {
+        return;
+      }
       underWay = moves.find(({ state }) => !isEnded(state));
       probe = underWay ? 'busy' : 'ready';
     } catch {
-      probe = 'missing';
+      if (!gone) {
+        probe = 'missing';
+      }
     }
   });
 
@@ -105,6 +135,9 @@
     while (!gone && Date.now() < deadline) {
       try {
         const status = await moveStatus(move);
+        if (gone) {
+          return;
+        }
         if (status.state === 'refused') {
           stage = { step: 'refused', words: errorWords($t, status.reason ?? 'failed', names) };
           return;
@@ -117,12 +150,17 @@
       }
       await sleep(CHECK_EVERY_MS);
     }
-    stage = { step: 'handed', move };
+    if (!gone) {
+      stage = { step: 'handed', move };
+    }
   };
 
   const handOver = async (move: string) => {
     const asked: MoveRequest = request.kind === 'person' ? { ...request, archived: withArchived } : request;
     const outcome = await moveManager.handOff(move, asked, destination);
+    if (gone) {
+      return;
+    }
     if (outcome.kind === 'busy') {
       stage = { step: 'busy' };
     } else if (outcome.kind === 'error') {

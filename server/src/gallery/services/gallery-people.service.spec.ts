@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException } from '@nes
 import { writeFile } from 'node:fs/promises';
 import { JobName, UserMetadataKey } from 'src/enum.js';
 import { GalleryPeopleService } from 'src/gallery/services/gallery-people.service.js';
+import type { Bitmap } from 'src/types.js';
 import { ImmichStreamResponse } from 'src/utils/file.js';
 import { CROSS_OWNER_MERGE_ERROR_CODE } from 'src/utils/merge-policy.js';
 import { AssetFaceFactory } from 'test/factories/asset-face.factory.js';
@@ -10,6 +11,7 @@ import { PersonFactory } from 'test/factories/person.factory.js';
 import { newUuid } from 'test/small.factory.js';
 import { ServiceMocks, newTestService } from 'test/utils.js';
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const prefsMetadata = (minimumFaces: number) =>
   [{ key: UserMetadataKey.Preferences, value: { people: { minimumFaces } } }] as any;
 
@@ -68,8 +70,6 @@ describe(GalleryPeopleService.name, () => {
     faceIdentityMock.deletePendingSharedSpaceFaceMatchBackfillTargets.mockResolvedValue(void 0);
     faceIdentityMock.deleteUnreferencedIdentities ??= vi.fn();
     faceIdentityMock.deleteUnreferencedIdentities.mockResolvedValue(void 0);
-    (mocks.person as any).getPeopleOverviewStatistics ??= vi.fn();
-    (mocks.person as any).getPeopleFaceStatistics ??= vi.fn();
     (mocks.faceIdentity as any).getAccessiblePersonByProfileId.mockResolvedValue(void 0);
     (mocks.faceIdentity as any).getAccessibleProfileIdentityId.mockResolvedValue(void 0);
     mocks.sharedSpace.getSpaceIdsWithFaceRecognitionEnabled.mockResolvedValue([]);
@@ -136,12 +136,12 @@ describe(GalleryPeopleService.name, () => {
     it('threads the user preference into the non-shared people-stats surfaces', async () => {
       const auth = AuthFactory.create();
       mocks.user.getMetadata.mockResolvedValue(prefsMetadata(5));
-      (mocks.person as any).getPeopleOverviewStatistics.mockResolvedValue({
+      mocks.galleryPerson.getPeopleOverviewStatistics.mockResolvedValue({
         total: 0,
         hidden: 0,
         detectedFaceCount: 0,
       });
-      (mocks.person as any).getPeopleFaceStatistics.mockResolvedValue({
+      mocks.galleryPerson.getPeopleFaceStatistics.mockResolvedValue({
         detectedFaceCount: 0,
         assignedVisibleFaceCount: 0,
         namedVisiblePersonCount: 0,
@@ -152,10 +152,10 @@ describe(GalleryPeopleService.name, () => {
       await sut.getPeopleStatistics(auth, { page: 1, size: 50 } as any);
       await sut.getPeopleFaceStatistics(auth, { page: 1, size: 50 } as any);
 
-      expect((mocks.person as any).getPeopleOverviewStatistics).toHaveBeenCalledWith(auth.user.id, {
+      expect(mocks.galleryPerson.getPeopleOverviewStatistics).toHaveBeenCalledWith(auth.user.id, {
         minimumFaceCount: 5,
       });
-      expect((mocks.person as any).getPeopleFaceStatistics).toHaveBeenCalledWith(auth.user.id, {
+      expect(mocks.galleryPerson.getPeopleFaceStatistics).toHaveBeenCalledWith(auth.user.id, {
         minimumFaceCount: 5,
       });
     });
@@ -181,12 +181,12 @@ describe(GalleryPeopleService.name, () => {
       expect((mocks.faceIdentity as any).getAccessiblePeopleStatistics).toHaveBeenCalledWith(auth.user.id, {
         minimumFaceCount: 3,
       });
-      expect((mocks.person as any).getPeopleOverviewStatistics).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getPeopleOverviewStatistics).not.toHaveBeenCalled();
     });
 
     it('uses personal-only scope when withSharedSpaces is omitted', async () => {
       const auth = AuthFactory.create();
-      (mocks.person as any).getPeopleOverviewStatistics.mockResolvedValue({
+      mocks.galleryPerson.getPeopleOverviewStatistics.mockResolvedValue({
         total: 2,
         hidden: 0,
         detectedFaceCount: 5,
@@ -198,7 +198,7 @@ describe(GalleryPeopleService.name, () => {
         detectedFaceCount: 5,
       });
 
-      expect((mocks.person as any).getPeopleOverviewStatistics).toHaveBeenCalledWith(auth.user.id, {
+      expect(mocks.galleryPerson.getPeopleOverviewStatistics).toHaveBeenCalledWith(auth.user.id, {
         minimumFaceCount: 3,
       });
       expect((mocks.faceIdentity as any).getAccessiblePeopleStatistics).not.toHaveBeenCalled();
@@ -211,7 +211,7 @@ describe(GalleryPeopleService.name, () => {
         sut.getPeopleStatistics(auth, { closestPersonId: newUuid(), page: 1, size: 50 } as any),
       ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect((mocks.person as any).getPeopleOverviewStatistics).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getPeopleOverviewStatistics).not.toHaveBeenCalled();
       expect((mocks.faceIdentity as any).getAccessiblePeopleStatistics).not.toHaveBeenCalled();
     });
 
@@ -222,7 +222,7 @@ describe(GalleryPeopleService.name, () => {
         sut.getPeopleStatistics(auth, { closestAssetId: newUuid(), page: 1, size: 50 } as any),
       ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect((mocks.person as any).getPeopleOverviewStatistics).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getPeopleOverviewStatistics).not.toHaveBeenCalled();
       expect((mocks.faceIdentity as any).getAccessiblePeopleStatistics).not.toHaveBeenCalled();
     });
   });
@@ -251,12 +251,12 @@ describe(GalleryPeopleService.name, () => {
       expect((mocks.faceIdentity as any).getAccessiblePeopleFaceStatistics).toHaveBeenCalledWith(auth.user.id, {
         minimumFaceCount: 3,
       });
-      expect((mocks.person as any).getPeopleFaceStatistics).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getPeopleFaceStatistics).not.toHaveBeenCalled();
     });
 
     it('uses personal-only scope when withSharedSpaces is omitted', async () => {
       const auth = AuthFactory.create();
-      (mocks.person as any).getPeopleFaceStatistics.mockResolvedValue({
+      mocks.galleryPerson.getPeopleFaceStatistics.mockResolvedValue({
         detectedFaceCount: 5,
         assignedVisibleFaceCount: 4,
         namedVisiblePersonCount: 2,
@@ -272,7 +272,7 @@ describe(GalleryPeopleService.name, () => {
         unassignedFaceCount: 0,
       });
 
-      expect((mocks.person as any).getPeopleFaceStatistics).toHaveBeenCalledWith(auth.user.id, {
+      expect(mocks.galleryPerson.getPeopleFaceStatistics).toHaveBeenCalledWith(auth.user.id, {
         minimumFaceCount: 3,
       });
       expect((mocks.faceIdentity as any).getAccessiblePeopleFaceStatistics).not.toHaveBeenCalled();
@@ -285,7 +285,7 @@ describe(GalleryPeopleService.name, () => {
         sut.getPeopleFaceStatistics(auth, { closestPersonId: newUuid(), page: 1, size: 50 } as any),
       ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect((mocks.person as any).getPeopleFaceStatistics).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getPeopleFaceStatistics).not.toHaveBeenCalled();
       expect((mocks.faceIdentity as any).getAccessiblePeopleFaceStatistics).not.toHaveBeenCalled();
     });
 
@@ -296,7 +296,7 @@ describe(GalleryPeopleService.name, () => {
         sut.getPeopleFaceStatistics(auth, { closestAssetId: newUuid(), page: 1, size: 50 } as any),
       ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect((mocks.person as any).getPeopleFaceStatistics).not.toHaveBeenCalled();
+      expect(mocks.galleryPerson.getPeopleFaceStatistics).not.toHaveBeenCalled();
       expect((mocks.faceIdentity as any).getAccessiblePeopleFaceStatistics).not.toHaveBeenCalled();
     });
   });
@@ -304,11 +304,11 @@ describe(GalleryPeopleService.name, () => {
   describe('representative face', () => {
     it('updates a personal representative face by exact assetFaceId', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ identityId: 'identity-1' });
+      const person = PersonFactory.create({ ownerId: auth.user.id, identityId: 'identity-1' });
       const face = AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1', personGroupId: person.personGroupId });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([face.assetId]));
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(face);
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
       mocks.person.update.mockResolvedValue({ ...person, faceAssetId: face.id });
 
@@ -316,9 +316,10 @@ describe(GalleryPeopleService.name, () => {
         expect.objectContaining({ id: person.personGroupId }),
       );
 
-      expect(mocks.person.getRepresentativeFaceForUpdate).toHaveBeenCalledWith({
+      expect(mocks.galleryPerson.getRepresentativeFaceForUpdate).toHaveBeenCalledWith({
         personId: person.personGroupId,
         assetFaceId: face.id,
+        viewerId: auth.user.id,
       });
       expect(mocks.person.update).toHaveBeenCalledWith({
         ownerId: person.ownerId,
@@ -333,15 +334,17 @@ describe(GalleryPeopleService.name, () => {
         name: JobName.PersonGenerateThumbnail,
         data: { ownerId: person.ownerId, personGroupId: person.personGroupId },
       });
+      // Person covers: the cover job never replaces a face picked here.
+      expect(mocks.personCover.recordHandPick).toHaveBeenCalledWith(person.personGroupId, face.id);
     });
 
     it('rejects a face that does not belong to the requested person or identity', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create();
+      const person = PersonFactory.create({ ownerId: auth.user.id });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(
-        undefined as Awaited<ReturnType<typeof mocks.person.getRepresentativeFaceForUpdate>>,
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(
+        undefined as Awaited<ReturnType<typeof mocks.galleryPerson.getRepresentativeFaceForUpdate>>,
       );
 
       await expect(sut.updateRepresentativeFace(auth, person.personGroupId, { assetFaceId: 'face-1' })).rejects.toThrow(
@@ -350,16 +353,17 @@ describe(GalleryPeopleService.name, () => {
 
       expect(mocks.person.update).not.toHaveBeenCalled();
       expect(mocks.job.queue).not.toHaveBeenCalled();
+      expect(mocks.personCover.recordHandPick).not.toHaveBeenCalled();
     });
 
     it('rejects a selected face when the actor cannot read the face asset', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create();
+      const person = PersonFactory.create({ ownerId: auth.user.id });
       const face = AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1', personGroupId: person.personGroupId });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(face);
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
 
       await expect(sut.updateRepresentativeFace(auth, person.personGroupId, { assetFaceId: face.id })).rejects.toThrow(
         BadRequestException,
@@ -372,10 +376,10 @@ describe(GalleryPeopleService.name, () => {
 
     it('lists exact personal face crops for the picker', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ faceAssetId: 'face-1' });
+      const person = PersonFactory.create({ ownerId: auth.user.id, faceAssetId: 'face-1' });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaces.mockResolvedValue([
+      mocks.galleryPerson.getRepresentativeFaces.mockResolvedValue([
         {
           ...AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1', personGroupId: person.personGroupId }),
           fileCreatedAt: new Date('2024-01-01T00:00:00.000Z'),
@@ -399,23 +403,24 @@ describe(GalleryPeopleService.name, () => {
       const face = AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1' });
       const cleanup = vi.fn();
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set(['person-1']));
+      mocks.person.getByGroupIdOnly.mockResolvedValue(
+        PersonFactory.create({ personGroupId: 'person-1', ownerId: auth.user.id }),
+      );
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set([face.assetId]));
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(face);
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
       mocks.asset.getForThumbnail.mockResolvedValue({ path: '/preview.jpg' } as any);
       vi.spyOn((sut as any).backendMedia, 'ensureLocalFile').mockResolvedValue({ localPath: '/preview.jpg', cleanup });
-      mocks.media.decodeImage.mockResolvedValue({
-        data: Buffer.from('decoded-image'),
-        info: { width: 250, height: 250, channels: 3 },
-      });
+      mocks.media.decodeImage.mockResolvedValue({ width: 250, height: 250, [Symbol.dispose]: () => {} } as Bitmap);
       mocks.media.generateThumbnail.mockImplementation(async (_input, _options, output) => {
         await writeFile(output, Buffer.from('cropped-face'));
       });
 
       const result = await sut.getFaceThumbnail(auth, 'person-1', 'face-1');
 
-      expect(mocks.person.getRepresentativeFaceForUpdate).toHaveBeenCalledWith({
+      expect(mocks.galleryPerson.getRepresentativeFaceForUpdate).toHaveBeenCalledWith({
         personId: 'person-1',
         assetFaceId: 'face-1',
+        viewerId: auth.user.id,
       });
       expect(mocks.media.generateThumbnail).toHaveBeenCalled();
       expect(cleanup).toHaveBeenCalled();
@@ -430,7 +435,12 @@ describe(GalleryPeopleService.name, () => {
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set());
       mocks.access.galleryPerson.checkSharedSpaceAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaces.mockResolvedValue([
+      mocks.galleryPerson.getSpaceMetadataForViewer.mockResolvedValue(
+        new Map([
+          [person.personGroupId, { name: '', birthDate: null, spacePersonId: 'space-person-1', spaceId: 'space-1' }],
+        ]),
+      );
+      mocks.galleryPerson.getRepresentativeFaces.mockResolvedValue([
         {
           ...AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1', personGroupId: person.personGroupId }),
           fileCreatedAt: new Date('2024-01-01T00:00:00.000Z'),
@@ -457,32 +467,39 @@ describe(GalleryPeopleService.name, () => {
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set());
       mocks.access.galleryPerson.checkSharedSpaceAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaces.mockResolvedValue([]);
+      mocks.galleryPerson.getSpaceMetadataForViewer.mockResolvedValue(
+        new Map([
+          [person.personGroupId, { name: '', birthDate: null, spacePersonId: 'space-person-1', spaceId: 'space-1' }],
+        ]),
+      );
+      mocks.galleryPerson.getRepresentativeFaces.mockResolvedValue([]);
 
       await sut.getFacesForPicker(auth, person.personGroupId, { page: 1, size: 10 });
 
-      expect(mocks.person.getRepresentativeFaces).toHaveBeenCalledWith({
+      expect(mocks.galleryPerson.getRepresentativeFaces).toHaveBeenCalledWith({
         personId: person.personGroupId,
         take: 10,
         skip: 0,
         scope: { memberUserId: auth.user.id },
+        viewerId: auth.user.id,
       });
     });
 
     it('does not scope the repository call for the owner', async () => {
       const auth = AuthFactory.create();
-      const person = PersonFactory.create({ faceAssetId: 'face-1' });
+      const person = PersonFactory.create({ ownerId: auth.user.id, faceAssetId: 'face-1' });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaces.mockResolvedValue([]);
+      mocks.galleryPerson.getRepresentativeFaces.mockResolvedValue([]);
 
       await sut.getFacesForPicker(auth, person.personGroupId, { page: 1, size: 10 });
 
-      expect(mocks.person.getRepresentativeFaces).toHaveBeenCalledWith({
+      expect(mocks.galleryPerson.getRepresentativeFaces).toHaveBeenCalledWith({
         personId: person.personGroupId,
         take: 10,
         skip: 0,
         scope: undefined,
+        viewerId: auth.user.id,
       });
     });
 
@@ -492,12 +509,17 @@ describe(GalleryPeopleService.name, () => {
     it('updates the representative face for a shared-space Editor who does not own the person', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create({ identityId: 'identity-1' });
+      mocks.galleryPerson.getSpaceMetadataForViewer.mockResolvedValue(
+        new Map([
+          [person.personGroupId, { name: '', birthDate: null, spacePersonId: 'space-person-1', spaceId: 'space-1' }],
+        ]),
+      );
       const face = AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1', personGroupId: person.personGroupId });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set());
       mocks.access.galleryPerson.checkSharedSpaceAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.access.galleryPerson.checkSharedSpaceEditAccess.mockResolvedValue(new Set([person.personGroupId]));
       mocks.access.spaceAsset.checkSpaceAccess.mockResolvedValue(new Set([face.assetId]));
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(face);
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
       mocks.person.update.mockResolvedValue({ ...person, faceAssetId: face.id });
 
@@ -519,6 +541,11 @@ describe(GalleryPeopleService.name, () => {
     it('rejects a representative face update when the actor cannot read the chosen face asset', async () => {
       const auth = AuthFactory.create();
       const person = PersonFactory.create();
+      mocks.galleryPerson.getSpaceMetadataForViewer.mockResolvedValue(
+        new Map([
+          [person.personGroupId, { name: '', birthDate: null, spacePersonId: 'space-person-1', spaceId: 'space-1' }],
+        ]),
+      );
       const face = AssetFaceFactory.create({ id: 'face-1', assetId: 'asset-1', personGroupId: person.personGroupId });
       mocks.access.galleryPerson.checkOwnerAccess.mockResolvedValue(new Set());
       mocks.access.galleryPerson.checkSharedSpaceAccess.mockResolvedValue(new Set([person.personGroupId]));
@@ -528,7 +555,7 @@ describe(GalleryPeopleService.name, () => {
       mocks.access.asset.checkOwnerAccess.mockResolvedValue(new Set());
       mocks.access.spaceAsset.checkSpaceAccess.mockResolvedValue(new Set());
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(face);
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
 
       await expect(sut.updateRepresentativeFace(auth, person.personGroupId, { assetFaceId: face.id })).rejects.toThrow(
         BadRequestException,
@@ -552,7 +579,7 @@ describe(GalleryPeopleService.name, () => {
       mocks.access.galleryPerson.checkSharedSpaceEditAccess.mockResolvedValue(new Set());
       mocks.access.spaceAsset.checkSpaceAccess.mockResolvedValue(new Set([face.assetId]));
       mocks.person.getByGroupIdOnly.mockResolvedValue(person);
-      mocks.person.getRepresentativeFaceForUpdate.mockResolvedValue(face);
+      mocks.galleryPerson.getRepresentativeFaceForUpdate.mockResolvedValue(face);
 
       await expect(sut.updateRepresentativeFace(auth, person.personGroupId, { assetFaceId: face.id })).rejects.toThrow(
         ForbiddenException,

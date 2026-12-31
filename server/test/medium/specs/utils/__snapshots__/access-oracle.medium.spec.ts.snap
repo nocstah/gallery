@@ -391,6 +391,9 @@ exports[`checkAccess oracle > asset.read 1`] = `
 
 exports[`checkAccess oracle > asset.share 1`] = `
 {
+  "albumViewer": [
+    "ownAsset",
+  ],
   "owner": [
     "albumSpaceAsset",
     "archivedSpaceAsset",
@@ -420,20 +423,14 @@ exports[`checkAccess oracle > asset.update 1`] = `
   "owner": [
     "albumSpaceAsset",
     "archivedSpaceAsset",
-    "contributedAsset",
-    "editorAsset",
     "libraryAsset",
     "ownAsset",
     "spaceAsset",
     "stackAsset",
   ],
   "spaceEditor": [
-    "albumSpaceAsset",
-    "archivedSpaceAsset",
     "contributedAsset",
     "editorAsset",
-    "libraryAsset",
-    "spaceAsset",
   ],
 }
 `;
@@ -457,6 +454,7 @@ exports[`checkAccess oracle > asset.upload 1`] = `
     "albumLink",
     "albumPerson",
     "albumSpaceAsset",
+    "albumSpaceStack",
     "albumViewer",
     "archivedSpaceAsset",
     "contributedAsset",
@@ -469,6 +467,7 @@ exports[`checkAccess oracle > asset.upload 1`] = `
     "ownAlbum",
     "ownAsset",
     "owner",
+    "partialSpaceStack",
     "partner",
     "privateFace",
     "privatePerson",
@@ -481,6 +480,7 @@ exports[`checkAccess oracle > asset.upload 1`] = `
     "spaceFace",
     "spaceLink",
     "spacePerson",
+    "spaceStack",
     "spaceViewer",
     "stack",
     "stackAsset",
@@ -571,6 +571,12 @@ exports[`checkAccess oracle > backup.download 1`] = `{}`;
 exports[`checkAccess oracle > backup.list 1`] = `{}`;
 
 exports[`checkAccess oracle > backup.upload 1`] = `{}`;
+
+exports[`checkAccess oracle > cleanup.read 1`] = `{}`;
+
+exports[`checkAccess oracle > cleanup.update 1`] = `{}`;
+
+exports[`checkAccess oracle > clusterGroup.admin 1`] = `{}`;
 
 exports[`checkAccess oracle > clusterGroup.leave 1`] = `{}`;
 
@@ -679,6 +685,12 @@ exports[`checkAccess oracle > partner.update 1`] = `
 }
 `;
 
+exports[`checkAccess oracle > passkey.delete 1`] = `{}`;
+
+exports[`checkAccess oracle > passkey.read 1`] = `{}`;
+
+exports[`checkAccess oracle > passkey.update 1`] = `{}`;
+
 exports[`checkAccess oracle > person.create 1`] = `
 {
   "owner": [
@@ -782,6 +794,29 @@ exports[`checkAccess oracle > queueJob.delete 1`] = `{}`;
 exports[`checkAccess oracle > queueJob.read 1`] = `{}`;
 
 exports[`checkAccess oracle > queueJob.update 1`] = `{}`;
+
+exports[`checkAccess oracle > requireAssetEditAccess 1`] = `
+{
+  "owner": [
+    "albumSpaceAsset",
+    "archivedSpaceAsset",
+    "contributedAsset",
+    "editorAsset",
+    "libraryAsset",
+    "ownAsset",
+    "spaceAsset",
+    "stackAsset",
+  ],
+  "spaceEditor": [
+    "albumSpaceAsset",
+    "archivedSpaceAsset",
+    "contributedAsset",
+    "editorAsset",
+    "libraryAsset",
+    "spaceAsset",
+  ],
+}
+`;
 
 exports[`checkAccess oracle > server.about 1`] = `{}`;
 
@@ -894,6 +929,9 @@ exports[`checkAccess oracle > stack.create 1`] = `{}`;
 exports[`checkAccess oracle > stack.delete 1`] = `
 {
   "owner": [
+    "albumSpaceStack",
+    "partialSpaceStack",
+    "spaceStack",
     "stack",
   ],
 }
@@ -902,7 +940,18 @@ exports[`checkAccess oracle > stack.delete 1`] = `
 exports[`checkAccess oracle > stack.read 1`] = `
 {
   "owner": [
+    "albumSpaceStack",
+    "partialSpaceStack",
+    "spaceStack",
     "stack",
+  ],
+  "spaceEditor": [
+    "albumSpaceStack",
+    "spaceStack",
+  ],
+  "spaceViewer": [
+    "albumSpaceStack",
+    "spaceStack",
   ],
 }
 `;
@@ -910,6 +959,9 @@ exports[`checkAccess oracle > stack.read 1`] = `
 exports[`checkAccess oracle > stack.update 1`] = `
 {
   "owner": [
+    "albumSpaceStack",
+    "partialSpaceStack",
+    "spaceStack",
     "stack",
   ],
 }

@@ -1,6 +1,7 @@
+import { applyTextFilters, buildFilterContext, type FilterState } from '#lib/components/filter-panel/filter-panel.ts';
+import { applyAspectClasses } from '#lib/gallery/filter-panel/aspect-class.ts';
+import { handleRemoveFilter } from '#lib/utils/filter-remove.ts';
 import { AssetOrder, AssetTypeEnum, AssetVisibility } from '@immich/sdk';
-import { applyTextFilters, buildFilterContext, type FilterState } from '$lib/components/filter-panel/filter-panel';
-import { handleRemoveFilter } from '$lib/utils/filter-remove';
 
 export function buildSpaceTimelineOptions(spaceId: string, filters: FilterState): Record<string, unknown> {
   // Local Omarchy layer: archived photos stay out of a Space's Photos as they stay out of Photos (bank slips and
@@ -50,6 +51,7 @@ export function buildSpaceTimelineOptions(spaceId: string, filters: FilterState)
   if (filters.isInAlbum === true) {
     base.isInAlbum = true;
   }
+  applyAspectClasses(base, filters.aspectClasses);
   if (filters.mediaType !== 'all') {
     base.$type = filters.mediaType === 'image' ? AssetTypeEnum.Image : AssetTypeEnum.Video;
   }

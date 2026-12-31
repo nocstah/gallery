@@ -1,9 +1,10 @@
 <script lang="ts">
   // Local Omarchy layer: a special album (To do, Villa) before anything has gone there; once the album exists its
   // sidebar row opens it instead
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import { specialAlbums } from '$lib/managers/special-albums.svelte';
-  import { Route } from '$lib/route';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import { keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { specialAlbums } from '#lib/managers/special-albums.svelte.ts';
+  import { Route } from '#lib/route.ts';
   import { t } from 'svelte-i18n';
   import type { PageData } from './$types';
 
@@ -12,11 +13,15 @@
   };
 
   let { data }: Props = $props();
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.slug,
+  );
 
-  const special = $derived(specialAlbums.find(({ slug }) => slug === data.slug));
+  const special = $derived(specialAlbums.find(({ slug }) => slug === routeData.current.slug));
 </script>
 
-<UserPageLayout title={data.meta.title}>
+<UserPageLayout title={routeData.current.meta?.title ?? ''}>
   <div class="ws-page-column">
     {#if special}
       <div class="ws-empty">

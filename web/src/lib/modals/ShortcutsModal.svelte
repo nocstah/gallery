@@ -1,11 +1,11 @@
 <script lang="ts">
-  import Logo from '$lib/components/shared-components/Logo.svelte';
-  import { curatorOffers } from '$lib/gallery/libraries/library-context.svelte';
-  import { CURATOR_FEATURES } from '$lib/gallery/libraries/library-file';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { inspectorFits } from '$lib/managers/inspector-link.svelte';
-  import { curatorIsMine } from '$lib/utils/curator';
-  import { shortcutSections, type KeyCombo, type ShortcutSection } from '$lib/utils/shortcut-sheet';
+  import Logo from '#lib/components/shared-components/Logo.svelte';
+  import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+  import { CURATOR_FEATURES } from '#lib/gallery/libraries/library-file.ts';
+  import { authManager } from '#lib/managers/auth-manager.svelte.ts';
+  import { inspectorFits } from '#lib/managers/inspector-link.svelte.ts';
+  import { curatorIsMine } from '#lib/utils/curator.ts';
+  import { shortcutSections, type KeyCombo, type ShortcutSection } from '#lib/utils/shortcut-sheet.ts';
   import { CardTitle, CloseButton, Modal, ModalBody, ModalHeader } from '@immich/ui';
   import { t } from 'svelte-i18n';
 
@@ -43,15 +43,21 @@
           { key: '>', action: $t('cmdk_shortcut_scope_nav') },
         ],
   );
+  const pointerLabels = new Map<string, 'shortcut_click' | 'shortcut_drag' | 'shortcut_middle_click'>([
+    ['click', 'shortcut_click'],
+    ['drag', 'shortcut_drag'],
+    ['middle-click', 'shortcut_middle_click'],
+  ]);
 </script>
 
 {#snippet combo(keys: KeyCombo)}
   <span class="ws-keys-combo">
     {#each keys as key, index (index)}
+      {const pointerLabel = pointerLabels.get(key)}
       {#if key === 'Shift'}
         <kbd><span aria-hidden="true">⇧</span><span class="sr-only">{$t('shortcut_key_shift')}</span></kbd>
-      {:else if key === 'click' || key === 'middle-click'}
-        <kbd class="ws-keys-pointer">{$t(key === 'click' ? 'shortcut_click' : 'shortcut_middle_click')}</kbd>
+      {:else if pointerLabel}
+        <kbd class="ws-keys-pointer">{$t(pointerLabel)}</kbd>
       {:else}
         <kbd>{key}</kbd>
       {/if}
@@ -79,9 +85,9 @@
               <div class="ws-keys-row">
                 <dt class="ws-keys-keys">
                   {#each shortcut.keys as keys, at (at)}
-                    {#if at > 0}<span class="ws-keys-or"
-                        ><span aria-hidden="true">/</span><span class="sr-only">{$t('or')}</span></span
-                      >{/if}
+                    {#if at > 0}<span class="ws-keys-or">
+                        <span aria-hidden="true">/</span><span class="sr-only">{$t('or')}</span>
+                      </span>{/if}
                     {@render combo(keys)}
                   {/each}
                 </dt>

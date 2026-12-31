@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { type SystemConfig, defaults } from 'src/dtos/config.dto.js';
+import { defaults, type SystemConfig } from 'src/dtos/config.dto.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import {
   ImmichStartupError,
@@ -9,7 +9,6 @@ import {
   getKeyByValue,
   getKeysDeep,
   getMethodNames,
-  globToPostgresRegex,
   handlePromiseError,
   isDuplicateDetectionEnabled,
   isFaceImportEnabled,
@@ -112,30 +111,6 @@ describe('unsetDeep', () => {
 
   it('should clean up an empty property', () => {
     expect(unsetDeep({ foo: 'bar', nested: { enabled: true } }, 'nested.enabled')).toEqual({ foo: 'bar' });
-  });
-});
-
-const matches = (glob: string, value: string) => new RegExp(globToPostgresRegex(glob)).test(value);
-
-describe('globToPostgresRegex', () => {
-  const testCases: [string, string, boolean][] = [
-    ['**/Raw/**', '/foo/Raw/bar.jpg', true],
-    ['**/Raw/**', '/foo/bar.jpg', false],
-    ['**/abc/*.tif', '/foo/abc/scan.tif', true],
-    ['**/abc/*.tif', '/foo/abc/sub/scan.tif', false],
-    ['**/*.tif', '/foo/bar.tif', true],
-    ['**/*.jp?', '/foo/bar.jpg', true],
-    ['**/@eaDir/**', '/foo/@eaDir/thumb.jpg', true],
-    ['**/._*', '/foo/._resource', true],
-    ['/absolute/path/**', '/absolute/path/photo.jpg', true],
-    ['/absolute/path/**', '/other/path/photo.jpg', false],
-    // a bare `*` must not cross a path separator, unlike SQL `LIKE`'s `%`
-    ['/path/*.*', '/path/photo.jpg', true],
-    ['/path/*.*', '/path/2020/photo.jpg', false],
-  ];
-
-  it.each(testCases)('should match %s against %s as %s', (glob, value, expected) => {
-    expect(matches(glob, value)).toEqual(expected);
   });
 });
 

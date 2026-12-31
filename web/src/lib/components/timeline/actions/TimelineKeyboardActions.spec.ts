@@ -1,36 +1,47 @@
-import type { AlbumResponseDto } from '@immich/sdk';
+import type { AssetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+import type { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+import type { TimelineAsset, TimelineGrouping } from '#lib/managers/timeline-manager/types.ts';
+import { AlbumUserRole, type AlbumResponseDto } from '@immich/sdk';
 import { fireEvent, render } from '@testing-library/svelte';
-import type { AssetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-import type { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-import type { TimelineAsset, TimelineGrouping } from '$lib/managers/timeline-manager/types';
 import TimelineKeyboardActions from './TimelineKeyboardActions.svelte';
 
 // Local Omarchy layer: a special album's key (B To do, V Villa) acts on the selection, or with nothing selected on the
 // photo under the pointer or keyboard focus, and inside that album takes photos out (managers/special-albums)
-const { authManagerMock, todo, villa } = vi.hoisted(() => {
+const { albumPinsMock, authManagerMock, openVillaMoveModalMock, todo, villa } = vi.hoisted(() => {
   const special = (key: string, shortcut: string) => {
     const albumId = `${key}-album`;
     return {
       key,
       shortcut,
       albumId,
+      offered: true,
       isAlbum: (id?: string | null) => !!id && id === albumId,
       move: vi.fn((assets: { id: string }[]) => Promise.resolve({ archived: assets.map(({ id }) => id), added: [] })),
       done: vi.fn(() => Promise.resolve({ back: [], removed: [] })),
     };
   };
   return {
-    authManagerMock: { authenticated: true, user: { id: 'me' }, params: {} },
+    albumPinsMock: {
+      toggle: vi.fn<(albumId: string, assetIds: string[]) => Promise<boolean>>(() => Promise.resolve(true)),
+      has: vi.fn<(albumId: string, id: string) => boolean>(() => false),
+    },
+    authManagerMock: { authenticated: true, isSharedLink: false, user: { id: 'me' }, params: {} },
+    openVillaMoveModalMock: vi.fn(),
     todo: special('omarchy-todo', 'b'),
     villa: special('omarchy-villa', 'v'),
   };
 });
 
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: authManagerMock }));
-vi.mock('$lib/managers/special-albums.svelte', () => ({
+vi.mock('#lib/gallery/album-pins.svelte.ts', () => ({ albumPins: albumPinsMock }));
+vi.mock('#lib/gallery/villa-move.ts', () => ({ openVillaMoveModal: openVillaMoveModalMock }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: authManagerMock }));
+vi.mock('#lib/managers/special-albums.svelte.ts', () => ({
   specialAlbums: [todo, villa],
   offeredSpecialAlbums: () => [todo, villa],
   specialAlbumOf: (id?: string | null) => [todo, villa].find((album) => album.isAlbum(id)),
+  specialOwnerOf: (id?: string | null) => [todo, villa].find((album) => album.isAlbum(id)),
+  isAnyVillaAlbum: (id?: string | null) => villa.isAlbum(id),
+  villaManager: villa,
 }));
 
 describe('TimelineKeyboardActions: special album keys', () => {
@@ -112,21 +123,13 @@ describe('TimelineKeyboardActions: special album keys', () => {
 describe('TimelineKeyboardActions: rows, Home and End', () => {
   const asset = (id: string) => ({ id, ownerId: 'me', visibility: 'timeline' }) as TimelineAsset;
 
-  const setup = ({
-    earlier,
-    later,
-    all = [],
-  }: {
-    earlier?: TimelineAsset;
-    later?: TimelineAsset;
-    all?: TimelineAsset[];
-  }) => {
+  const setup = ({ earlier, all = [] }: { earlier?: TimelineAsset; all?: TimelineAsset[] }) => {
     const timelineManager = {
       isInitialized: true,
       months: [{}],
       getTimelineMonthByAssetId: () => ({ findAssetById: () => undefined }),
       getEarlierAsset: vi.fn(() => Promise.resolve(earlier)),
-      getLaterAsset: vi.fn(() => Promise.resolve(later)),
+      getLaterAsset: vi.fn(() => Promise.resolve()),
       assetsIterator: vi.fn(({ direction }: { direction: 'earlier' | 'later' }) => {
         const order = direction === 'earlier' ? all : [...all].reverse();
         return (async function* () {
@@ -155,12 +158,11 @@ describe('TimelineKeyboardActions: rows, Home and End', () => {
     d: [110, 0, 300],
     e: [110, 310, 600],
   };
-  const drawGrid = (ids = Object.keys(layout)) => {
+  const drawGrid = () => {
     const grid = document.createElement('section');
     grid.id = 'asset-grid';
     grid.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 600, height: 800 }) as DOMRect;
-    for (const id of ids) {
-      const [top, left, right] = layout[id];
+    for (const [id, [top, left, right]] of Object.entries(layout)) {
       const tile = document.createElement('div');
       tile.dataset.asset = id;
       tile.dataset.thumbnailFocusContainer = '';
@@ -262,5 +264,160 @@ describe('TimelineKeyboardActions: O, the Years overview and back', () => {
     await fireEvent.keyDown(document, { key: 'o', ctrlKey: true });
     await fireEvent.keyDown(document, { key: 'O', shiftKey: true });
     expect(onGrouping).not.toHaveBeenCalled();
+  });
+});
+
+// Local Omarchy layer: Shift+P pins/unpins selected photos or the photo under pointer/focus to the top of an album
+describe('TimelineKeyboardActions: Shift+P, pin to album top', () => {
+  const mine = { id: 'mine', ownerId: 'me', visibility: 'timeline' } as TimelineAsset;
+  const theirs = { id: 'theirs', ownerId: 'partner', visibility: 'timeline' } as TimelineAsset;
+  const editableAlbum = {
+    id: 'album-1',
+    albumUsers: [{ user: { id: 'me' }, role: AlbumUserRole.Owner }],
+  } as AlbumResponseDto;
+  const viewerAlbum = {
+    id: 'album-2',
+    albumUsers: [{ user: { id: 'me' }, role: AlbumUserRole.Viewer }],
+  } as AlbumResponseDto;
+
+  const setup = ({
+    selected = [] as TimelineAsset[],
+    album = editableAlbum as AlbumResponseDto | null,
+    isSelectionMode = false,
+    loadedAssets = [mine, theirs],
+    leadingAssetIds = undefined as string[] | undefined,
+    fallbackAssetFor = undefined as ((id: string) => TimelineAsset | undefined) | undefined,
+  } = {}) => {
+    const timelineManager = {
+      isInitialized: true,
+      months: [{ isLoaded: true, assetsIterator: () => loadedAssets[Symbol.iterator](), timelineDays: [] }],
+      getTimelineMonthByAssetId: (id: string) => ({
+        findAssetById: () => loadedAssets.find((asset) => asset.id === id),
+      }),
+      update: vi.fn(),
+      scrollTo: vi.fn(),
+    } as unknown as TimelineManager;
+    const assetInteraction = {
+      selectionActive: selected.length > 0,
+      assets: selected,
+      getOwnedAssets: () => selected.filter((asset) => asset.ownerId === 'me'),
+      clear: vi.fn(),
+      selectAsset: vi.fn(),
+      selectAssets: vi.fn(),
+      addGroupToMultiselectGroup: vi.fn(),
+      selectAll: false,
+    } as unknown as AssetMultiSelectManager;
+    const rendered = render(TimelineKeyboardActions, {
+      timelineManager,
+      assetInteraction,
+      scrollToAsset: () => false,
+      album,
+      isSelectionMode,
+      leadingAssetIds,
+      fallbackAssetFor,
+    });
+    return { assetInteraction, unmount: rendered.unmount };
+  };
+
+  const focusTile = (id: string) => {
+    const tile = document.createElement('div');
+    tile.dataset.asset = id;
+    tile.dataset.thumbnailFocusContainer = '';
+    tile.tabIndex = 0;
+    document.body.append(tile);
+    tile.focus();
+    return tile;
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    albumPinsMock.toggle.mockResolvedValue(true);
+    albumPinsMock.has.mockReturnValue(false);
+    document.body.replaceChildren();
+  });
+
+  it('pins or unpins the selected owned photos on Shift+P and clears the selection', async () => {
+    const { assetInteraction } = setup({ selected: [mine, theirs] });
+    await fireEvent.keyDown(document, { key: 'P', shiftKey: true });
+    await vi.waitFor(() => expect(albumPinsMock.toggle).toHaveBeenCalledWith('album-1', ['mine']));
+    await vi.waitFor(() => expect(assetInteraction.clear).toHaveBeenCalled());
+  });
+
+  it('pins or unpins the focused owned photo on Shift+P when nothing is selected', async () => {
+    setup();
+    await fireEvent.keyDown(focusTile('mine'), { key: 'P', shiftKey: true });
+    await vi.waitFor(() => expect(albumPinsMock.toggle).toHaveBeenCalledWith('album-1', ['mine']));
+  });
+
+  it('unpins a focused tile from the top Pinned strip even before its month loads in the timeline', async () => {
+    albumPinsMock.has.mockImplementation((albumId: string, id: string) => albumId === 'album-1' && id === 'unloaded');
+    setup({ loadedAssets: [] });
+    await fireEvent.keyDown(focusTile('unloaded'), { key: 'P', shiftKey: true });
+    await vi.waitFor(() => expect(albumPinsMock.toggle).toHaveBeenCalledWith('album-1', ['unloaded']));
+  });
+
+  it('ignores non-owned photos, viewer-only albums, non-album timelines, and picker selection mode', async () => {
+    const first = setup();
+    await fireEvent.keyDown(focusTile('theirs'), { key: 'P', shiftKey: true });
+    expect(albumPinsMock.toggle).not.toHaveBeenCalled();
+    first.unmount();
+
+    document.body.replaceChildren();
+    const second = setup({ album: viewerAlbum });
+    await fireEvent.keyDown(focusTile('mine'), { key: 'P', shiftKey: true });
+    expect(albumPinsMock.toggle).not.toHaveBeenCalled();
+    second.unmount();
+
+    document.body.replaceChildren();
+    const third = setup({ album: null });
+    await fireEvent.keyDown(focusTile('mine'), { key: 'P', shiftKey: true });
+    expect(albumPinsMock.toggle).not.toHaveBeenCalled();
+    third.unmount();
+
+    document.body.replaceChildren();
+    const fourth = setup({ isSelectionMode: true });
+    await fireEvent.keyDown(focusTile('mine'), { key: 'P', shiftKey: true });
+    expect(albumPinsMock.toggle).not.toHaveBeenCalled();
+    fourth.unmount();
+  });
+
+  it('opens the Villa quick-mover on Shift+V for the focused photo or selection and clears selection on move', async () => {
+    openVillaMoveModalMock.mockResolvedValue({
+      albumId: 'sub-1',
+      albumName: 'Construction',
+      archived: [],
+      removed: ['mine'],
+    });
+    const { assetInteraction } = setup({
+      selected: [mine],
+      album: { id: villa.albumId, albumUsers: [] } as unknown as AlbumResponseDto,
+    });
+    await fireEvent.keyDown(document.body, { key: 'V', shiftKey: true });
+    await vi.waitFor(() => expect(openVillaMoveModalMock).toHaveBeenCalledWith([mine], { fromAlbumId: villa.albumId }));
+    expect(assetInteraction.clear).toHaveBeenCalled();
+  });
+
+  it('resolves leading pinned tiles via fallbackAssetFor for Ctrl+A and focused Villa shortcuts', async () => {
+    const pinned = { id: 'pinned-1', ownerId: 'me', visibility: 'timeline' } as TimelineAsset;
+    openVillaMoveModalMock.mockResolvedValue({
+      albumId: 'sub-1',
+      albumName: 'Construction',
+      archived: [],
+      removed: ['pinned-1'],
+    });
+    const { assetInteraction } = setup({
+      loadedAssets: [],
+      album: { id: villa.albumId, albumUsers: [] } as unknown as AlbumResponseDto,
+      leadingAssetIds: ['pinned-1'],
+      fallbackAssetFor: (id) => (id === 'pinned-1' ? pinned : undefined),
+    });
+
+    await fireEvent.keyDown(focusTile('pinned-1'), { key: 'V', shiftKey: true });
+    await vi.waitFor(() =>
+      expect(openVillaMoveModalMock).toHaveBeenCalledWith([pinned], { fromAlbumId: villa.albumId }),
+    );
+
+    await fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true });
+    await vi.waitFor(() => expect(assetInteraction.selectAssets).toHaveBeenCalledWith([pinned]));
   });
 });

@@ -4,19 +4,20 @@
 // as the browser plays them), this follows the job and has the browser save "<title>.mp4" once it is ready.
 // components/omarchy/FilmVideoPanel.svelte shows how far it has got in the bottom-left corner, as the videos for chat
 // apps and the photo books do, and it lives as long as the page.
-import { modalManager } from '@immich/ui';
-import { curatorOffers } from '$lib/gallery/libraries/library-context.svelte';
-import SharedLinkCreateModal from '$lib/modals/SharedLinkCreateModal.svelte';
+import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+import SharedLinkCreateModal from '#lib/modals/SharedLinkCreateModal.svelte';
 import {
-  curator,
   CuratorError,
-  curatorIsMine,
   FILM_MOST_SECONDS,
+  curator,
+  curatorIsMine,
   filmFileUrl,
   type FilmJob,
   type FilmRequest,
   type FilmResult,
-} from '$lib/utils/curator';
+} from '#lib/utils/curator.ts';
+import { modalManager } from '@immich/ui';
 
 export type FilmItem = {
   /** the memory's id: one film of a memory at a time */
@@ -62,24 +63,51 @@ class FilmVideoManager {
   items = $state<FilmItem[]>([]);
   #available = $state(false);
   #checked = false;
+  #epoch = 0;
+  #nextRun = 0;
+  #runs = new Map<string, number>();
+  #timers = new Set<{ timer: ReturnType<typeof setTimeout>; wake: () => void }>();
+
+  constructor() {
+    eventManager.on({ AuthLogout: () => this.reset() });
+  }
+
+  reset() {
+    this.#epoch++;
+    this.items = [];
+    this.shareDialogOpen = false;
+    this.#available = false;
+    this.#checked = false;
+    this.#runs.clear();
+    this.#abortTimers();
+  }
 
   /** Curator answers, saves films and works for whoever is signed in (curatorIsMine), where this library's Curator has
-   * its memories (gallery/libraries): until then the ⋮ leaves it out */
+  its memories (gallery/libraries): until then the ⋮ leaves it out */
   get available() {
     return this.#available && curatorIsMine() && curatorOffers('memories');
   }
 
   /** Asked once a page load, by the panel once Curator's owner is signed in; never where this library's Curator has no
-   * memories. */
+  memories. */
   check() {
     if (this.#checked || !curatorIsMine() || !curatorOffers('memories')) {
       return;
     }
     this.#checked = true;
+    const epoch = this.#epoch;
     curator
       .kinds()
-      .then((kinds) => (this.#available = kinds.some(({ kind }) => kind === 'film.render')))
-      .catch(() => (this.#available = false));
+      .then((kinds) => {
+        if (epoch === this.#epoch) {
+          this.#available = kinds.some(({ kind }) => kind === 'film.render');
+        }
+      })
+      .catch(() => {
+        if (epoch === this.#epoch) {
+          this.#available = false;
+        }
+      });
   }
 
   /** Save the film as video, then the file. A film of the same memory already being made is left to finish. */
@@ -112,17 +140,28 @@ class FilmVideoManager {
       action,
     };
     this.items = [item, ...this.items.filter((other) => other.key !== key)];
+    const epoch = this.#epoch;
+    const runId = ++this.#nextRun;
+    this.#runs.set(key, runId);
     if (!tooLong) {
-      void this.#make(key);
+      void this.#make(key, runId, epoch);
     }
     return this.#item(key)!;
   }
 
   /** Prepare privately while the sharing sheet shows progress; publishing remains the sheet's action. */
   async prepare(request: FilmRequest, label: string) {
+    const epoch = this.#epoch;
     const item = this.start(request, label, 'prepare');
+    const runId = this.#runs.get(item.key);
     while (item.status === 'making') {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (epoch !== this.#epoch || this.#runs.get(item.key) !== runId) {
+        throw new Error('Cancelled');
+      }
+      await this.#sleep(250, epoch);
+    }
+    if (epoch !== this.#epoch || this.#runs.get(item.key) !== runId) {
+      throw new Error('Cancelled');
     }
     if (item.status !== 'ready' || item.jobId === undefined) {
       // the sheet says what failed (the video); this carries only Curator's reason, when it gave one
@@ -135,13 +174,44 @@ class FilmVideoManager {
     return this.items.find((item) => item.key === key);
   }
 
-  async #make(key: string) {
+  #isCurrent(key: string, runId: number, epoch: number) {
+    return epoch === this.#epoch && this.#runs.get(key) === runId;
+  }
+
+  #sleep(ms: number, epoch: number): Promise<boolean> {
+    if (epoch !== this.#epoch) {
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>((resolve) => {
+      const entry = {
+        timer: undefined as unknown as ReturnType<typeof setTimeout>,
+        wake: () => {
+          clearTimeout(entry.timer);
+          this.#timers.delete(entry);
+          resolve(epoch === this.#epoch);
+        },
+      };
+      entry.timer = setTimeout(entry.wake, ms);
+      this.#timers.add(entry);
+    });
+  }
+
+  #abortTimers() {
+    for (const entry of this.#timers) {
+      entry.wake();
+    }
+  }
+
+  async #make(key: string, runId: number, epoch: number) {
     const item = this.#item(key);
-    if (!item) {
+    if (!item || !this.#isCurrent(key, runId, epoch)) {
       return;
     }
     try {
       const { job } = await curator.saveFilm({ ...item.request, title: item.request.title ?? item.label });
+      if (!this.#isCurrent(key, runId, epoch)) {
+        return;
+      }
       const started = this.#item(key);
       if (!started) {
         return;
@@ -149,7 +219,9 @@ class FilmVideoManager {
       started.jobId = job;
       let misses = 0;
       for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        if (!(await this.#sleep(POLL_MS, epoch)) || !this.#isCurrent(key, runId, epoch)) {
+          return;
+        }
         // while another account is signed in in the tab, the owner's film is not asked about (curatorIsMine)
         if (!curatorIsMine()) {
           continue;
@@ -159,10 +231,16 @@ class FilmVideoManager {
           row = await curator.film(job);
           misses = 0;
         } catch (error) {
+          if (!this.#isCurrent(key, runId, epoch)) {
+            return;
+          }
           if (++misses >= MISSES) {
             throw error;
           }
           continue;
+        }
+        if (!this.#isCurrent(key, runId, epoch)) {
+          return;
         }
         const live = this.#item(key);
         if (live?.jobId !== job) {
@@ -176,7 +254,7 @@ class FilmVideoManager {
           live.label = row.result.name.replace(/\.mp4$/, '');
           if (live.action === 'share') {
             await this.share(live);
-          } else if (live.action === 'download') {
+          } else if (live.action === 'download' && curatorIsMine()) {
             this.save(live);
           }
           return;
@@ -186,6 +264,9 @@ class FilmVideoManager {
         }
       }
     } catch (error) {
+      if (!this.#isCurrent(key, runId, epoch)) {
+        return;
+      }
       const live = this.#item(key);
       if (live) {
         live.status = 'failed';
@@ -209,23 +290,33 @@ class FilmVideoManager {
 
   /** Prepare a private archive copy, then let the owner create an expiring/password-protected public link. */
   async share(item: FilmItem) {
-    if (item.jobId === undefined || item.sharing || !curatorIsMine()) {
+    if (item.jobId === undefined || item.sharing || this.shareDialogOpen || !curatorIsMine()) {
       return;
     }
+    const epoch = this.#epoch;
+    let opened = false;
     item.sharing = true;
     item.shareError = undefined;
     try {
       const kept = item.assetId ? { assetId: item.assetId } : await curator.keepFilm(item.jobId);
+      if (epoch !== this.#epoch) {
+        return;
+      }
       const { assetId } = kept;
       item.assetId = assetId;
-      if (curatorIsMine()) {
+      if (curatorIsMine() && !this.shareDialogOpen) {
         this.shareDialogOpen = true;
+        opened = true;
         await modalManager.show(SharedLinkCreateModal, { assetIds: [assetId] });
       }
     } catch (error) {
-      item.shareError = error instanceof Error ? error.message : String(error);
+      if (epoch === this.#epoch) {
+        item.shareError = error instanceof Error ? error.message : String(error);
+      }
     } finally {
-      this.shareDialogOpen = false;
+      if (opened && epoch === this.#epoch) {
+        this.shareDialogOpen = false;
+      }
       item.sharing = false;
     }
   }

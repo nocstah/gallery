@@ -23,6 +23,7 @@ beforeAll(async () => {
   defaultDatabase = await getKyselyDB();
 });
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const setup = (db?: Kysely<DB>) =>
   newMediumService(SharedSpaceService, {
     database: db || defaultDatabase,
@@ -33,7 +34,7 @@ const setup = (db?: Kysely<DB>) =>
       ConfigRepository,
       SystemMetadataRepository,
       // Slice 5 (F10): confirmSpacePersonFaceSuggestion wraps its writes in
-      // this.databaseRepository.transaction(...) — without this, databaseRepository is undefined on the sut
+      // this.databaseRepository.runInTransaction(...) — without this, databaseRepository is undefined on the sut
       // and every confirm call throws.
       DatabaseRepository,
       // Spec §6.3.1 (REVISED 2026-08-25): attach/detach now propagate into the OWNER's layer via

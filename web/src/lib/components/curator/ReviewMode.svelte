@@ -6,17 +6,17 @@
   // acts once (its repeats are ignored). The next suggestion's photos load while this one is on screen. A suggestion
   // about one photo or clip is headed by when and where, as its card in the list is (utils/inbox-facts, the list's
   // facts: the next one's asked for while this one is on screen), and the buttons are described by it.
-  import ReviewStage from '$lib/components/curator/ReviewStage.svelte';
-  import StoryText from '$lib/components/curator/StoryText.svelte';
-  import { getAssetMediaUrl } from '$lib/utils';
-  import { curator, type Suggestion } from '$lib/utils/curator';
-  import { kindAction, waitingIn, type KindAction } from '$lib/utils/curator-inbox';
-  import { locale as dateLocale } from '$lib/stores/preferences.store';
-  import { cardWords, photoSubject, type InboxFactsLoader } from '$lib/utils/inbox-facts';
+  import ReviewStage from '#lib/components/curator/ReviewStage.svelte';
+  import StoryText from '#lib/components/curator/StoryText.svelte';
+  import { locale as dateLocale } from '#lib/stores/preferences.store.ts';
+  import { getAssetMediaUrl } from '#lib/utils.ts';
+  import { kindAction, waitingIn, type KindAction } from '#lib/utils/curator-inbox.ts';
+  import { curator, type Suggestion } from '#lib/utils/curator.ts';
+  import { cardWords, photoSubject, type InboxFactsLoader } from '#lib/utils/inbox-facts.ts';
   import { AssetMediaSize } from '@immich/sdk';
   import { Icon } from '@immich/ui';
   import { mdiClose } from '@mdi/js';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { t } from 'svelte-i18n';
 
   interface Props {
@@ -39,6 +39,8 @@
   let message = $state<string>();
   let loaded = $state(false);
   let dialog = $state<HTMLElement>();
+  let destroyed = false;
+  let loadRun = 0;
 
   const current = $derived(items[index]);
   const done = $derived(decided.length);
@@ -67,30 +69,38 @@
   };
 
   const decide = async (decision: 'accept' | 'reject') => {
-    if (!current || busy) {
+    if (!current || busy || destroyed) {
       return;
     }
     busy = true;
     message = undefined;
     const id = current.id;
+    const at = index;
     try {
       const result = await curator.decide([id], decision);
+      if (destroyed) {
+        return;
+      }
       if (decision === 'accept' && !(result.applied ?? []).includes(id)) {
         message = $t('ai_inbox_some_failed', { values: { count: 1 } });
         return;
       }
-      decided = [...decided, { id, decision, at: index }];
+      decided = [...decided, { id, decision, at }];
       advance();
     } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+      if (!destroyed) {
+        message = error instanceof Error ? error.message : String(error);
+      }
     } finally {
-      busy = false;
+      if (!destroyed) {
+        busy = false;
+      }
     }
   };
 
   const takeBack = async () => {
     const last = decided.at(-1);
-    if (!last || busy) {
+    if (!last || busy || destroyed) {
       return;
     }
     busy = true;
@@ -99,6 +109,9 @@
       if (last.decision === 'accept') {
         // undone and waiting again, so it can be decided again where it was
         const result = await curator.undo([last.id], true);
+        if (destroyed) {
+          return;
+        }
         const problem = result.conflicts[0] ?? result.failed?.[0];
         if (!result.undone.includes(last.id)) {
           message = problem ? $t('ai_inbox_conflict', { values: { reason: problem.reason } }) : undefined;
@@ -106,13 +119,20 @@
         }
       } else {
         await curator.reopen([last.id]);
+        if (destroyed) {
+          return;
+        }
       }
       decided = decided.slice(0, -1);
       index = last.at;
     } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+      if (!destroyed) {
+        message = error instanceof Error ? error.message : String(error);
+      }
     } finally {
-      busy = false;
+      if (!destroyed) {
+        busy = false;
+      }
     }
   };
 
@@ -159,7 +179,9 @@
       }
       case 's':
       case ' ': {
-        advance();
+        if (!busy && current) {
+          advance();
+        }
 
         break;
       }
@@ -178,12 +200,29 @@
   };
 
   onMount(() => {
-    void waitingIn(keys).then((found) => {
-      items = found;
-      loaded = true;
-      preload(items[1]);
-    });
+    const run = ++loadRun;
+    void waitingIn(keys)
+      .then((found) => {
+        if (destroyed || run !== loadRun) {
+          return;
+        }
+        items = found;
+        loaded = true;
+        preload(items[1]);
+      })
+      .catch((error: unknown) => {
+        if (destroyed || run !== loadRun) {
+          return;
+        }
+        message = error instanceof Error ? error.message : String(error);
+        loaded = true;
+      });
     dialog?.focus();
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    loadRun += 1;
   });
 </script>
 
@@ -211,6 +250,13 @@
       {#key current.id}
         <ReviewStage suggestion={current} title={said?.heading} />
       {/key}
+    {:else if loaded && message}
+      <div class="ws-empty">
+        <p class="review-message" role="alert">{message}</p>
+        <div class="ws-empty-actions">
+          <button type="button" class="ws-empty-action" onclick={onClose}>{$t('close')}</button>
+        </div>
+      </div>
     {:else if loaded}
       <div class="ws-empty">
         <h2 class="ws-empty-title">{$t('ai_inbox_review_done')}</h2>

@@ -3,61 +3,54 @@
   // in it out again (Mark done); the album's key does the same. When the photo leaves the page's view (Photos once it is
   // archived, Archive once it is back in Photos) the viewer moves on to the next one first, as Archive does; in the
   // album itself the album page does that.
-  import { shortcut } from '$lib/actions/shortcut';
-  import type { OnAction, PreAction } from '$lib/components/asset-viewer/actions/action';
-  import MenuOption from '$lib/components/shared-components/context-menu/MenuOption.svelte';
-  import { AssetAction } from '$lib/constants';
-  import type { SpecialAlbumManager } from '$lib/managers/special-albums.svelte';
-  import { refreshAssets } from '$lib/utils/asset-refresh';
-  import { toTimelineAsset } from '$lib/utils/timeline-util';
+  import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import { eventManager } from '#lib/managers/event-manager.svelte.ts';
+  import { isVillaSubAlbum, villaManager, type SpecialAlbumManager } from '#lib/managers/special-albums.svelte.ts';
+  import { refreshAssets } from '#lib/utils/asset-refresh.ts';
+  import { toTimelineAsset } from '#lib/utils/timeline-util.ts';
   import { AssetVisibility, type AlbumResponseDto, type AssetResponseDto } from '@immich/sdk';
+  import { shortcut } from '@immich/ui';
   import { t } from 'svelte-i18n';
 
   interface Props {
     special: SpecialAlbumManager;
     asset: AssetResponseDto;
     album?: AlbumResponseDto;
-    onAction: OnAction;
-    preAction: PreAction;
   }
 
-  let { special, asset, album, onAction, preAction }: Props = $props();
+  let { special, asset, album }: Props = $props();
 
-  const inAlbum = $derived(special.isAlbum(album?.id));
+  const inAlbum = $derived(special.isAlbum(album?.id) || (special === villaManager && isVillaSubAlbum(album?.id)));
   const inside = $derived(inAlbum || (asset.tags ?? []).some((tag) => tag.value === special.name));
 
   let busy = false;
 
   const takeOut = async () => {
     const target = { id: asset.id, visibility: asset.visibility, ownerId: asset.ownerId };
+    const fromAlbumId = inAlbum ? album?.id : undefined;
     if (inAlbum) {
-      await special.done([target]);
+      await special.done([target], { fromAlbumId });
       return;
     }
-    const returning = await special.wouldReturn(target);
+    const returning = await special.wouldReturn(target, { fromAlbumId });
     if (returning) {
-      preAction({ type: AssetAction.UNARCHIVE, asset: toTimelineAsset(asset) });
+      assetViewerManager.emit('AssetLeave', { asset, reason: 'archive' });
     }
-    const result = await special.done([target]);
+    const result = await special.done([target], { fromAlbumId });
     if (result && returning) {
-      onAction({
-        type: AssetAction.UNARCHIVE,
-        asset: { ...toTimelineAsset(asset), visibility: AssetVisibility.Timeline },
-      });
+      eventManager.emit('AssetsUnarchive', [{ ...toTimelineAsset(asset), visibility: AssetVisibility.Timeline }]);
     }
   };
 
   const move = async () => {
     const leaving = asset.visibility === AssetVisibility.Timeline;
     if (leaving) {
-      preAction({ type: AssetAction.ARCHIVE, asset: toTimelineAsset(asset) });
+      assetViewerManager.emit('AssetLeave', { asset, reason: 'archive' });
     }
     const moved = await special.move([{ id: asset.id, visibility: asset.visibility, ownerId: asset.ownerId }]);
     if (moved && leaving) {
-      onAction({
-        type: AssetAction.ARCHIVE,
-        asset: { ...toTimelineAsset(asset), visibility: AssetVisibility.Archive },
-      });
+      eventManager.emit('AssetsArchive', [asset.id]);
     }
   };
 
@@ -77,7 +70,7 @@
   };
 </script>
 
-<svelte:document use:shortcut={{ shortcut: { key: special.shortcut }, onShortcut: run }} />
+<svelte:document {@attach shortcut({ shortcut: { key: special.shortcut }, onShortcut: run })} />
 
 <MenuOption
   icon={inside ? special.doneIcon : special.icon}

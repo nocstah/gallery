@@ -1,6 +1,6 @@
+import { CURATOR_FEATURES } from '#lib/gallery/libraries/library-file.ts';
 import type { MessageFormatter } from 'svelte-i18n';
 import { describe, expect, it } from 'vitest';
-import { CURATOR_FEATURES } from '$lib/gallery/libraries/library-file';
 import { shortcutSections, type SheetAccount } from './shortcut-sheet';
 
 // Local Omarchy layer: the shortcuts sheet, grouped by where keys work, a row only for an account it works for
@@ -52,18 +52,27 @@ describe('shortcutSections', () => {
     expect(keysFor(family, 'everywhere', 'inspector_window_shortcut')).toEqual([['Shift', 'I']]);
     expect(keysFor(family, 'grid', 'select_all')).toEqual([['Ctrl', 'A']]);
     expect(keysFor(family, 'grid', 'shortcut_photo_above_below')).toEqual([['↑'], ['↓']]);
+    expect(keysFor(family, 'grid', 'shortcut_box_select')).toEqual([['Shift', 'drag']]);
+    expect(keysFor(family, 'grid', 'shortcut_drag_photo')).toEqual([['drag']]);
     expect(keysFor(family, 'grid', 'shortcut_quick_trash')).toEqual([['Shift', 'middle-click']]);
     expect(keysFor(family, 'selection', 'deselect_all')).toEqual([['Ctrl', 'D']]);
     expect(keysFor(family, 'selection', 'add_to_album')).toEqual([['L']]);
     expect(keysFor(family, 'selection', 'new_album_from_selection')).toEqual([['N']]);
+    expect(keysFor(family, 'album', 'album_photo_pin_shortcut')).toEqual([['Shift', 'P']]);
     expect(keysFor(family, 'album', 'shortcut_album_take_out')).toEqual([['Shift', 'middle-click']]);
+    expect(keysFor(family, 'viewer', 'shortcut_viewer_as_selection')).toContainEqual(['Shift', 'P']);
   });
 
   it("gives the owner Villa, QR and the AI inbox's keys, and a family account none of them", () => {
-    expect(actions(owner, 'grid')).toEqual(expect.arrayContaining(['villa_shortcut', 'qr_shortcut']));
+    expect(actions(owner, 'grid')).toEqual(
+      expect.arrayContaining(['villa_shortcut', 'villa_move_shortcut', 'qr_shortcut']),
+    );
+    expect(keysFor(owner, 'grid', 'villa_move_shortcut')).toEqual([['Shift', 'V']]);
+    expect(keysFor(owner, 'viewer', 'shortcut_viewer_as_selection')).toContainEqual(['Shift', 'V']);
     expect(section(owner, 'inbox')?.rows.map(({ keys }) => keys[0][0])).toEqual(['J', 'K', 'A', 'R', 'D', 'U']);
     expect(section(owner, 'inbox-review')).toBeDefined();
     expect(actions(family, 'grid')).not.toContain('villa_shortcut');
+    expect(actions(family, 'grid')).not.toContain('villa_move_shortcut');
     expect(actions(family, 'grid')).toContain('todo_shortcut');
     expect(section(family, 'inbox')).toBeUndefined();
     expect(section(family, 'inbox-review')).toBeUndefined();
@@ -101,6 +110,9 @@ describe('shortcutSections', () => {
       'shortcut_copy_link',
     ]);
     expect(actions(visitor, 'selection')).toEqual(['download', 'deselect_all']);
+    expect(actions(visitor, 'grid')).toContain('shortcut_box_select');
+    expect(actions(visitor, 'grid')).not.toContain('shortcut_drag_photo');
+    expect(actions(visitor, 'album')).not.toContain('album_photo_pin_shortcut');
     expect(actions(visitor, 'viewer')).not.toContain('favorite_or_unfavorite_photo');
   });
 });

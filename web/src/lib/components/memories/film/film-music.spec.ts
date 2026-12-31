@@ -1,5 +1,5 @@
-import type { MemoryTrack } from '$lib/utils/curator';
-import { FilmMusic } from './film-music.svelte';
+import type { MemoryTrack } from '#lib/utils/curator.ts';
+import { FilmMusic, unlockFilmSound } from './film-music.svelte';
 
 const track = (id: string): MemoryTrack => ({
   id,
@@ -154,11 +154,125 @@ describe('FilmMusic', () => {
     expect(music.available).toBe(false);
   });
 
+  it('plays on an element unlocked in the press, and again for the next film', async () => {
+    unlockFilmSound();
+    await flush();
+    const [unlockedInPress] = started;
+    const first = new FilmMusic([track('a')], url);
+    first.prepare();
+
+    await first.play(0);
+    const elements = started.slice(-1);
+    expect(started).toContain(unlockedInPress);
+    expect(elements[0].src).toBe('https://curator.test/api/music/a');
+    first.destroy();
+    expect(elements[0].hasAttribute('src')).toBe(false);
+
+    const second = new FilmMusic([track('b')], url);
+    await second.play(0);
+    expect(started.at(-1)?.src).toBe('https://curator.test/api/music/b');
+    expect(new Set(started.slice(0, 2)).has(started.at(-1)!)).toBe(true);
+    second.destroy();
+  });
+
+  it('does not let a song that has gone hear its old film', async () => {
+    const first = new FilmMusic([track('a'), track('b')], url);
+    await first.play(0);
+    const audio = started.at(-1)!;
+    first.destroy();
+
+    const second = new FilmMusic([track('c')], url);
+    await second.play(0);
+    expect(started.at(-1)).toBe(audio);
+    audio.dispatchEvent(new Event('ended'));
+    expect(first.index).toBe(0);
+    second.destroy();
+  });
+
+  it('says it is loading until the song has started', async () => {
+    let start = () => undefined as void;
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (start = resolve)),
+    );
+    const music = new FilmMusic([track('a')], url);
+    const playing = music.play(0);
+    expect(music.loading).toBe(true);
+    start();
+    await playing;
+    expect(music.loading).toBe(false);
+    music.destroy();
+  });
+
   it('has nothing to play without songs', async () => {
     const music = new FilmMusic([], url);
 
     await music.play();
     expect(started).toEqual([]);
     expect(music.available).toBe(false);
+  });
+
+  it('pauses and releases retiring audio elements immediately when destroyed mid-crossfade', async () => {
+    const music = new FilmMusic([track('a'), track('b')], url);
+    await music.play(0);
+    const [first] = started;
+
+    music.next();
+    await flush();
+    const second = started[1];
+    advance(200);
+    expect(first.volume).toBeGreaterThan(0);
+    expect(paused).not.toContain(first);
+
+    music.destroy();
+    expect(paused).toContain(first);
+    expect(paused).toContain(second);
+    expect(first.hasAttribute('src')).toBe(false);
+    expect(second.hasAttribute('src')).toBe(false);
+
+    const volumeAfterDestroy = first.volume;
+    advance(2000);
+    expect(first.volume).toBe(volumeAfterDestroy);
+  });
+
+  it('does not evict an unrelated spare when unlockFilmSound rejects after spares.pop() claimed it', async () => {
+    // Drain any spares left by earlier tests in this module.
+    const drain = [new FilmMusic([track('x')], url), new FilmMusic([track('y')], url)];
+    for (const item of drain) {
+      item.prepare();
+    }
+
+    let rejectSecond: (error: unknown) => void = () => undefined;
+    const unlockedAudio: HTMLMediaElement[] = [];
+    vi.mocked(HTMLMediaElement.prototype.play)
+      .mockImplementationOnce(function (this: HTMLMediaElement) {
+        unlockedAudio.push(this);
+        return Promise.resolve();
+      })
+      .mockImplementationOnce(function (this: HTMLMediaElement) {
+        unlockedAudio.push(this);
+        return new Promise<void>((_, reject) => {
+          rejectSecond = reject;
+        });
+      });
+
+    unlockFilmSound();
+    await flush();
+    expect(unlockedAudio).toHaveLength(2);
+    const [firstSpare] = unlockedAudio;
+
+    // Claim the second (still-pending) spare before its unlock play() rejects.
+    const claimed = new FilmMusic([track('a')], url);
+    claimed.prepare();
+
+    rejectSecond(new DOMException('no gesture', 'NotAllowedError'));
+    await flush();
+
+    // The unrelated firstSpare must still be in spares and reused by the next FilmMusic.
+    const next = new FilmMusic([track('b')], url);
+    await next.play(0);
+    expect(started.at(-1)).toBe(firstSpare);
+
+    next.destroy();
+    claimed.destroy();
   });
 });

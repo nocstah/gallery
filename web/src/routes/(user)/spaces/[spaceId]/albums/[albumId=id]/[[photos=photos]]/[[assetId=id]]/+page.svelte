@@ -1,18 +1,10 @@
 <script lang="ts">
-  import { goto, invalidateAll, onNavigate } from '$app/navigation';
-  import { page } from '$app/state';
-  import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
-  import EmptyState from '$lib/components/omarchy/EmptyState.svelte';
-  import AlbumTitle from '$lib/components/album-page/AlbumTitle.svelte';
-  import AlbumDescriptionField from '$lib/components/omarchy/AlbumDescriptionField.svelte';
-  import BarFilterButton from '$lib/components/omarchy/BarFilterButton.svelte';
-  import { barSlot } from '$lib/managers/bar-slot.svelte';
-  import { mediaQueryManager } from '$lib/stores/media-query-manager.svelte';
-  import AlbumStory from '$lib/components/curator/AlbumStory.svelte';
-  import { curatorIsMine } from '$lib/utils/curator';
-  import AlbumSummary from '$lib/components/album-page/AlbumSummary.svelte';
-  import { Route } from '$lib/route';
-  import { isSpaceAlbumRoute } from '$lib/utils/navigation';
+  import HeaderActionButton from '#lib/components/HeaderActionButton.svelte';
+  import AlbumSummary from '#lib/components/album-page/AlbumSummary.svelte';
+  import AlbumTitle from '#lib/components/album-page/AlbumTitle.svelte';
+  import AlbumStory from '#lib/components/curator/AlbumStory.svelte';
+  import ActiveFiltersBar from '#lib/components/filter-panel/active-filters-bar.svelte';
+  import FilterPanel from '#lib/components/filter-panel/filter-panel.svelte';
   import {
     clearFilters,
     createFilterState,
@@ -20,74 +12,98 @@
     loadFilterCollapsed,
     type FilterPanelConfig,
     type FilterState,
-  } from '$lib/components/filter-panel/filter-panel';
-  import FilterPanel from '$lib/components/filter-panel/filter-panel.svelte';
-  import FilterToggleButton from '$lib/components/filter-panel/filter-toggle-button.svelte';
-  import ActiveFiltersBar from '$lib/components/filter-panel/active-filters-bar.svelte';
-  import ControlAppBar from '$lib/components/shared-components/ControlAppBar.svelte';
-  import SelectionToolbar from '$lib/components/timeline/SelectionToolbar.svelte';
-  import SpacePhotoMenu from '$lib/gallery/photo-menu/SpacePhotoMenu.svelte';
-  import Timeline from '$lib/components/timeline/Timeline.svelte';
-  import ScopedSearchButton from '$lib/components/search/scoped-search-button.svelte';
-  import TimelineGroupingControl from '$lib/components/timeline/TimelineGroupingControl.svelte';
-  import { assetMultiSelectManager, AssetMultiSelectManager } from '$lib/managers/asset-multi-select-manager.svelte';
-  import { authManager } from '$lib/managers/auth-manager.svelte';
-  import { getTimelineTopVisibleAnchor } from '$lib/managers/timeline-manager/timeline-anchor';
-  import { TimelineManager } from '$lib/managers/timeline-manager/timeline-manager.svelte';
-  import type { TimelineAsset, TimelineGrouping, TimelineTemporalAnchor } from '$lib/managers/timeline-manager/types';
-  import { addAssetsToAlbumWithOutcome, getAlbumAssetsActions, handleDeleteAlbum } from '$lib/services/album.service';
+  } from '#lib/components/filter-panel/filter-panel.ts';
+  import FilterToggleButton from '#lib/components/filter-panel/filter-toggle-button.svelte';
+  import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
+  import AlbumDescriptionField from '#lib/components/omarchy/AlbumDescriptionField.svelte';
+  import BarFilterButton from '#lib/components/omarchy/BarFilterButton.svelte';
+  import EmptyState from '#lib/components/omarchy/EmptyState.svelte';
+  import ScopedSearchButton from '#lib/components/search/scoped-search-button.svelte';
+  import SmartSearchResults from '#lib/components/search/smart-search-results.svelte';
+  import ControlAppBar from '#lib/components/shared-components/ControlAppBar.svelte';
+  import ButtonContextMenu from '#lib/components/shared-components/context-menu/ButtonContextMenu.svelte';
+  import SelectionToolbar from '#lib/components/timeline/SelectionToolbar.svelte';
+  import Timeline from '#lib/components/timeline/Timeline.svelte';
+  import TimelineGroupingControl from '#lib/components/timeline/TimelineGroupingControl.svelte';
+  import AlbumPinnedSection from '#lib/gallery/AlbumPinnedSection.svelte';
+  import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
+  import { addAssetsToAlbumWithOutcome } from '#lib/gallery/album/album-add.ts';
+  import SpacePhotoMenu from '#lib/gallery/photo-menu/SpacePhotoMenu.svelte';
+  import AlbumStackEvents from '#lib/gallery/stack/AlbumStackEvents.svelte';
+  import AlbumStackMenuOptions from '#lib/gallery/stack/AlbumStackMenuOptions.svelte';
+  import { getTimelineTopVisibleAnchor } from '#lib/gallery/timeline/timeline-anchor.ts';
+  import { authPreferences, authUser, keepRouteData } from '#lib/gallery/utils/keep-route-data.svelte.ts';
+  import { AssetMultiSelectManager, assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
+  import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
+  import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
+  import type {
+    TimelineAsset,
+    TimelineGrouping,
+    TimelineTemporalAnchor,
+  } from '#lib/managers/timeline-manager/types.ts';
+  import SearchAddAllToCollectionModal from '#lib/modals/SearchAddAllToCollectionModal.svelte';
+  import SharedLinkCreateModal from '#lib/modals/SharedLinkCreateModal.svelte';
+  import { getAlbumInfoQuery, invalidateAlbum } from '#lib/queries/album.query.ts';
+  import { queryClient } from '#lib/queries/client.ts';
+  import { Route } from '#lib/route.ts';
+  import { getAlbumAssetsActions, handleDeleteAlbum } from '#lib/services/album.service.ts';
+  import type { SearchTerms } from '#lib/services/search.service.ts';
+  import { mediaQueryManager } from '#lib/stores/media-query-manager.svelte.ts';
+  import { lang } from '#lib/stores/preferences.store.ts';
+  import { buildAlbumAssetPickerFilterConfig, buildAlbumDetailFilterConfig } from '#lib/utils/album-filter-config.ts';
   import {
     buildAlbumAssetPickerOptions,
     buildAlbumTimelineOptions,
     buildSpaceAlbumAssetPickerOptions,
-  } from '$lib/utils/album-filter-options';
-  import { buildAlbumAssetPickerFilterConfig, buildAlbumDetailFilterConfig } from '$lib/utils/album-filter-config';
-  import { handlePhotosRemoveFilter } from '$lib/utils/photos-filter-options';
-  import { clearTimelineTemporalFilter } from '$lib/utils/timeline-temporal-filters';
-  import { withNameCapture } from '$lib/utils/filter-name-capture';
-  import { filterStateToSearchTerms } from '$lib/utils/filter-search-terms';
-  import type { SearchTerms } from '$lib/services/search.service';
-  import SmartSearchResults from '$lib/components/search/smart-search-results.svelte';
-  import { globalSearchManager } from '$lib/managers/global-search-manager.svelte';
-  import { buildFilterStateUrl, isFilterStateUrlUnchanged, withoutAtParam } from '$lib/utils/filter-target';
-  import { decodeFilterParams } from '$lib/utils/filter-url';
-  import { buildSearchablePageUrl, getSearchablePageState } from '$lib/utils/searchable-page-search';
+  } from '#lib/utils/album-filter-options.ts';
+  import { curatorIsMine } from '#lib/utils/curator.ts';
+  import { withNameCapture } from '#lib/utils/filter-name-capture.ts';
+  import { filterStateToSearchTerms } from '#lib/utils/filter-search-terms.ts';
+  import { buildFilterStateUrl, isFilterStateUrlUnchanged, withoutAtParam } from '#lib/utils/filter-target.ts';
+  import { decodeFilterParams } from '#lib/utils/filter-url.ts';
+  import { handleError } from '#lib/utils/handle-error.ts';
+  import { isSpaceAlbumRoute } from '#lib/utils/navigation.ts';
+  import { handlePhotosRemoveFilter } from '#lib/utils/photos-filter-options.ts';
+  import { quickTrashInAlbum, takeOutOfAlbum } from '#lib/utils/quick-trash.ts';
+  import {
+    removeSearchResults,
+    selectAllSearchResults,
+    updateSearchResults,
+  } from '#lib/utils/search-result-selection.ts';
+  import { buildSearchablePageUrl, getSearchablePageState } from '#lib/utils/searchable-page-search.ts';
   import {
     buildSmartSearchFacetKey,
     buildSmartSearchFacetsParams,
     mapSmartSearchFacetsToFilterSuggestions,
-  } from '$lib/utils/space-search';
-  import { consumeTypedSearchNamesInto } from '$lib/utils/typed-search/typed-search-name-cache';
-  import { removeSearchResults, selectAllSearchResults, updateSearchResults } from '$lib/utils/search-result-selection';
-  import { untrack } from 'svelte';
-  import SearchAddAllToCollectionModal from '$lib/modals/SearchAddAllToCollectionModal.svelte';
-  import SharedLinkCreateModal from '$lib/modals/SharedLinkCreateModal.svelte';
-  import { lang } from '$lib/stores/preferences.store';
-  import { SvelteMap } from 'svelte/reactivity';
+  } from '#lib/utils/space-search.ts';
+  import { clearTimelineTemporalFilter } from '#lib/utils/timeline-temporal-filters.ts';
   import {
-    type ActivatableTimelineBucket,
     getTimelineBucketZoomTarget,
     getTimelineManagerTimeBuckets,
-  } from '$lib/utils/timeline-zoom-navigation';
+    type ActivatableTimelineBucket,
+  } from '#lib/utils/timeline-zoom-navigation.ts';
+  import { consumeTypedSearchNamesInto } from '#lib/utils/typed-search/typed-search-name-cache.ts';
   import {
     AlbumUserRole,
     AssetOrder,
-    type AssetVisibility,
-    getAlbumInfo,
-    searchSmartFacets,
     SharedSpaceRole,
+    searchSmartFacets,
     updateAlbumInfo,
     type AlbumResponseDto,
     type AssetResponseDto,
+    type AssetVisibility,
     type SharedSpaceMemberResponseDto,
     type SharedSpaceResponseDto,
     type SmartSearchFacetsResponseDto,
   } from '@immich/sdk';
-  import HeaderActionButton from '$lib/components/HeaderActionButton.svelte';
   import { IconButton, modalManager, toastManager } from '@immich/ui';
-  import { handleError } from '$lib/utils/handle-error';
-  import { mdiArrowLeft, mdiImagePlusOutline, mdiLink } from '@mdi/js';
+  import { mdiArrowLeft, mdiDotsVertical, mdiImagePlusOutline, mdiLink } from '@mdi/js';
+  import { createQuery } from '@tanstack/svelte-query';
+  import { untrack } from 'svelte';
   import { t } from 'svelte-i18n';
+  import { SvelteMap } from 'svelte/reactivity';
+  import { goto, invalidateAll, onNavigate } from '$app/navigation';
+  import { page, type ReadonlyURL } from '$app/state';
   import type { PageData } from './$types';
 
   interface Props {
@@ -98,16 +114,40 @@
 
   // Local Omarchy layer: the next page's data arrives a moment before this page unmounts (see the Space layout), so
   // the title in the bar keeps reading this Space's data meanwhile.
-  let kept: PageData | undefined;
-  const current = $derived.by(() => {
-    if (data.space) {
-      kept = data;
-    }
-    return kept ?? data;
-  });
+  const routeData = keepRouteData(
+    () => data,
+    (next) => !!next.space && !!next.album && Array.isArray(next.members),
+  );
+  const current = $derived(routeData.current);
   const space: SharedSpaceResponseDto = $derived(current.space);
   const members: SharedSpaceMemberResponseDto[] = $derived(current.members);
-  let album = $state<AlbumResponseDto>(data.album);
+  // $state.raw: the album is only ever replaced, never mutated, and the query sync below compares
+  // object identity.
+  let album = $state.raw<AlbumResponseDto>(data.album);
+
+  // The route load fetches the album fresh: make that the query's current value, so a copy cached on
+  // an earlier visit never replaces it (the query client outlives the page).
+  queryClient.setQueryData(getAlbumInfoQuery(data.album.id).queryKey, data.album);
+  $effect.pre(() => {
+    // no album: this page is being left for another one (see `current` above)
+    if (data.album) {
+      queryClient.setQueryData(getAlbumInfoQuery(data.album.id).queryKey, data.album);
+    }
+  });
+
+  // AlbumTitle / AlbumDescription save through upstream's updateAlbumInfoMutation, which writes the
+  // saved album into the getAlbumInfoQuery cache (and invalidates it). Mirror that cache entry into
+  // this page's album so a rename or new description shows without a reload.
+  const albumQuery = createQuery(
+    () => ({ ...getAlbumInfoQuery(album.id), initialData: album }),
+    () => queryClient,
+  );
+  $effect(() => {
+    const updated = albumQuery.data;
+    if (updated && updated.id === album.id && updated !== album) {
+      album = updated;
+    }
+  });
 
   // Mode: 'browse' shows the album timeline; 'add' shows the asset picker
   let mode = $state<'browse' | 'add'>('browse');
@@ -122,12 +162,12 @@
   const pickerMultiSelectManager = new AssetMultiSelectManager();
 
   /**
-   * The route already scopes the timeline to this album, and the server's `albumId` is a SCALAR
-   * driving one inner join, so album ∩ album is impossible. A stray `?album=` must be IGNORED:
-   * dropping it here keeps it out of the active-filter count, out of the chip bar, and out of the
-   * next URL write. Mirrors the global album page's `hydrateAlbumFilters`.
-   */
-  const hydrateAlbumFilters = (url: URL): FilterState => ({
+  The route already scopes the timeline to this album, and the server's `albumId` is a SCALAR
+  driving one inner join, so album ∩ album is impossible. A stray `?album=` must be IGNORED:
+  dropping it here keeps it out of the active-filter count, out of the chip bar, and out of the
+  next URL write. Mirrors the global album page's `hydrateAlbumFilters`.
+  */
+  const hydrateAlbumFilters = (url: ReadonlyURL): FilterState => ({
     ...createFilterState(),
     ...decodeFilterParams(url),
     albumId: undefined,
@@ -139,11 +179,11 @@
   let browseFilters = $state(hydrateAlbumFilters(page.url));
   let committedSearchQuery = $state(getSearchablePageState(page.url).query);
   /**
-   * Token guard for the re-hydrate $effect below, so our own goto() cannot loop it. Stripped of
-   * `at` because closing the asset viewer writes `?at=<assetId>`, which is not a filter change —
-   * re-hydrating on it would rebuild an identical FilterState and needlessly re-create the timeline
-   * options object. Mirrors the global album page.
-   */
+  Token guard for the re-hydrate $effect below, so our own goto() cannot loop it. Stripped of
+  `at` because closing the asset viewer writes `?at=<assetId>`, which is not a filter change —
+  re-hydrating on it would rebuild an identical FilterState and needlessly re-create the timeline
+  options object. Mirrors the global album page.
+  */
   let lastHandledSearch = $state(withoutAtParam(page.url.search));
   const showSearchResults = $derived(committedSearchQuery.trim().length > 0);
   // Loaded smart-search results. The browse Timeline (and its TimelineManager) is unmounted while
@@ -152,23 +192,49 @@
   let searchIsLoading = $state(false);
   // Bumped to force a re-run of the current search (undo-delete restores the removed assets).
   let searchReloadToken = $state(0);
+  // Local Omarchy layer: pinned photos loaded for the top strip, so right-clicking one finds it even before its month loads
+  let pinnedMenuAssets: Record<string, TimelineAsset> = {};
+  $effect(() => {
+    if (authUser()) {
+      void albumPins.load(album.id);
+    }
+  });
   let pickerFilters = $state(createFilterState());
   const browsePersonNames = new SvelteMap<string, string>();
   const browseTagNames = new SvelteMap<string, string>();
   consumeTypedSearchNamesInto(page.url.pathname + page.url.search, browsePersonNames, browseTagNames);
   const pickerPersonNames = new SvelteMap<string, string>();
   const pickerTagNames = new SvelteMap<string, string>();
-  const currentMember = $derived(members.find((m) => m.userId === authManager.user.id));
+  const currentMember = $derived(members.find((m) => m.userId === authUser()?.id));
   const isSpaceEditor = $derived(
     currentMember?.role === SharedSpaceRole.Owner || currentMember?.role === SharedSpaceRole.Editor,
   );
   const isAlbumEditor = $derived(
     album.albumUsers.some(
-      (au) =>
-        au.user.id === authManager.user.id && (au.role === AlbumUserRole.Owner || au.role === AlbumUserRole.Editor),
+      (au) => au.user.id === authUser()?.id && (au.role === AlbumUserRole.Owner || au.role === AlbumUserRole.Editor),
     ),
   );
   const canManage = $derived(isSpaceEditor || isAlbumEditor);
+
+  // Local Omarchy layer: Shift + middle-click on a photo here takes it out of this album only, like Delete in a Mac
+  // Photos album (utils/quick-trash); viewers cannot remove photos and the gesture never trashes from the library.
+  // The Add photos picker shows the library or space pool instead.
+  $effect(() => {
+    if (mode !== 'browse') {
+      return;
+    }
+    const albumId = album.id;
+    return quickTrashInAlbum(
+      canManage
+        ? async (asset) => {
+            const removed = await takeOutOfAlbum(albumId, [asset.id]);
+            if (removed.length > 0 && showSearchResults) {
+              removeSearchResults(searchResults, removed);
+            }
+          }
+        : undefined,
+    );
+  });
 
   // Match the regular album flow: an abandoned empty + unnamed album (created here and left without a
   // title or any photos) is cleaned up on navigate-away. Deleting it also drops the shared_space_album
@@ -201,11 +267,11 @@
   });
 
   /**
-   * Facets for the ACTIVE search, scoped to this album — the source of the result count and of the
-   * temporal picker's buckets while a query is running. Album-scoped, never space-scoped: see
-   * `searchAlbumIds`. Memoised on the request shape so a filter change that cannot alter the facets
-   * (sortOrder) does not refetch.
-   */
+  Facets for the ACTIVE search, scoped to this album — the source of the result count and of the
+  temporal picker's buckets while a query is running. Album-scoped, never space-scoped: see
+  `searchAlbumIds`. Memoised on the request shape so a filter change that cannot alter the facets
+  (sortOrder) does not refetch.
+  */
   async function loadAlbumSmartFacets(nextFilters: FilterState): Promise<SmartSearchFacetsResponseDto | undefined> {
     const query = committedSearchQuery.trim();
     if (!query) {
@@ -271,7 +337,7 @@
       browseTagNames,
     );
   });
-  const browseTotal = $derived(timelineManager?.assetCount ?? 0);
+  const browseTotal = $derived((timelineManager?.assetCount ?? 0) + (timelineManager?.hiddenLoadedCount ?? 0));
   const browseHasMonths = $derived((timelineManager?.months?.length ?? 0) > 0);
   const browseActive = $derived(getActiveFilterCount(browseFilters));
   const isBrowseEmpty = $derived(
@@ -285,20 +351,9 @@
     mode === 'browse' && !assetMultiSelectManager.selectionActive && filterCollapsed && !isBrowseEmpty,
   );
   // Local Omarchy layer: below 768px, as on an album of one's own, the grouping floats over the photos and Search here
-  // is the bar's own search, so the filter button goes first among the bar's icons (managers/bar-slot) rather than
+  // is the bar's own search, so the filter button goes first among the bar's icons rather than
   // stand alone in a row above the album's name
   const filterInBar = $derived(mediaQueryManager.maxMd);
-  $effect(() => {
-    if (!filterInBar) {
-      return;
-    }
-    barSlot.tools = albumTools;
-    return () => {
-      if (barSlot.tools === albumTools) {
-        barSlot.tools = undefined;
-      }
-    };
-  });
   const showBrowseFilteredEmpty = $derived(
     timelineManager?.isInitialized && !browseHasMonths && browseTotal === 0 && browseActive > 0,
   );
@@ -308,23 +363,23 @@
   const searchTotal = $derived(showSearchResults ? smartFacets?.total : undefined);
 
   /**
-   * The album scope handed to smart search. Deliberately the album alone, with no `spaceId`: this
-   * page's browse timeline is album-scoped too (`buildAlbumTimelineOptions`), and its filter panel
-   * speaks the personal person tokens that go with that. Sending `spaceId` as well would also be
-   * actively wrong server-side — `albumIds` makes the service resolve `timelineSpaceIds`, and the
-   * `spaceId` predicate is skipped whenever those are set (`database.ts`), so the space scope would
-   * silently widen to every space the caller is in rather than narrowing anything.
-   */
+  The album scope handed to smart search. Deliberately the album alone, with no `spaceId`: this
+  page's browse timeline is album-scoped too (`buildAlbumTimelineOptions`), and its filter panel
+  speaks the personal person tokens that go with that. Sending `spaceId` as well would also be
+  actively wrong server-side — `albumIds` makes the service resolve `timelineSpaceIds`, and the
+  `spaceId` predicate is skipped whenever those are set (`database.ts`), so the space scope would
+  silently widen to every space the caller is in rather than narrowing anything.
+  */
   const searchAlbumIds = $derived([album.id]);
 
   /**
-   * Browse order. An album carries its own `order`, but the navbar sort dropdown is rendered on
-   * every searchable page — browse mode included — so an EXPLICIT `?sort=` has to win, or the
-   * control would visibly do nothing here. Absent that param the album's own order stands.
-   */
+  Browse order. An album carries its own `order`, but the navbar sort dropdown is rendered on
+  every searchable page — browse mode included — so an EXPLICIT `?sort=` has to win, or the
+  control would visibly do nothing here. Absent that param the album's own order stands.
+  */
   const browseOrder = $derived.by(() => {
     if (!getSearchablePageState(page.url).hasExplicitSort) {
-      return album.order ?? authManager.preferences.albums.defaultAssetOrder;
+      return album.order ?? authPreferences()?.albums.defaultAssetOrder ?? AssetOrder.Desc;
     }
     return browseFilters.sortOrder === 'asc' ? AssetOrder.Asc : AssetOrder.Desc;
   });
@@ -335,13 +390,17 @@
     // build buckets. The top-level <Timeline grouping={...}> prop alone does not re-group.
     grouping: timelineGrouping,
   });
+  // Local Omarchy layer: show the album's pinned photos in one strip at the top during unfiltered day browsing and
+  // omit those same photos from the chronological grid below so they never appear twice.
+  const showAlbumPinnedStrip = $derived(mode === 'browse' && browseActive === 0 && timelineGrouping === 'day');
+  const leadingPinnedIds = $derived(showAlbumPinnedStrip ? albumPins.idsFor(album.id) : []);
 
   $effect(() => globalSearchManager.registerSearchablePageFilters(() => browseFilters));
 
   /** Write a filter change back to the URL — the album page's half of the hydrate → write → react
-   *  loop. `buildFilterStateUrl` (not `buildSearchablePageUrl`) because it keeps the CURRENT
-   *  pathname: the panel can be used with the asset viewer open, and targeting the base path would
-   *  close it on every filter tweak. It preserves `q` and `sort` as ordinary non-filter params. */
+  loop. `buildFilterStateUrl` (not `buildSearchablePageUrl`) because it keeps the CURRENT
+  pathname: the panel can be used with the asset viewer open, and targeting the base path would
+  close it on every filter tweak. It preserves `q` and `sort` as ordinary non-filter params. */
   function syncFilterUrl(nextFilters: FilterState) {
     const nextUrl = buildFilterStateUrl(page.url, nextFilters);
     // NOT a string compare: buildFilterStateUrl re-appends the filter params last, so an unchanged
@@ -349,7 +408,7 @@
     if (isFilterStateUrlUnchanged(page.url, nextUrl)) {
       return;
     }
-    void goto(nextUrl, { replaceState: true, keepFocus: true, noScroll: true });
+    void goto(nextUrl, { replace: true, reset: false });
   }
 
   const clearSearch = () => {
@@ -358,7 +417,7 @@
     if (!nextUrl) {
       return;
     }
-    void goto(nextUrl, { replaceState: true, keepFocus: true, noScroll: true });
+    void goto(nextUrl, { replace: true, reset: false });
   };
 
   // Re-hydrate from the URL on every change we did not just make: back/forward, a shared link, a
@@ -443,17 +502,16 @@
     pickerSource = source;
   };
 
-  const refreshAlbum = async () => {
-    album = await getAlbumInfo({ id: album.id });
-  };
+  const refreshAlbum = () => invalidateAlbum(album.id);
 
   // While search results are showing, <Timeline> is unmounted and its manager destroyed — every
   // bulk action has to mutate the results array instead, or it silently no-ops and the asset stays
   // on screen (#908, same split the space timeline makes).
   const handleRemoveAssets = (assetIds: string[]) => {
+    albumPins.forgetAssets(album.id, assetIds);
     // Prune the browse timeline immediately so removed photos don't linger.
-    // RemoveFromAlbumAction already re-fetches the album via bind:album and clears the
-    // selection internally before firing onRemove, so we only need to defensively clear here.
+    // The remove-from-album action clears the selection after firing onRemove, so we only need to
+    // defensively clear here.
     if (showSearchResults) {
       removeSearchResults(searchResults, assetIds);
     } else {
@@ -497,6 +555,7 @@
   // space-person page's identical reasoning — so force a data reload here to keep
   // album.assetCount in sync with the server.
   const handleAssetDelete = (assetIds: string[]) => {
+    albumPins.forgetAssets(album.id, assetIds);
     if (showSearchResults) {
       removeSearchResults(searchResults, assetIds);
     } else {
@@ -513,9 +572,10 @@
       // Undo hands back TimelineAssets; the results list holds full AssetResponseDtos, so
       // re-running the search is how they come back.
       searchReloadToken++;
-      return;
+    } else {
+      timelineManager?.upsertAssets(assets);
     }
-    timelineManager?.upsertAssets(assets);
+    void albumPins.load(album.id);
   };
 
   // Cover setter for the full toolbar's "set_as_album_cover" menu item (canManage-gated, single
@@ -574,6 +634,7 @@
     }
 
     album = data.album;
+    pinnedMenuAssets = {};
     mode = 'browse';
     // Re-seed from the URL, not from a blank slate: the sibling album's own URL carries its query
     // and filters, and a bare reset would drop a ⌘K search the moment it navigated.
@@ -645,14 +706,20 @@
      timeline below, mirroring the regular album page (which has no page-header title).
      Local Omarchy layer: the album's name is the page's h1 (DESIGN.md, One heading), so the Space's in the bar is text
      (headingInBody) -->
-<UserPageLayout hideNavbar={assetMultiSelectManager.selectionActive} title={space.name} headingInBody>
+<AlbumStackEvents albumId={album.id} {timelineManager} />
+<UserPageLayout
+  hideNavbar={assetMultiSelectManager.selectionActive}
+  title={space.name}
+  headingInBody
+  barTools={filterInBar ? albumTools : undefined}
+>
   {#snippet leading()}
     <IconButton
       variant="ghost"
       shape="round"
       color="secondary"
       aria-label={$t('back')}
-      onclick={() => void goto(Route.viewSpaceAlbums({ id: space.id, folderId: data.folderId }))}
+      onclick={() => void goto(Route.viewSpaceAlbums({ id: space.id, folderId: current.folderId }))}
       icon={mdiArrowLeft}
     />
   {/snippet}
@@ -685,6 +752,17 @@
         onclick={() => void modalManager.show(SharedLinkCreateModal, { albumId: album.id, spaceId: space.id })}
         icon={mdiLink}
       />
+    {/if}
+    {#if mode === 'browse'}
+      <!-- The album page keeps these in its options menu; this page has no other per-album options. -->
+      <ButtonContextMenu
+        icon={mdiDotsVertical}
+        title={$t('album_options')}
+        color="secondary"
+        offset={{ x: 175, y: 25 }}
+      >
+        <AlbumStackMenuOptions />
+      </ButtonContextMenu>
     {/if}
   {/snippet}
 
@@ -782,6 +860,9 @@
           <Timeline
             beginning={browseActive === 0}
             enableRouting={true}
+            leadingAssetIds={leadingPinnedIds}
+            pinnedAlbumId={album.id}
+            fallbackAssetFor={(id) => pinnedMenuAssets[id]}
             options={browseOptions}
             bind:timelineManager
             assetInteraction={assetMultiSelectManager}
@@ -793,6 +874,7 @@
             onTimelineBucketActivate={handleTimelineBucketActivate}
             {temporalAnchor}
             onTemporalAnchorResolved={() => (temporalAnchor = undefined)}
+            withStacked
           >
             <!-- Editable album header (Timeline leading content — always rendered, incl. for an empty
                  album so it can be named). Album-editor-gated (owner or album editor), mirroring the regular
@@ -802,12 +884,7 @@
               <!-- Local Omarchy layer: the page's h1, as a role: the editable name is a field in a box of its own, which
                    an h1 element may not hold -->
               <div role="heading" aria-level={1} data-testid="space-album-heading">
-                <AlbumTitle
-                  id={album.id}
-                  albumName={album.albumName}
-                  isEditor={isAlbumEditor}
-                  onUpdate={(albumName) => (album = { ...album, albumName })}
-                />
+                <AlbumTitle id={album.id} albumName={album.albumName} isEditor={isAlbumEditor} />
               </div>
               {#if album.assetCount > 0}
                 <AlbumSummary {album} />
@@ -817,14 +894,27 @@
               <AlbumDescriptionField
                 id={album.id}
                 isEditor={isAlbumEditor}
-                bind:description={() => album.description, (description) => (album = { ...album, description })}
+                bind:description={() => album.description ?? '', (description) => (album = { ...album, description })}
               />
               <!-- Local Omarchy layer: the story of the event or trip the album holds, Curator's, so only for
                  Curator's owner (curatorIsMine) -->
               {#if curatorIsMine()}
-                <AlbumStory albumId={album.id} description={album.description} />
+                <AlbumStory albumId={album.id} description={album.description ?? ''} />
               {/if}
             </section>
+
+            {#if showAlbumPinnedStrip}
+              <AlbumPinnedSection
+                albumId={album.id}
+                assetInteraction={assetMultiSelectManager}
+                viewportWidth={timelineManager?.viewportWidth}
+                spacing={timelineManager?.justifiedLayoutOptions?.spacing}
+                resolveAsset={(id) =>
+                  timelineManager?.getHiddenAsset?.(id) ??
+                  timelineManager?.getTimelineMonthByAssetId(id)?.findAssetById({ id })}
+                onAssetsResolved={(resolved) => (pinnedMenuAssets = resolved)}
+              />
+            {/if}
 
             {#snippet empty()}
               <!-- Local Omarchy layer: the Empty State on the gutter, as on the Space's other pages (DESIGN.md, Space
@@ -883,6 +973,7 @@
     spaceId={space.id}
     {album}
     {timelineManager}
+    fallbackAssetFor={(id) => pinnedMenuAssets[id]}
     results={showSearchResults ? searchResults : undefined}
     downloadName={`${album.albumName}.zip`}
     reveal

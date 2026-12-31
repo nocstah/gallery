@@ -20,6 +20,17 @@ describe('/server', () => {
     nonAdmin = await utils.userSetup(admin.accessToken, createUserDto.user1);
   });
 
+  describe('form bodies', () => {
+    it('should not be accepted by a json endpoint', async () => {
+      const { status } = await request(app)
+        .post('/admin/users')
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .type('form')
+        .send(createUserDto.user2);
+      expect(status).toBe(400);
+    });
+  });
+
   describe('GET /server/about', () => {
     it('should return about information', async () => {
       const { status, body } = await request(app)
@@ -112,10 +123,19 @@ describe('/server', () => {
         trash: true,
         email: false,
         peopleStatistics: false,
+        // false on the e2e stack, which runs the disk storage backend. The admin UI uses this to hide
+        // the database-backup S3 options, which cannot apply without an S3 backend.
+        s3Storage: false,
+        // off on the e2e stack: Spatial Scene ships disabled
+        spatialScene: false,
+        // off on the e2e stack: Data Saver video ships disabled
+        dataSaverVideo: false,
+        // POST /assets/raw, the bare-file upload of the iOS upload extension
+        rawUpload: true,
         // The full list mirrors the SyncRequestType enum; pin the fork's space-album types,
         // which mobile's sync gate opens on (capability signalling).
         syncRequestTypes: expect.arrayContaining([
-          'AssetsV1',
+          'AssetsV2',
           'SharedSpacesV1',
           'SharedSpaceAlbumsV1',
           'SharedSpaceAlbumLinksV1',
@@ -126,6 +146,8 @@ describe('/server', () => {
         ]),
         // Mobile sends wall-clock taken ranges only to a server that declares it reads them that way.
         localTakenRange: true,
+        searchOptions: true,
+        searchFavoritesAcrossSpaces: true,
       });
     });
   });
@@ -150,7 +172,6 @@ describe('/server', () => {
         minFaces: 3,
         availableMemoryTypes: [
           'on_this_day',
-          'birthday',
           'recent_trip',
           'month_recap',
           'favorites_throwback',

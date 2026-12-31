@@ -5,6 +5,7 @@ import type { TimeBucketDto } from 'src/dtos/time-bucket.dto.js';
 import {
   AlbumUserRole,
   AssetOrder,
+  AssetOrderBy,
   AssetType,
   AssetVisibility,
   SharedLinkType,
@@ -20,13 +21,14 @@ import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.
 import { DB } from 'src/schema/index.js';
 import { AssetTable } from 'src/schema/tables/asset.table.js';
 import { TimelineService } from 'src/services/timeline.service.js';
-import { SPACE_BUCKET, SPACE_DATE, createTwoOwnerSpace } from 'test/medium/fixtures/two-owner-space.js';
 import { newMediumService } from 'test/medium.factory.js';
+import { SPACE_BUCKET, SPACE_DATE, createTwoOwnerSpace } from 'test/medium/fixtures/two-owner-space.js';
 import { factory } from 'test/small.factory.js';
 import { getKyselyDB } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const setup = (db?: Kysely<DB>) => {
   return newMediumService(TimelineService, {
     database: db || defaultDatabase,
@@ -72,9 +74,9 @@ const spaceBucketAssetIds = async (
 };
 
 /**
- * An album on the viewer's PERSONAL timeline, holding a mix of owners (D3 fixture — see the
- * '/photos: albumId ANDs with userId' describe for what each asset is there to prove).
- */
+An album on the viewer's PERSONAL timeline, holding a mix of owners (D3 fixture — see the
+'/photos: albumId ANDs with userId' describe for what each asset is there to prove).
+*/
 const createPhotosAlbumFixture = async (ctx: ReturnType<typeof setup>['ctx']) => {
   // viewer is a member of the two-owner space (timeline-enabled) and owns nothing in it.
   const { viewer, annaAsset } = await createTwoOwnerSpace(ctx);
@@ -144,6 +146,32 @@ describe(TimelineService.name, () => {
         expect.objectContaining({ count: 3, timeBucket: '1970-02-01' }),
         expect.objectContaining({ count: 1, timeBucket: '1970-01-01' }),
       ]);
+    });
+
+    it.each([
+      { hasCoordinates: true, count: 1 },
+      { hasCoordinates: false, count: 2 },
+    ])('should filter time buckets by hasCoordinates=$hasCoordinates', async ({ hasCoordinates, count }) => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const auth = factory.auth({ user });
+      for (const coordinates of [{ latitude: 10, longitude: 20 }, { latitude: 10 }, {}]) {
+        const { asset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-01-01') });
+        await ctx.newExif({ assetId: asset.id, make: 'Canon', ...coordinates });
+      }
+
+      const response = sut.getTimeBuckets(auth, { hasCoordinates });
+      await expect(response).resolves.toEqual([{ count, timeBucket: '1970-01-01' }]);
+    });
+
+    it('should return error if time bucket is requested with partners asset and archived', async () => {
+      const { sut } = setup();
+      const auth = factory.auth();
+      const response1 = sut.getTimeBuckets(auth, { withPartners: true, visibility: AssetVisibility.Archive });
+      await expect(response1).rejects.toBeInstanceOf(BadRequestException);
+      await expect(response1).rejects.toThrow(
+        'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
+      );
     });
 
     it('groups time buckets by requested year, month, and day granularity', async () => {
@@ -302,16 +330,26 @@ describe(TimelineService.name, () => {
         });
         await expect(response1).rejects.toBeInstanceOf(BadRequestException);
         await expect(response1).rejects.toThrow(
-          'withPartners is only supported for non-archived, non-trashed, non-locked assets',
+          'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
         );
 
-        const response2 = sut.getTimeBuckets(auth, { bucketSize, withPartners: true });
+        const response2 = sut.getTimeBuckets(auth, {
+          bucketSize,
+          withPartners: true,
+          visibility: AssetVisibility.Hidden,
+        });
         await expect(response2).rejects.toBeInstanceOf(BadRequestException);
         await expect(response2).rejects.toThrow(
-          'withPartners is only supported for non-archived, non-trashed, non-locked assets',
+          'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
         );
       },
     );
+
+    it('should default to timeline visibility if time bucket is requested with partners assets', async () => {
+      const { sut } = setup();
+      const auth = factory.auth();
+      await expect(sut.getTimeBuckets(auth, { withPartners: true })).resolves.toEqual([]);
+    });
 
     // #763 slice 4: isFavorite no longer trips this guard — it composes with withPartners (the
     // caller-scoped asset_favorite overlay resolves independently of the cross-user union). An
@@ -337,7 +375,7 @@ describe(TimelineService.name, () => {
         const response = sut.getTimeBuckets(auth, { bucketSize, withPartners: true, isTrashed: true });
         await expect(response).rejects.toBeInstanceOf(BadRequestException);
         await expect(response).rejects.toThrow(
-          'withPartners is only supported for non-archived, non-trashed, non-locked assets',
+          'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
         );
       },
     );
@@ -351,7 +389,9 @@ describe(TimelineService.name, () => {
       const auth = factory.auth({ user, session: { hasElevatedPermission: true } });
 
       const response = sut.getTimeBuckets(auth, { userId: partner.id, visibility: AssetVisibility.Locked });
-      await expect(response).rejects.toThrow("You may not access another user's locked timeline");
+      await expect(response).rejects.toThrow(
+        'Only non-archived, non-trashed, non-favorited, non-locked assets can be requested for other users',
+      );
     });
 
     it('should not allow access for unrelated shared links', async () => {
@@ -387,6 +427,29 @@ describe(TimelineService.name, () => {
         await sut.getTimeBucket(auth, { bucketSize: TimeBucketSize.Day, timeBucket: '2024-01-01' }),
       );
       expect(day.id).toEqual([jan1.id]);
+    });
+
+    it.each([
+      { hasCoordinates: true, expected: ['both'] },
+      { hasCoordinates: false, expected: ['latitude', 'none'] },
+    ])('should filter time bucket by hasCoordinates=$hasCoordinates', async ({ hasCoordinates, expected }) => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const auth = factory.auth({ user });
+      const assets = {
+        both: { latitude: 10, longitude: 20 },
+        latitude: { latitude: 10 },
+        none: {},
+      };
+      const ids: Record<string, string> = {};
+      for (const [name, coordinates] of Object.entries(assets)) {
+        const { asset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-01-01') });
+        await ctx.newExif({ assetId: asset.id, make: 'Canon', ...coordinates });
+        ids[name] = asset.id;
+      }
+
+      const response = JSON.parse(await sut.getTimeBucket(auth, { timeBucket: '1970-01-01', hasCoordinates }));
+      expect(response.id.toSorted()).toEqual(expected.map((name) => ids[name]).toSorted());
     });
 
     it('should return time bucket', async () => {
@@ -434,6 +497,34 @@ describe(TimelineService.name, () => {
       const rawResponse = await sut.getTimeBucket(factory.auth(), { timeBucket: '012345-01-01' });
       const response = JSON.parse(rawResponse);
       expect(response).toEqual(expect.objectContaining({ id: [] }));
+
+      const createdAtResponse = await sut.getTimeBucket(factory.auth(), {
+        timeBucket: '012345-01-01',
+        orderBy: AssetOrderBy.CreatedAt,
+      });
+      expect(JSON.parse(createdAtResponse)).toEqual(expect.objectContaining({ id: [] }));
+    });
+
+    it('should bucket by upload month when ordering by createdAt', async () => {
+      const { sut, ctx } = setup();
+      const { user } = await ctx.newUser();
+      const auth = factory.auth({ user: { id: user.id } });
+      const dates = [
+        '1970-01-31T23:59:59.999Z',
+        '1970-02-01T00:00:00.000Z',
+        '1970-02-28T23:59:59.999Z',
+        '1970-03-01T00:00:00.000Z',
+      ];
+      const ids: string[] = [];
+      for (const createdAt of dates) {
+        const { asset } = await ctx.newAsset({ ownerId: user.id, createdAt, localDateTime: new Date('2000-01-01') });
+        await ctx.newExif({ assetId: asset.id, make: 'Canon' });
+        ids.push(asset.id);
+      }
+
+      const rawResponse = await sut.getTimeBucket(auth, { timeBucket: '1970-02-01', orderBy: AssetOrderBy.CreatedAt });
+      const response = JSON.parse(rawResponse);
+      expect(response.id).toEqual([ids[2], ids[1]]);
     });
 
     // Upstream has no format validator at all, so its clients — and third parties mirroring them,
@@ -743,15 +834,15 @@ describe(TimelineService.name, () => {
     });
 
     /**
-     * THE ACTUAL WIDENING VECTOR. The userIds/timelineSpaceIds OR-group at
-     * asset.repository.ts:362-380 only fires when `timelineSpaceIds` is set, and that only
-     * happens under `withSharedSpaces: true` (timeline.service.ts:81-86).
-     *
-     * Every other test in this file leaves timelineSpaceIds undefined, so the `:359` clause
-     * already ANDs — meaning an implementer who WRONGLY merged ownerId into options.userIds
-     * would still pass all of them. These two tests are the only thing standing between that
-     * mistake and a data leak. Do not delete them.
-     */
+    THE ACTUAL WIDENING VECTOR. The userIds/timelineSpaceIds OR-group at
+    asset.repository.ts:362-380 only fires when `timelineSpaceIds` is set, and that only
+    happens under `withSharedSpaces: true` (timeline.service.ts:81-86).
+    
+    Every other test in this file leaves timelineSpaceIds undefined, so the `:359` clause
+    already ANDs — meaning an implementer who WRONGLY merged ownerId into options.userIds
+    would still pass all of them. These two tests are the only thing standing between that
+    mistake and a data leak. Do not delete them.
+    */
     it('E21b: ownerId of a stranger under withSharedSpaces returns EMPTY (the real leak vector)', async () => {
       const { sut, ctx } = setup();
       const { viewer } = await createTwoOwnerSpace(ctx);
@@ -826,25 +917,25 @@ describe(TimelineService.name, () => {
   });
 
   /**
-   * D3 — the album gate ANDs with the owner gate on the PERSONAL timeline.
-   *
-   * `timeBucketChecks` deliberately does NOT default `userId` under an `albumId` (that branch is
-   * what E22 above depends on: on the ALBUM page, album ACCESS is the entire scope, and a viewer
-   * must see the owner's assets). So the *caller* decides the scope, and /photos — which is my
-   * personal timeline — must send `userId` alongside the album chip
-   * (web/src/lib/utils/photos-filter-options.ts). The tests below pin what each shape means, so a
-   * "fix" that defaults userId server-side (breaking E22) or a web regression that drops it (the
-   * D3 bug: `?albumId=A&ownerId=<co-member>` listing a co-member's assets, and the Favorites chip
-   * the album OWNER's favourites, on MY timeline) both get caught.
-   *
-   * THE FIXTURE TRAP: /photos also sends `withPartners` + `withSharedSpaces`, so `userIds` is not a
-   * plain AND — asset.repository.ts makes the scope `ownerId IN userIds` **OR** "in one of my
-   * timeline spaces". A co-member asset that ALSO lives in one of my timeline spaces therefore
-   * stays visible, correctly. The asset that must drop out is the **album-only** one: owned by
-   * someone else, in the album, in NO shared space of mine (`carolAsset` / `carolFavoriteAsset`).
-   * `annaAsset` (in the album AND in my space) is asserted present in the same test to keep that
-   * distinction honest — a fixture without it would pass an over-narrow implementation too.
-   */
+  D3 — the album gate ANDs with the owner gate on the PERSONAL timeline.
+  
+  `timeBucketChecks` deliberately does NOT default `userId` under an `albumId` (that branch is
+  what E22 above depends on: on the ALBUM page, album ACCESS is the entire scope, and a viewer
+  must see the owner's assets). So the *caller* decides the scope, and /photos — which is my
+  personal timeline — must send `userId` alongside the album chip
+  (web/src/lib/utils/photos-filter-options.ts). The tests below pin what each shape means, so a
+  "fix" that defaults userId server-side (breaking E22) or a web regression that drops it (the
+  D3 bug: `?albumId=A&ownerId=<co-member>` listing a co-member's assets, and the Favorites chip
+  the album OWNER's favourites, on MY timeline) both get caught.
+  
+  THE FIXTURE TRAP: /photos also sends `withPartners` + `withSharedSpaces`, so `userIds` is not a
+  plain AND — asset.repository.ts makes the scope `ownerId IN userIds` **OR** "in one of my
+  timeline spaces". A co-member asset that ALSO lives in one of my timeline spaces therefore
+  stays visible, correctly. The asset that must drop out is the **album-only** one: owned by
+  someone else, in the album, in NO shared space of mine (`carolAsset` / `carolFavoriteAsset`).
+  `annaAsset` (in the album AND in my space) is asserted present in the same test to keep that
+  distinction honest — a fixture without it would pass an over-narrow implementation too.
+  */
   describe('/photos: albumId ANDs with userId (D3)', () => {
     it("an album chip does not put a co-member's album-only asset on my personal timeline", async () => {
       const { sut, ctx } = setup();
@@ -904,15 +995,15 @@ describe(TimelineService.name, () => {
   });
 
   /**
-   * `spaceId` + `albumId` together: BOTH permissions must be checked.
-   *
-   * The check used to be an `else if` chain, so with both set only AlbumRead was verified while the
-   * space predicate still applied to the query — letting a caller with album access learn WHICH of
-   * that album's assets belong to a space they are not a member of (a membership oracle; no asset
-   * leaks, since every returned asset is in an album they can read). The filtered map endpoint
-   * refuses the same combination outright (shared-space.service.ts getFilteredMapMarkers), but the
-   * timeline answers it — so it must at least enforce the space boundary it is querying.
-   */
+  `spaceId` + `albumId` together: BOTH permissions must be checked.
+  
+  The check used to be an `else if` chain, so with both set only AlbumRead was verified while the
+  space predicate still applied to the query — letting a caller with album access learn WHICH of
+  that album's assets belong to a space they are not a member of (a membership oracle; no asset
+  leaks, since every returned asset is in an album they can read). The filtered map endpoint
+  refuses the same combination outright (shared-space.service.ts getFilteredMapMarkers), but the
+  timeline answers it — so it must at least enforce the space boundary it is querying.
+  */
   describe('spaceId + albumId requires access to BOTH', () => {
     it('rejects an album query that also scopes to a space the caller is not a member of', async () => {
       const { sut, ctx } = setup();
@@ -961,5 +1052,28 @@ describe(TimelineService.name, () => {
       expect(ids).toEqual([annaAsset.id]);
       expect(ids).not.toContain(benAsset.id);
     });
+  });
+
+  it('should ignore hasCoordinates if shared link without exif', async () => {
+    const { sut, ctx } = setup();
+    const sharedLinkRepo = ctx.get(SharedLinkRepository);
+    const { user } = await ctx.newUser();
+    const { album } = await ctx.newAlbum({ ownerId: user.id });
+    for (const coordinates of [{ latitude: 10, longitude: 20 }, {}]) {
+      const { asset } = await ctx.newAsset({ ownerId: user.id, localDateTime: new Date('1970-01-01') });
+      await ctx.newExif({ assetId: asset.id, make: 'Canon', ...coordinates });
+      await ctx.newAlbumAsset({ albumId: album.id, assetId: asset.id });
+    }
+    const { id: sharedLinkId } = await sharedLinkRepo.create({
+      allowUpload: false,
+      key: Buffer.from('without-exif'),
+      type: SharedLinkType.Album,
+      userId: user.id,
+      albumId: album.id,
+    });
+    const auth = factory.auth({ sharedLink: { id: sharedLinkId, showExif: false } });
+
+    const response = sut.getTimeBuckets(auth, { albumId: album.id, hasCoordinates: true });
+    await expect(response).resolves.toEqual([{ count: 2, timeBucket: '1970-01-01' }]);
   });
 });

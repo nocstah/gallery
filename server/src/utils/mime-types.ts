@@ -35,10 +35,10 @@ const raw = {
 };
 
 /**
- * list of supported image extensions from https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types excluding svg
- * @TODO share with the client
- * @see {@link web/src/lib/utils/asset-utils.ts#L329}
- **/
+list of supported image extensions from https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types excluding svg
+@TODO share with the client
+@see {@link web/src/lib/utils/asset-utils.ts#L329}
+*/
 const webSupportedImage = {
   '.avif': ['image/avif'],
   '.bmp': ['image/bmp'],
@@ -53,7 +53,7 @@ const webSupportedImage = {
 const heif = {
   '.heic': ['image/heic'],
   '.heif': ['image/heif'],
-  '.hif': ['image/hif'],
+  '.hif': ['image/heif'],
 };
 
 const webUnsupportedImage = {
@@ -87,21 +87,6 @@ const heifImage: Record<string, string[]> = Object.fromEntries(
 const extensionOverrides: Record<string, string> = {
   'image/jpeg': '.jpg',
 };
-
-const transparentCapableExtensions = new Set([
-  '.avif',
-  '.bmp',
-  '.gif',
-  '.heic',
-  '.heif',
-  '.hif',
-  '.jxl',
-  '.png',
-  '.svg',
-  '.tif',
-  '.tiff',
-  '.webp',
-]);
 
 const profileExtensions = new Set([
   '.avif',
@@ -178,8 +163,6 @@ export const mimeTypes = {
   isProfile: (filename: string) => isType(filename, profile),
   isSidecar: (filename: string) => isType(filename, sidecar),
   isVideo: (filename: string) => isType(filename, video),
-  canBeTransparent: (filename: string) =>
-    transparentCapableExtensions.has(getFilenameExtension(filename).toLowerCase()),
   isRaw: (filename: string) => isType(filename, raw),
   lookup,
   /** return an extension (including a leading `.`) for a mime-type */

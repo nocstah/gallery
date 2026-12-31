@@ -29,6 +29,7 @@ import { JobRepository } from 'src/repositories/job.repository.js';
 import { LoggingRepository } from 'src/repositories/logging.repository.js';
 import { MapRepository } from 'src/repositories/map.repository.js';
 import { OcrRepository } from 'src/repositories/ocr.repository.js';
+import { ResourceRepository } from 'src/repositories/resource.repository.js';
 import { SharedLinkAssetRepository } from 'src/repositories/shared-link-asset.repository.js';
 import { SharedSpaceRepository } from 'src/repositories/shared-space.repository.js';
 import { StackRepository } from 'src/repositories/stack.repository.js';
@@ -42,6 +43,7 @@ import { getKyselyDB } from 'test/utils.js';
 
 let defaultDatabase: Kysely<DB>;
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const setup = async (db?: Kysely<DB>) => {
   const ctx = new SyncTestContext(db || defaultDatabase);
   const { auth, user, session } = await ctx.newSyncAuthUser();
@@ -66,6 +68,7 @@ const setupAssetService = (db?: Kysely<DB>) => {
       UserRepository,
     ],
     mock: [
+      ResourceRepository,
       EventRepository,
       LoggingRepository,
       JobRepository,
@@ -304,7 +307,7 @@ const setupRealAssetHideSeam = (db: Kysely<DB>) => {
   const { sut: transitionSut } = newMediumService(AssetVisibilityTransitionService, {
     database: db,
     real: [AlbumRepository, SharedSpaceRepository],
-    mock: [LoggingRepository],
+    mock: [ResourceRepository, LoggingRepository],
   });
 
   const reflector = new Reflector();

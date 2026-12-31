@@ -1,9 +1,9 @@
+import UserPageLayout from '#lib/components/layouts/UserPageLayout.svelte';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import UserPageLayout from '$lib/components/layouts/UserPageLayout.svelte';
 import UserPageLayoutDescriptionTrailingTestWrapper from './user-page-layout-description-trailing.test-wrapper.svelte';
 import UserPageLayoutFoldTestWrapper from './user-page-layout-fold.test-wrapper.svelte';
 
@@ -11,21 +11,21 @@ const layoutMocks = vi.hoisted(() => ({
   sidebarModeStore: { layout: 'expanded' as 'overlay' | 'rail' | 'expanded' },
 }));
 
-vi.mock('$lib/stores/sidebar-mode.svelte', () => ({ sidebarModeStore: layoutMocks.sidebarModeStore }));
+vi.mock('#lib/stores/sidebar-mode.svelte.ts', () => ({ sidebarModeStore: layoutMocks.sidebarModeStore }));
 
-vi.mock('$lib/components/shared-components/navigation-bar/NavigationBar.svelte', async () => {
-  const module = await import('@test-data/mocks/navigation-bar-rail-aware.stub.svelte');
+vi.mock('#lib/components/shared-components/navigation-bar/NavigationBar.svelte', async () => {
+  const module = await import('#lib/gallery/__mocks__/navigation-bar-rail-aware.stub.svelte');
   return { default: module.default };
 });
 
 // Local Omarchy layer: UserPageLayout renders the one bar (OmarchyBar) where upstream rendered NavigationBar
-vi.mock('$lib/components/omarchy/OmarchyBar.svelte', async () => {
-  const module = await import('@test-data/mocks/omarchy-bar-rail-aware.stub.svelte');
+vi.mock('#lib/components/omarchy/OmarchyBar.svelte', async () => {
+  const module = await import('#lib/gallery/__mocks__/omarchy-bar-rail-aware.stub.svelte');
   return { default: module.default };
 });
 
-vi.mock('$lib/components/shared-components/side-bar/UserSidebar.svelte', async () => {
-  const module = await import('@test-data/mocks/noop-component.svelte');
+vi.mock('#lib/components/shared-components/side-bar/UserSidebar.svelte', async () => {
+  const module = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: module.default };
 });
 
@@ -307,5 +307,81 @@ describe('UserPageLayout fold', () => {
 
     expect(bar()).not.toHaveAttribute('data-capped');
     expect(bar()).not.toHaveAttribute('data-fold');
+  });
+
+  it('re-runs refit when a resize arrives while a refit pass is already in progress', async () => {
+    const observers: ResizeObserverCallback[] = [];
+    const OriginalRO = ResizeObserver;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          observers.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    let crowdedUntil = 4;
+    let midResizeFired = false;
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!isBar(this)) {
+          return 0;
+        }
+        const fit = Number(this.dataset.fit ?? 0);
+        // Simulate the window widening mid-refit (at step 2) while refitPage is awaiting ticks.
+        if (!midResizeFired && fit === 2) {
+          midResizeFired = true;
+          crowdedUntil = 1;
+          for (const cb of observers) {
+            cb([], {} as ResizeObserver);
+          }
+        }
+        return fit < crowdedUntil ? 500 : 200;
+      },
+    });
+
+    try {
+      render(UserPageLayoutFoldTestWrapper, { props: { count: 2 } });
+      await waitFor(() => expect(bar()).toHaveAttribute('data-fit', '1'));
+      expect(bar()).not.toHaveAttribute('data-fold');
+    } finally {
+      vi.stubGlobal('ResizeObserver', OriginalRO);
+    }
+  });
+});
+
+describe('UserPageLayout bar isolation', () => {
+  it('scopes bar content and tools to each layout so a mounting page never renders an outgoing page bar', () => {
+    const firstTools = createRawSnippet(() => ({
+      render: () => `<button data-testid="first-bar-tool">Tool</button>`,
+    }));
+    const secondContent = createRawSnippet(() => ({
+      render: () => `<div data-testid="custom-bar-content">Timeline bar</div>`,
+    }));
+
+    // Mount outgoing layout first (e.g. /people), then mount incoming layouts before the outgoing one unmounts
+    // (as happens during SvelteKit 3 route swaps).
+    const first = render(UserPageLayout, {
+      props: { title: 'People', description: '(60)', barTools: firstTools },
+    });
+    const second = render(UserPageLayout, { props: {} });
+    const third = render(UserPageLayout, { props: { barContent: secondContent } });
+
+    const firstBar = first.container.querySelector('[data-testid="navigation-bar-stub"]')!;
+    const secondBar = second.container.querySelector('[data-testid="navigation-bar-stub"]')!;
+    const thirdBar = third.container.querySelector('[data-testid="navigation-bar-stub"]')!;
+
+    expect(firstBar).toHaveTextContent('People');
+    expect(firstBar.querySelector('[data-testid="first-bar-tool"]')).not.toBeNull();
+
+    expect(secondBar).not.toHaveTextContent('People');
+    expect(secondBar.querySelector('[data-testid="first-bar-tool"]')).toBeNull();
+
+    expect(thirdBar.querySelector('[data-testid="custom-bar-content"]')).not.toBeNull();
+    expect(thirdBar).not.toHaveTextContent('People');
   });
 });

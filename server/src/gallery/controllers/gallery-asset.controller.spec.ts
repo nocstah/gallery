@@ -2,21 +2,31 @@ import request from 'supertest';
 import { AssetController } from 'src/controllers/asset.controller.js';
 import { controllers } from 'src/controllers/index.js';
 import { GalleryAssetController } from 'src/gallery/controllers/gallery-asset.controller.js';
+import { DataSaverVideoService } from 'src/gallery/services/data-saver-video.service.js';
 import { GalleryAssetService } from 'src/gallery/services/gallery-asset.service.js';
+import { SpatialSceneService } from 'src/gallery/services/spatial-scene.service.js';
 import { factory } from 'test/small.factory.js';
 import { ControllerContext, controllerSetup, mockBaseService } from 'test/utils.js';
 
 describe(GalleryAssetController.name, () => {
   let ctx: ControllerContext;
   const service = mockBaseService(GalleryAssetService);
+  const spatialScene = mockBaseService(SpatialSceneService);
+  const dataSaverVideo = mockBaseService(DataSaverVideoService);
 
   beforeAll(async () => {
-    ctx = await controllerSetup(GalleryAssetController, [{ provide: GalleryAssetService, useValue: service }]);
+    ctx = await controllerSetup(GalleryAssetController, [
+      { provide: GalleryAssetService, useValue: service },
+      { provide: SpatialSceneService, useValue: spatialScene },
+      { provide: DataSaverVideoService, useValue: dataSaverVideo },
+    ]);
     return () => ctx.close();
   });
 
   beforeEach(() => {
     service.resetAllMocks();
+    spatialScene.resetAllMocks();
+    dataSaverVideo.resetAllMocks();
     ctx.reset();
   });
 
@@ -42,6 +52,30 @@ describe(GalleryAssetController.name, () => {
     it('should be an authenticated route', async () => {
       await request(ctx.getHttpServer()).post('/assets/editable');
       expect(ctx.authenticate).toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /assets/spaces', () => {
+    it('should be an authenticated route', async () => {
+      await request(ctx.getHttpServer()).post('/assets/spaces');
+      expect(ctx.authenticate).toHaveBeenCalled();
+    });
+
+    it('should require between 1 and 1000 valid asset ids', async () => {
+      const tooMany = Array.from({ length: 1001 }, () => factory.uuid());
+      for (const assetIds of [[], ['123'], tooMany]) {
+        const { status } = await request(ctx.getHttpServer()).post('/assets/spaces').send({ assetIds });
+        expect(status).toBe(400);
+      }
+      expect(service.getSpaces).not.toHaveBeenCalled();
+    });
+
+    it('should resolve the spaces', async () => {
+      const assetIds = [factory.uuid()];
+      service.getSpaces.mockResolvedValue({ assets: [] });
+      const { status } = await request(ctx.getHttpServer()).post('/assets/spaces').send({ assetIds });
+      expect(status).toBe(200);
+      expect(service.getSpaces).toHaveBeenCalledWith(undefined, { assetIds });
     });
   });
 
@@ -72,6 +106,84 @@ describe(GalleryAssetController.name, () => {
         .send({ startTime: 1.5, endTime: 3 });
       expect(status).toBe(200);
       expect(service.setTrim).toHaveBeenCalledWith(undefined, id, { startTime: 1.5, endTime: 3 });
+    });
+  });
+
+  describe('GET /assets/:id/depth', () => {
+    it('should be an authenticated route', async () => {
+      await request(ctx.getHttpServer()).get(`/assets/${factory.uuid()}/depth`);
+      expect(ctx.authenticate).toHaveBeenCalled();
+    });
+
+    it('should require a valid id', async () => {
+      const { status } = await request(ctx.getHttpServer()).get('/assets/not-a-uuid/depth');
+      expect(status).toBe(400);
+      expect(spatialScene.getDepthMap).not.toHaveBeenCalled();
+    });
+
+    it('should ask the service for the depth map', async () => {
+      const id = factory.uuid();
+      await request(ctx.getHttpServer()).get(`/assets/${id}/depth`);
+      expect(spatialScene.getDepthMap).toHaveBeenCalledWith(undefined, id);
+    });
+  });
+
+  describe('POST /assets/:id/depth', () => {
+    it('should be an authenticated route', async () => {
+      await request(ctx.getHttpServer()).post(`/assets/${factory.uuid()}/depth`);
+      expect(ctx.authenticate).toHaveBeenCalled();
+    });
+
+    it('should require a valid id', async () => {
+      const { status } = await request(ctx.getHttpServer()).post('/assets/not-a-uuid/depth');
+      expect(status).toBe(400);
+      expect(spatialScene.refreshDepthMap).not.toHaveBeenCalled();
+    });
+
+    it('should queue a new depth map', async () => {
+      const id = factory.uuid();
+      const { status } = await request(ctx.getHttpServer()).post(`/assets/${id}/depth`);
+      expect(status).toBe(204);
+      expect(spatialScene.refreshDepthMap).toHaveBeenCalledWith(undefined, id);
+    });
+  });
+
+  describe('PUT /assets/:id/spatial-scene', () => {
+    it('should be an authenticated route', async () => {
+      await request(ctx.getHttpServer()).put(`/assets/${factory.uuid()}/spatial-scene`).send({ offered: true });
+      expect(ctx.authenticate).toHaveBeenCalled();
+    });
+
+    it('should require offered', async () => {
+      const { status } = await request(ctx.getHttpServer()).put(`/assets/${factory.uuid()}/spatial-scene`).send({});
+      expect(status).toBe(400);
+      expect(spatialScene.setOffer).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false, null])('should pass offered: %s to the service', async (offered) => {
+      const id = factory.uuid();
+      const { status } = await request(ctx.getHttpServer()).put(`/assets/${id}/spatial-scene`).send({ offered });
+      expect(status).toBe(204);
+      expect(spatialScene.setOffer).toHaveBeenCalledWith(undefined, id, { offered });
+    });
+  });
+
+  describe('GET /assets/:id/video/data-saver', () => {
+    it('should be an authenticated route', async () => {
+      await request(ctx.getHttpServer()).get(`/assets/${factory.uuid()}/video/data-saver`);
+      expect(ctx.authenticate).toHaveBeenCalled();
+    });
+
+    it('should require a valid id', async () => {
+      const { status } = await request(ctx.getHttpServer()).get('/assets/not-a-uuid/video/data-saver');
+      expect(status).toBe(400);
+      expect(dataSaverVideo.playbackDataSaverVideo).not.toHaveBeenCalled();
+    });
+
+    it('should pass the range header to the service', async () => {
+      const id = factory.uuid();
+      await request(ctx.getHttpServer()).get(`/assets/${id}/video/data-saver`).set('Range', 'bytes=0-1023');
+      expect(dataSaverVideo.playbackDataSaverVideo).toHaveBeenCalledWith(undefined, id, 'bytes=0-1023');
     });
   });
 

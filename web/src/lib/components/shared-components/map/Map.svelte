@@ -9,15 +9,18 @@
 </script>
 
 <script lang="ts">
-  import { afterNavigate } from '$app/navigation';
-  import OnEvents from '$lib/components/OnEvents.svelte';
-  import { assetViewerManager } from '$lib/managers/asset-viewer-manager.svelte';
-  import { serverConfigManager } from '$lib/managers/server-config-manager.svelte';
-  import MapSettingsModal from '$lib/modals/MapSettingsModal.svelte';
-  import { mapSettings } from '$lib/stores/preferences.store';
-  import { getAssetMediaUrl, handlePromiseError } from '$lib/utils';
-  import { getMapMarkers, getSpaceMapMarkers, type MapMarkerResponseDto } from '@immich/sdk';
-  import { Alert, Container, Icon, modalManager, Text, Theme, themeManager } from '@immich/ui';
+  import OnEvents from '#lib/components/OnEvents.svelte';
+  import { getSpaceMapMarkersQuery } from '#lib/gallery/spaces/space.query.ts';
+  import { assetViewerManager } from '#lib/managers/asset-viewer-manager.svelte.ts';
+  import MapSettingsModal from '#lib/modals/MapSettingsModal.svelte';
+  import { createPreloadedQuery, queryClient } from '#lib/queries/client.ts';
+  import { getPublicConfigQuery } from '#lib/queries/config-public.query.ts';
+  import { getMapMarkersQuery } from '#lib/queries/map.query.ts';
+  import { QueryKeys } from '#lib/queries/query-keys.ts';
+  import { mapSettings } from '#lib/stores/preferences.store.ts';
+  import { getAssetMediaUrl, handlePromiseError } from '#lib/utils.ts';
+  import type { MapMarkerResponseDto } from '@immich/sdk';
+  import { Alert, Container, Icon, Text, Theme, modalManager, themeManager } from '@immich/ui';
   import { mdiCog, mdiImageMultiple, mdiMap, mdiMapMarker, mdiThemeLightDark } from '@mdi/js';
   import type { Feature, GeoJsonProperties, Geometry, Point } from 'geojson';
   import { isEqual, omit } from 'lodash-es';
@@ -47,7 +50,11 @@
     Popup,
     ScaleControl,
   } from 'svelte-maplibre';
+  import { afterNavigate } from '$app/navigation';
   import type { SelectionBBox } from './types';
+
+  const query = createPreloadedQuery(getPublicConfigQuery);
+  const publicConfig = $derived(query.data);
 
   interface Props {
     mapMarkers?: MapMarkerResponseDto[];
@@ -111,6 +118,12 @@
   let map: Map | undefined = $state();
   let marker: Marker | null = null;
 
+  // Markers this component fetched itself, kept raw: written into the bindable prop they would be
+  // deep-proxied, one proxy per marker. Like a write to an unbound prop, a fetch wins until the
+  // parent passes a new array.
+  let fetchedMarkers = $state.raw<{ prop: MapMarkerResponseDto[] | undefined; markers: MapMarkerResponseDto[] }>();
+  const markers = $derived(fetchedMarkers && fetchedMarkers.prop === mapMarkers ? fetchedMarkers.markers : mapMarkers);
+
   // Local Omarchy layer: the map page (a `hash` map) receives its markers after it mounts, so the
   // initial bounds above never apply and it opened on the whole world. Fit it once to the photos
   // when they first arrive, unless the URL already carried a position (read before maplibre
@@ -118,27 +131,28 @@
   const hadSavedPosition = typeof location !== 'undefined' && /^#\d+(\.\d+)?\/-?\d/.test(location.hash);
   let fittedToMarkers = false;
   $effect(() => {
-    const markers = mapMarkers;
+    const currentMarkers = markers;
     if (!map || fittedToMarkers || !hash || hadSavedPosition || initialBounds || center || zoom !== undefined) {
       return;
     }
-    if (!markers || markers.length === 0) {
+    if (!currentMarkers || currentMarkers.length === 0) {
       return;
     }
 
     fittedToMarkers = true;
     const bounds = new LngLatBounds();
-    for (const { lon, lat } of markers) {
+    for (const { lon, lat } of currentMarkers) {
       bounds.extend([lon, lat]);
     }
     untrack(() => map?.fitBounds(bounds, { padding: 50, maxZoom: 15, animate: false }));
   });
-  let abortController: AbortController;
+
+  const setFetchedMarkers = (next: MapMarkerResponseDto[]) => {
+    fetchedMarkers = { prop: mapMarkers, markers: next };
+  };
 
   const mapTheme = $derived($mapSettings.allowDarkMode ? themeManager.value : Theme.Light);
-  const styleUrl = $derived(
-    mapTheme === Theme.Dark ? serverConfigManager.value.mapDarkStyleUrl : serverConfigManager.value.mapLightStyleUrl,
-  );
+  const styleUrl = $derived(mapTheme === Theme.Dark ? publicConfig.map.darkStyle : publicConfig.map.lightStyle);
 
   export function addClipMapMarker(lng: number, lat: number) {
     if (!map) {
@@ -255,20 +269,17 @@
   }
 
   async function loadMapMarkers() {
-    if (abortController) {
-      abortController.abort();
-    }
-    abortController = new AbortController();
+    await queryClient.cancelQueries({ queryKey: QueryKeys.mapMarkers() });
 
     if (spaceId) {
-      return await getSpaceMapMarkers({ id: spaceId }, { signal: abortController.signal });
+      return queryClient.query(getSpaceMapMarkersQuery(spaceId));
     }
 
     const { includeArchived, onlyFavorites, withPartners, withSharedAlbums } = $mapSettings;
     const { fileCreatedAfter, fileCreatedBefore } = getFileCreatedDates();
 
-    return await getMapMarkers(
-      {
+    return queryClient.query(
+      getMapMarkersQuery({
         isArchived: includeArchived || undefined,
         isFavorite: onlyFavorites || undefined,
         fileCreatedAfter,
@@ -276,10 +287,7 @@
         withPartners: withPartners || undefined,
         withSharedAlbums: withSharedAlbums || undefined,
         withSharedSpaces: true,
-      },
-      {
-        signal: abortController.signal,
-      },
+      }),
     );
   }
 
@@ -290,12 +298,14 @@
       $mapSettings = settings;
 
       if (shouldUpdate) {
-        mapMarkers = await loadMapMarkers();
+        setFetchedMarkers(await loadMapMarkers());
       }
     }
   };
 
-  afterNavigate(() => {
+  afterNavigate(({ shallow, type }) => {
+    if (shallow && type === 'goto') return;
+
     if (!map) {
       return;
     }
@@ -310,8 +320,8 @@
   });
 
   onMount(async () => {
-    if (!mapMarkers) {
-      mapMarkers = await loadMapMarkers();
+    if (!markers) {
+      setFetchedMarkers(await loadMapMarkers());
     }
     if (autoOpenPanel) {
       // Wait for the map to finish rendering before opening the panel
@@ -325,7 +335,7 @@
   });
 
   onDestroy(() => {
-    abortController?.abort();
+    void queryClient.cancelQueries({ queryKey: QueryKeys.mapMarkers() });
   });
 
   $effect(() => {
@@ -364,7 +374,7 @@
   });
 
   const handleViewportSelect = () => {
-    if (!map || !onClusterSelect || !mapMarkers) {
+    if (!map || !onClusterSelect || !markers) {
       return;
     }
     const bounds = map.getBounds();
@@ -374,8 +384,8 @@
     // When zoomed out enough to see the whole world, show all markers
     const showAll = east - west >= 360;
     const visibleIds = showAll
-      ? mapMarkers.map(({ id }) => id)
-      : mapMarkers.filter(({ lon, lat }) => bounds.contains([lon, lat])).map(({ id }) => id);
+      ? markers.map(({ id }) => id)
+      : markers.filter(({ lon, lat }) => bounds.contains([lon, lat])).map(({ id }) => id);
 
     const bbox: SelectionBBox = {
       west: showAll ? -180 : west,
@@ -393,7 +403,7 @@
   };
 
   const onAssetsChanged = async () => {
-    mapMarkers = await loadMapMarkers();
+    setFetchedMarkers(await loadMapMarkers());
   };
 </script>
 
@@ -477,7 +487,7 @@
       <GeoJSON
         data={{
           type: 'FeatureCollection',
-          features: mapMarkers?.map((marker) => asFeature(marker)) ?? [],
+          features: markers?.map((marker) => asFeature(marker)) ?? [],
         }}
         id="geojson"
         cluster={{ radius: 35, maxZoom: 18 }}

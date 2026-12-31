@@ -1,7 +1,8 @@
-import { getAssetDuplicates } from '@immich/sdk';
-import { authenticate } from '$lib/utils/auth';
-import { curator } from '$lib/utils/curator';
-import { getFormatter } from '$lib/utils/i18n';
+import { queryClient } from '#lib/queries/client.ts';
+import { getAssetDuplicatesQuery } from '#lib/queries/duplicate.query.ts';
+import { authenticate } from '#lib/utils/auth.ts';
+import { curator } from '#lib/utils/curator.ts';
+import { getFormatter } from '#lib/utils/i18n.ts';
 import type { PageLoad } from './$types';
 
 export const load = (async ({ url }) => {
@@ -9,18 +10,17 @@ export const load = (async ({ url }) => {
   await authenticate(url, { admin: true });
   // Local Omarchy layer: payment slips with a QR code look alike to Gallery's duplicate detection although each is its
   // own transaction; Curator finds them (jobs/qrcodes.py) and the page leaves those groups out unless asked
-  const [all, qr] = await Promise.all([
-    getAssetDuplicates(),
+  const [, qrDuplicateIds, $t] = await Promise.all([
+    queryClient.query({ ...getAssetDuplicatesQuery(), staleTime: 0 }),
     curator
       .duplicatesWithQr()
       .then(({ groups }) => new Set(groups))
       .catch(() => new Set<string>()),
+    getFormatter(),
   ]);
-  const $t = await getFormatter();
 
   return {
-    duplicates: all.filter(({ duplicateId }) => !qr.has(duplicateId)),
-    qrSlips: all.filter(({ duplicateId }) => qr.has(duplicateId)),
+    qrDuplicateIds,
     meta: {
       title: $t('duplicates'),
     },

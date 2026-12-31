@@ -112,7 +112,8 @@ where
   "asset"."deletedAt" is null
   and "asset"."ownerId" = any ($1::uuid[])
 order by
-  "tag"."value"
+  "tag"."value",
+  "tag"."id"
 
 -- FilterSuggestionRepository.getFilterSuggestions (identity-filter-suggestions)
 select distinct
@@ -366,7 +367,8 @@ where
       )
   )
 order by
-  "tag"."value"
+  "tag"."value",
+  "tag"."id"
 WITH
   filtered_assets AS (
     (
@@ -380,54 +382,51 @@ WITH
           "asset"."ownerId" = any ($1::uuid[])
           or (
             "asset"."visibility" = $2
-            and (
-              exists (
-                select
-                  1 as "exists"
-                from
-                  "shared_space_asset"
-                where
-                  "shared_space_asset"."assetId" = "asset"."id"
-                  and "shared_space_asset"."spaceId" = any ($3::uuid[])
-              )
-              or exists (
-                select
-                  1 as "exists"
-                from
-                  "shared_space_library"
-                where
-                  "shared_space_library"."libraryId" = "asset"."libraryId"
-                  and "shared_space_library"."spaceId" = any ($4::uuid[])
-              )
-              or (
-                exists (
-                  select
-                    1 as "exists"
-                  from
-                    "shared_space_album"
-                    inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
-                    inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
-                    and "linked_album"."deletedAt" is null
-                  where
-                    "album_asset"."assetId" = "asset"."id"
-                    and "shared_space_album"."spaceId" = any ($5::uuid[])
-                    and "shared_space_album"."showInTimeline" = $6
+            and "asset"."id" in (
+              select
+                unnest(
+                  array(
+                    (
+                      select
+                        "shared_space_asset"."assetId" as "assetId"
+                      from
+                        "shared_space_asset"
+                      where
+                        "shared_space_asset"."spaceId" = any ($3::uuid[])
+                      union
+                      select
+                        "asset"."id" as "assetId"
+                      from
+                        "shared_space_library"
+                        inner join "asset" on "asset"."libraryId" = "shared_space_library"."libraryId"
+                      where
+                        "shared_space_library"."spaceId" = any ($4::uuid[])
+                      union
+                      select
+                        "album_asset"."assetId" as "assetId"
+                      from
+                        "shared_space_album"
+                        inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+                        inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                        and "linked_album"."deletedAt" is null
+                      where
+                        "shared_space_album"."spaceId" = any ($5::uuid[])
+                        and "shared_space_album"."showInTimeline" = $6
+                      union
+                      select
+                        "album_space_asset"."assetId" as "assetId"
+                      from
+                        "shared_space_album"
+                        inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+                        and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+                        inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                        and "linked_album"."deletedAt" is null
+                      where
+                        "shared_space_album"."spaceId" = any ($7::uuid[])
+                        and "shared_space_album"."showInTimeline" = $8
+                    )
+                  )
                 )
-                or exists (
-                  select
-                    1 as "exists"
-                  from
-                    "shared_space_album"
-                    inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
-                    and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
-                    inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
-                    and "linked_album"."deletedAt" is null
-                  where
-                    "album_space_asset"."assetId" = "asset"."id"
-                    and "shared_space_album"."spaceId" = any ($7::uuid[])
-                    and "shared_space_album"."showInTimeline" = $8
-                )
-              )
             )
           )
         )
@@ -461,7 +460,14 @@ WITH
       person.name,
       person."isHidden",
       person."updatedAt",
-      0 AS "profileRank"
+      0 AS "profileRank",
+      EXISTS (
+        SELECT
+        FROM
+          "person_pet"
+        WHERE
+          "person_pet"."personGroupId" = "person"."personGroupId"
+      ) AS "isPet"
     FROM
       person
     WHERE
@@ -505,7 +511,8 @@ WITH
       CASE
         WHEN NULLIF(shared_space_person_alias.alias, '') IS NULL THEN 2
         ELSE 1
-      END AS "profileRank"
+      END AS "profileRank",
+      shared_space_person.type = 'pet' AS "isPet"
     FROM
       shared_space_person
       LEFT JOIN shared_space_person_alias ON shared_space_person_alias."personId" = shared_space_person.id
@@ -846,15 +853,51 @@ where
           and "face_identity_face"."identityId" = $10::uuid
       )
   )
-  and exists (
-    select
-    from
-      "album_asset"
-    where
-      "album_asset"."assetId" = "asset"."id"
+  and (
+    exists (
+      select
+        1 as "exists"
+      from
+        "album_asset"
+        inner join "album" on "album"."id" = "album_asset"."albumId"
+        and "album"."deletedAt" is null
+        inner join "album_user" on "album_user"."albumId" = "album"."id"
+        and "album_user"."userId" = $11
+      where
+        "album_asset"."assetId" = "asset"."id"
+    )
+    or (
+      exists (
+        select
+          1 as "exists"
+        from
+          "shared_space_album"
+          inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+          inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+          and "linked_album"."deletedAt" is null
+          inner join "shared_space_member" on "shared_space_member"."spaceId" = "shared_space_album"."spaceId"
+        where
+          "shared_space_member"."userId" = $12::uuid
+          and "album_asset"."assetId" = "asset"."id"
+      )
+      or exists (
+        select
+          1 as "exists"
+        from
+          "shared_space_album"
+          inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+          and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+          inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+          and "linked_album"."deletedAt" is null
+          inner join "shared_space_member" on "shared_space_member"."spaceId" = "shared_space_album"."spaceId"
+        where
+          "shared_space_member"."userId" = $13::uuid
+          and "album_space_asset"."assetId" = "asset"."id"
+      )
+    )
   )
 limit
-  $11
+  $14
 select
   "asset"."id"
 from
@@ -935,15 +978,502 @@ where
           and "face_identity_face"."identityId" = $10::uuid
       )
   )
-  and not exists (
-    select
-    from
-      "album_asset"
-    where
-      "album_asset"."assetId" = "asset"."id"
+  and not (
+    exists (
+      select
+        1 as "exists"
+      from
+        "album_asset"
+        inner join "album" on "album"."id" = "album_asset"."albumId"
+        and "album"."deletedAt" is null
+        inner join "album_user" on "album_user"."albumId" = "album"."id"
+        and "album_user"."userId" = $11
+      where
+        "album_asset"."assetId" = "asset"."id"
+    )
+    or (
+      exists (
+        select
+          1 as "exists"
+        from
+          "shared_space_album"
+          inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+          inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+          and "linked_album"."deletedAt" is null
+          inner join "shared_space_member" on "shared_space_member"."spaceId" = "shared_space_album"."spaceId"
+        where
+          "shared_space_member"."userId" = $12::uuid
+          and "album_asset"."assetId" = "asset"."id"
+      )
+      or exists (
+        select
+          1 as "exists"
+        from
+          "shared_space_album"
+          inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+          and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+          inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+          and "linked_album"."deletedAt" is null
+          inner join "shared_space_member" on "shared_space_member"."spaceId" = "shared_space_album"."spaceId"
+        where
+          "shared_space_member"."userId" = $13::uuid
+          and "album_space_asset"."assetId" = "asset"."id"
+      )
+    )
   )
 limit
-  $11
+  $14
+select
+  exists (
+    select
+      "asset"."id"
+    from
+      "asset"
+    where
+      "asset"."deletedAt" is null
+      and (
+        "asset"."ownerId" = any ($1::uuid[])
+        or (
+          "asset"."visibility" = $2
+          and (
+            exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_asset"
+              where
+                "shared_space_asset"."assetId" = "asset"."id"
+                and "shared_space_asset"."spaceId" = any ($3::uuid[])
+            )
+            or exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_library"
+              where
+                "shared_space_library"."libraryId" = "asset"."libraryId"
+                and "shared_space_library"."spaceId" = any ($4::uuid[])
+            )
+            or (
+              exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($5::uuid[])
+                  and "shared_space_album"."showInTimeline" = $6
+              )
+              or exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+                  and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_space_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($7::uuid[])
+                  and "shared_space_album"."showInTimeline" = $8
+              )
+            )
+          )
+        )
+      )
+      and "asset"."localDateTime" >= $9
+      and exists (
+        select
+        from
+          "asset_face"
+          inner join "face_identity_face" on "face_identity_face"."assetFaceId" = "asset_face"."id"
+        where
+          "asset_face"."assetId" = "asset"."id"
+          and "asset_face"."deletedAt" is null
+          and "asset_face"."isVisible" is true
+          and "face_identity_face"."identityId" = $10::uuid
+      )
+      and (
+        CASE
+          WHEN "asset"."width" IS NULL
+          OR "asset"."height" IS NULL THEN NULL
+          WHEN "asset"."width" <= 0
+          OR "asset"."height" <= 0 THEN NULL
+          WHEN 50 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) <= 51 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN 'square'
+          WHEN 2 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) >= 5 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN CASE
+            WHEN "asset"."width" > "asset"."height" THEN 'panorama-wide'
+            ELSE 'panorama-tall'
+          END
+          WHEN "asset"."width" > "asset"."height" THEN 'landscape'
+          ELSE 'portrait'
+        END
+      ) in ('landscape')
+  ) as "landscape",
+  exists (
+    select
+      "asset"."id"
+    from
+      "asset"
+    where
+      "asset"."deletedAt" is null
+      and (
+        "asset"."ownerId" = any ($11::uuid[])
+        or (
+          "asset"."visibility" = $12
+          and (
+            exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_asset"
+              where
+                "shared_space_asset"."assetId" = "asset"."id"
+                and "shared_space_asset"."spaceId" = any ($13::uuid[])
+            )
+            or exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_library"
+              where
+                "shared_space_library"."libraryId" = "asset"."libraryId"
+                and "shared_space_library"."spaceId" = any ($14::uuid[])
+            )
+            or (
+              exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($15::uuid[])
+                  and "shared_space_album"."showInTimeline" = $16
+              )
+              or exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+                  and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_space_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($17::uuid[])
+                  and "shared_space_album"."showInTimeline" = $18
+              )
+            )
+          )
+        )
+      )
+      and "asset"."localDateTime" >= $19
+      and exists (
+        select
+        from
+          "asset_face"
+          inner join "face_identity_face" on "face_identity_face"."assetFaceId" = "asset_face"."id"
+        where
+          "asset_face"."assetId" = "asset"."id"
+          and "asset_face"."deletedAt" is null
+          and "asset_face"."isVisible" is true
+          and "face_identity_face"."identityId" = $20::uuid
+      )
+      and (
+        CASE
+          WHEN "asset"."width" IS NULL
+          OR "asset"."height" IS NULL THEN NULL
+          WHEN "asset"."width" <= 0
+          OR "asset"."height" <= 0 THEN NULL
+          WHEN 50 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) <= 51 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN 'square'
+          WHEN 2 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) >= 5 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN CASE
+            WHEN "asset"."width" > "asset"."height" THEN 'panorama-wide'
+            ELSE 'panorama-tall'
+          END
+          WHEN "asset"."width" > "asset"."height" THEN 'landscape'
+          ELSE 'portrait'
+        END
+      ) in ('square')
+  ) as "square",
+  exists (
+    select
+      "asset"."id"
+    from
+      "asset"
+    where
+      "asset"."deletedAt" is null
+      and (
+        "asset"."ownerId" = any ($21::uuid[])
+        or (
+          "asset"."visibility" = $22
+          and (
+            exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_asset"
+              where
+                "shared_space_asset"."assetId" = "asset"."id"
+                and "shared_space_asset"."spaceId" = any ($23::uuid[])
+            )
+            or exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_library"
+              where
+                "shared_space_library"."libraryId" = "asset"."libraryId"
+                and "shared_space_library"."spaceId" = any ($24::uuid[])
+            )
+            or (
+              exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($25::uuid[])
+                  and "shared_space_album"."showInTimeline" = $26
+              )
+              or exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+                  and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_space_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($27::uuid[])
+                  and "shared_space_album"."showInTimeline" = $28
+              )
+            )
+          )
+        )
+      )
+      and "asset"."localDateTime" >= $29
+      and exists (
+        select
+        from
+          "asset_face"
+          inner join "face_identity_face" on "face_identity_face"."assetFaceId" = "asset_face"."id"
+        where
+          "asset_face"."assetId" = "asset"."id"
+          and "asset_face"."deletedAt" is null
+          and "asset_face"."isVisible" is true
+          and "face_identity_face"."identityId" = $30::uuid
+      )
+      and (
+        CASE
+          WHEN "asset"."width" IS NULL
+          OR "asset"."height" IS NULL THEN NULL
+          WHEN "asset"."width" <= 0
+          OR "asset"."height" <= 0 THEN NULL
+          WHEN 50 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) <= 51 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN 'square'
+          WHEN 2 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) >= 5 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN CASE
+            WHEN "asset"."width" > "asset"."height" THEN 'panorama-wide'
+            ELSE 'panorama-tall'
+          END
+          WHEN "asset"."width" > "asset"."height" THEN 'landscape'
+          ELSE 'portrait'
+        END
+      ) in ('portrait')
+  ) as "portrait",
+  exists (
+    select
+      "asset"."id"
+    from
+      "asset"
+    where
+      "asset"."deletedAt" is null
+      and (
+        "asset"."ownerId" = any ($31::uuid[])
+        or (
+          "asset"."visibility" = $32
+          and (
+            exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_asset"
+              where
+                "shared_space_asset"."assetId" = "asset"."id"
+                and "shared_space_asset"."spaceId" = any ($33::uuid[])
+            )
+            or exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_library"
+              where
+                "shared_space_library"."libraryId" = "asset"."libraryId"
+                and "shared_space_library"."spaceId" = any ($34::uuid[])
+            )
+            or (
+              exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($35::uuid[])
+                  and "shared_space_album"."showInTimeline" = $36
+              )
+              or exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+                  and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_space_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($37::uuid[])
+                  and "shared_space_album"."showInTimeline" = $38
+              )
+            )
+          )
+        )
+      )
+      and "asset"."localDateTime" >= $39
+      and exists (
+        select
+        from
+          "asset_face"
+          inner join "face_identity_face" on "face_identity_face"."assetFaceId" = "asset_face"."id"
+        where
+          "asset_face"."assetId" = "asset"."id"
+          and "asset_face"."deletedAt" is null
+          and "asset_face"."isVisible" is true
+          and "face_identity_face"."identityId" = $40::uuid
+      )
+      and (
+        CASE
+          WHEN "asset"."width" IS NULL
+          OR "asset"."height" IS NULL THEN NULL
+          WHEN "asset"."width" <= 0
+          OR "asset"."height" <= 0 THEN NULL
+          WHEN 50 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) <= 51 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN 'square'
+          WHEN 2 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) >= 5 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN CASE
+            WHEN "asset"."width" > "asset"."height" THEN 'panorama-wide'
+            ELSE 'panorama-tall'
+          END
+          WHEN "asset"."width" > "asset"."height" THEN 'landscape'
+          ELSE 'portrait'
+        END
+      ) in ('panorama-wide')
+  ) as "panorama-wide",
+  exists (
+    select
+      "asset"."id"
+    from
+      "asset"
+    where
+      "asset"."deletedAt" is null
+      and (
+        "asset"."ownerId" = any ($41::uuid[])
+        or (
+          "asset"."visibility" = $42
+          and (
+            exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_asset"
+              where
+                "shared_space_asset"."assetId" = "asset"."id"
+                and "shared_space_asset"."spaceId" = any ($43::uuid[])
+            )
+            or exists (
+              select
+                1 as "exists"
+              from
+                "shared_space_library"
+              where
+                "shared_space_library"."libraryId" = "asset"."libraryId"
+                and "shared_space_library"."spaceId" = any ($44::uuid[])
+            )
+            or (
+              exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_asset" on "album_asset"."albumId" = "shared_space_album"."albumId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($45::uuid[])
+                  and "shared_space_album"."showInTimeline" = $46
+              )
+              or exists (
+                select
+                  1 as "exists"
+                from
+                  "shared_space_album"
+                  inner join "album_space_asset" on "album_space_asset"."albumId" = "shared_space_album"."albumId"
+                  and "album_space_asset"."spaceId" = "shared_space_album"."spaceId"
+                  inner join "album" as "linked_album" on "linked_album"."id" = "shared_space_album"."albumId"
+                  and "linked_album"."deletedAt" is null
+                where
+                  "album_space_asset"."assetId" = "asset"."id"
+                  and "shared_space_album"."spaceId" = any ($47::uuid[])
+                  and "shared_space_album"."showInTimeline" = $48
+              )
+            )
+          )
+        )
+      )
+      and "asset"."localDateTime" >= $49
+      and exists (
+        select
+        from
+          "asset_face"
+          inner join "face_identity_face" on "face_identity_face"."assetFaceId" = "asset_face"."id"
+        where
+          "asset_face"."assetId" = "asset"."id"
+          and "asset_face"."deletedAt" is null
+          and "asset_face"."isVisible" is true
+          and "face_identity_face"."identityId" = $50::uuid
+      )
+      and (
+        CASE
+          WHEN "asset"."width" IS NULL
+          OR "asset"."height" IS NULL THEN NULL
+          WHEN "asset"."width" <= 0
+          OR "asset"."height" <= 0 THEN NULL
+          WHEN 50 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) <= 51 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN 'square'
+          WHEN 2 * GREATEST("asset"."width"::bigint, "asset"."height"::bigint) >= 5 * LEAST("asset"."width"::bigint, "asset"."height"::bigint) THEN CASE
+            WHEN "asset"."width" > "asset"."height" THEN 'panorama-wide'
+            ELSE 'panorama-tall'
+          END
+          WHEN "asset"."width" > "asset"."height" THEN 'landscape'
+          ELSE 'portrait'
+        END
+      ) in ('panorama-tall')
+  ) as "panorama-tall"
 select
   "asset"."id"
 from

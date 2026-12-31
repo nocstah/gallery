@@ -66,6 +66,7 @@ const FAVORITE_FILTER = {
   visibility: AssetVisibility.Timeline,
 } as const;
 
+// eslint-disable-next-line unicorn/no-unnecessary-parameters
 const setup = (db?: Kysely<DB>) => {
   const database = db || defaultDatabase;
   const timeline = newMediumService(TimelineService, {
@@ -120,7 +121,7 @@ const revokeMembership = (ctx: Ctx, spaceId: string, userId: string) =>
 const favoriteBucketTotal = async (sut: TimelineService, auth: AuthDto) => {
   // Spread per call: timeBucketChecks mutates the dto (`dto.userId ||= auth.user.id`).
   const buckets = await sut.getTimeBuckets(auth, { ...FAVORITE_FILTER });
-  return buckets.reduce((sum, bucket) => sum + Number(bucket.count), 0);
+  return buckets.reduce((sum, bucket) => sum + bucket.count, 0);
 };
 
 const favoriteBucketAssets = (sut: TimelineService, auth: AuthDto) =>

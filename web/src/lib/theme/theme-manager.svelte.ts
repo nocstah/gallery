@@ -5,8 +5,8 @@
 // The built-in themes are files in /themes (static/themes, made from the Omarchy themes by
 // tools/export-omarchy-themes.py); installed ones, from a file or a URL, are kept in this browser with the choice.
 // The chosen theme's CSS is kept too, so app.html can put it in place before the first paint.
+import { parseTheme, themeCss, type GalleryTheme } from '#lib/theme/derive.ts';
 import { ThemePreference, themeManager as colourMode } from '@immich/ui';
-import { parseTheme, themeCss, type GalleryTheme } from '$lib/theme/derive';
 
 export const FOLLOW_OMARCHY = 'omarchy';
 const CHOICE = 'gallery.theme';
@@ -15,6 +15,8 @@ const INSTALLED = 'gallery.themes.installed';
 const STYLE_ID = 'ws-user-theme';
 
 export type ThemeEntry = { theme: GalleryTheme; builtIn: boolean };
+
+type ThemeWindow = typeof globalThis & { __kiokuThemeSheet?: CSSStyleSheet };
 
 const read = (key: string) => {
   try {
@@ -35,12 +37,13 @@ const write = (key: string, value: string | null) => {
   }
 };
 
-class ThemeManager {
+export class ThemeManager {
   /** the chosen theme's id, or FOLLOW_OMARCHY */
   current = $state<string>(FOLLOW_OMARCHY);
   builtIn = $state<GalleryTheme[]>([]);
   installed = $state<GalleryTheme[]>([]);
   #loaded = false;
+  #loading: Promise<void> | undefined;
 
   constructor() {
     this.current = read(CHOICE) ?? FOLLOW_OMARCHY;
@@ -61,7 +64,9 @@ class ThemeManager {
   get all(): ThemeEntry[] {
     return [
       ...this.installed.map((theme) => ({ theme, builtIn: false })),
-      ...this.builtIn.map((theme) => ({ theme, builtIn: true })),
+      ...this.builtIn
+        .filter((theme) => this.installed.every((installed) => installed.id !== theme.id))
+        .map((theme) => ({ theme, builtIn: true })),
     ];
   }
 
@@ -69,15 +74,33 @@ class ThemeManager {
     return this.all.find((entry) => entry.theme.id === id)?.theme;
   }
 
-  /** The built-in list, once. */
+  /** The built-in list, once successfully fetched. Transient failures remain retryable. */
   async load() {
     if (this.#loaded) {
       return;
     }
-    this.#loaded = true;
+    if (this.#loading) {
+      return this.#loading;
+    }
+    const task = this.#fetchBuiltIn().finally(() => {
+      if (this.#loading === task) {
+        this.#loading = undefined;
+      }
+    });
+    this.#loading = task;
+    return task;
+  }
+
+  async #fetchBuiltIn() {
     try {
       const response = await fetch('/themes/index.json', { cache: 'no-cache' });
-      const list = (await response.json()) as unknown[];
+      if (!response.ok) {
+        return;
+      }
+      const list = (await response.json()) as unknown;
+      if (!Array.isArray(list)) {
+        return;
+      }
       this.builtIn = list.flatMap((item) => {
         try {
           return [parseTheme(item)];
@@ -85,9 +108,27 @@ class ThemeManager {
           return [];
         }
       });
+      this.#loaded = true;
     } catch {
-      this.builtIn = [];
+      // leave #loaded false so a later call (e.g., opening ThemePicker) can retry
     }
+  }
+
+  /**
+  Re-derives and reapplies the current theme's CSS on startup without touching colourMode or wiping a theme when
+  /themes/index.json was unreachable.
+  */
+  refresh() {
+    if (this.current === FOLLOW_OMARCHY) {
+      return;
+    }
+    const theme = this.find(this.current);
+    if (!theme) {
+      return;
+    }
+    const css = themeCss(theme);
+    write(CSS, css);
+    apply(css);
   }
 
   /** Wear a theme (or follow Omarchy again), now and on every later visit in this browser. */
@@ -131,8 +172,33 @@ class ThemeManager {
   }
 }
 
-/** Put the theme's CSS in place (last in <head>, after the admin Custom CSS), or take it away. */
+const supportsAdoptedStyleSheets = () =>
+  typeof CSSStyleSheet !== 'undefined' &&
+  typeof CSSStyleSheet.prototype.replaceSync === 'function' &&
+  typeof document !== 'undefined' &&
+  'adoptedStyleSheets' in document;
+
+/** Put the theme's CSS in place via constructable CSSStyleSheet (CSP-safe under strict style-src) or take it away. */
 export const apply = (css: string | null) => {
+  if (supportsAdoptedStyleSheets()) {
+    document.querySelector<HTMLStyleElement>(`style#${STYLE_ID}`)?.remove();
+    const host = globalThis as ThemeWindow;
+    const existing = host.__kiokuThemeSheet;
+    if (!css) {
+      if (existing) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== existing);
+        delete host.__kiokuThemeSheet;
+      }
+      return;
+    }
+    const sheet = existing ?? new CSSStyleSheet();
+    sheet.replaceSync(css);
+    host.__kiokuThemeSheet = sheet;
+    // keep it last so it outranks any stylesheets adopted earlier
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((entry) => entry !== sheet), sheet];
+    return;
+  }
+
   let style = document.querySelector<HTMLStyleElement>(`style#${STYLE_ID}`);
   if (!css) {
     style?.remove();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { markRoot } from '#lib/actions/mark-root.ts';
   // Local Omarchy layer: a memory as a full-screen film (DESIGN.md, Memories, The film; the owner's "Full-screen film",
   // 2026-10-16). It plays a plan (film-plan.ts): a title card, then each photo filling the screen and drifting, or
   // shown whole over its own blurred colours where a crop would take too much, videos muted for a few seconds, the
@@ -11,9 +12,9 @@
   // metres (a far bigger title, the photo's "names · place · date" caption at the foot, bigger controls, the pointer
   // hidden, a remote's OK and Back), and `onNextFilm`/`onPreviousFilm` chain it: its end, ↓ and ↑ hand on to the film
   // after or before, the picture and the music fading to black first, where a lone film offers what to do next.
-  import type { MemoryTrack } from '$lib/utils/curator';
+  import type { MemoryTrack } from '#lib/utils/curator.ts';
   import { AssetTypeEnum, type AssetResponseDto, type MemoryResponseDto } from '@immich/sdk';
-  import { Icon, isModalOpen } from '@immich/ui';
+  import { Icon, LoadingSpinner, modalManager } from '@immich/ui';
   import {
     mdiChevronLeft,
     mdiChevronRight,
@@ -24,6 +25,8 @@
     mdiPlay,
     mdiReplay,
     mdiSkipNext,
+    mdiSubtitles,
+    mdiSubtitlesOutline,
     mdiVolumeHigh,
     mdiVolumeOff,
   } from '@mdi/js';
@@ -34,25 +37,12 @@
   import { thumbhashBackdrop } from './film-backdrop';
   import { BREATH_FADE_MS, HAND_ON_MS, handOnTiming } from './film-breath';
   import { filmKeyAction, type FilmAction, type FilmDress } from './film-keys';
-  import { FilmMusic } from './film-music.svelte';
+  import { keepLyricsWanted, lyricAt, lyricsWanted, settledLyrics, type LyricLine } from './film-lyrics';
   import type { FilmMedia } from './film-media';
+  import { FilmMusic } from './film-music.svelte';
   import {
-    FOOT_SCRIM,
-    headScrimAt,
-    imagePicture,
-    pixels,
-    ROOM_SCRIM,
-    scrimAt,
-    shotShade,
-    textBox,
-    thumbhashPicture,
-    wholeLift,
-    wordsIn,
-    type FilmWords,
-  } from './film-shade';
-  import {
-    buildFilmPlan,
     FILM_TIMING,
+    buildFilmPlan,
     filmChanges,
     filmMomentAt,
     shotFrame,
@@ -64,6 +54,20 @@
     type FilmShot,
     type FilmStoryCue,
   } from './film-plan';
+  import {
+    FOOT_SCRIM,
+    ROOM_SCRIM,
+    headScrimAt,
+    imagePicture,
+    pixels,
+    scrimAt,
+    shotShade,
+    textBox,
+    thumbhashPicture,
+    wholeLift,
+    wordsIn,
+    type FilmWords,
+  } from './film-shade';
 
   interface Props {
     media: FilmMedia;
@@ -72,7 +76,7 @@
     /** a memory, or any run of photos with an id of its own (Room's albums and years) */
     memory: Pick<MemoryResponseDto, 'id' | 'assets'>;
     /** the photo the address names: the film starts there (on the first photo, with its title card) and goes there
-     * when the address moves on (back from the photo viewer, a photo taken out of the memory) */
+    when the address moves on (back from the photo viewer, a photo taken out of the memory) */
     assetId: string;
     /** on screen: false while All photos or the photo viewer is up, when the film pauses and waits */
     active: boolean;
@@ -93,8 +97,8 @@
     /** where the photo on screen was taken ("Siem Reap, Cambodia"), when it is known */
     place?: string;
     /** how the top bar dates the photo on screen: its day ("October 16, 2025"), or only its month and year ("October
-     * 2025") where the day is not to be said (the family page of "From the beginning": month and year only, never the
-     * day) */
+    2025") where the day is not to be said (the family page of "From the beginning": month and year only, never the
+    day) */
     dates?: 'day' | 'month';
     /** a photo's time on screen, in seconds (the Memories duration preference) */
     photoSeconds?: number;
@@ -110,10 +114,10 @@
     /** the photo on screen in words, "names · place · date": the room dress's caption at the foot */
     caption?: string;
     /** the story's sentence on screen (none under the title card or at the end), for a caption that must not say it
-     * again (Room's) */
+    again (Room's) */
     storyLine?: string;
     /** paused by a person (or by the tab being hidden), not before the film starts or once it has ended: Room keeps
-     * the screen awake while this is false */
+    the screen awake while this is false */
     paused?: boolean;
     onClose: () => void;
     /** All photos (the memory's grid); without it the film has no way there */
@@ -165,6 +169,10 @@
   const WAIT_MS = 1200;
   /** the film waits this long at most for a photo to decode, then shows it as it is */
   const READY_MS = 6000;
+  // photos brought ahead of the two in the page: on a slow link each can take seconds
+  const WARM_AHEAD = 3;
+  // a wait this short needs no word
+  const LOADING_SHOWN_MS = 500;
 
   let film: HTMLElement | undefined = $state();
   // what the shade and the lift are measured from: the words' rulers, the top bar's scrim and words
@@ -178,11 +186,11 @@
   let frameHeight = $state(0);
   const aspect = $derived(frameWidth > 0 && frameHeight > 0 ? frameWidth / frameHeight : 0);
   /** The transport stands beside the words where the frame holds them side by side, else it has a row of its own under
-   * them; either way it never takes their width or moves them. Room's sizes follow the screen's shorter side, so a
-   * frame 17:10 and wider (a 16:9 TV, the AORUS) holds its words' measure and its transport side by side, and a
-   * narrower one (a 16:10 laptop, a tablet) does not; the film's transport keeps one size, so it needs 1152px, on a
-   * frame wider than 13:10 (a portrait screen gives the words its whole width). Decided by the frame alone, so it
-   * never changes while the film plays in one window. */
+  them; either way it never takes their width or moves them. Room's sizes follow the screen's shorter side, so a
+  frame 17:10 and wider (a 16:9 TV, the AORUS) holds its words' measure and its transport side by side, and a
+  narrower one (a 16:10 laptop, a tablet) does not; the film's transport keeps one size, so it needs 1152px, on a
+  frame wider than 13:10 (a portrait screen gives the words its whole width). Decided by the frame alone, so it
+  never changes while the film plays in one window. */
   const footBeside = $derived(
     frameWidth >= 768 && (dress === 'room' ? aspect >= 1.7 : frameWidth >= 1152 && aspect >= 1.3),
   );
@@ -198,11 +206,13 @@
   let storyIndex = $state(-1);
   let controlsShown = $state(false);
   let waited = $state(false);
+  // the film is waiting for a photo that has not come
+  let photoLate = $state(false);
   let storyText = $derived(plan && storyIndex >= 0 ? storyOf(plan)[storyIndex]?.text : undefined);
 
   /** a photo as it lies under the words (film-shade.ts): the black under the words at the foot and under the top bar,
-   * as opacities, how far up and down from the frame's edge each is held (px), and how far a photo shown whole is
-   * raised (a share of the frame's height) */
+  as opacities, how far up and down from the frame's edge each is held (px), and how far a photo shown whole is
+  raised (a share of the frame's height) */
   type Look = { shade: number; reach: number; headShade: number; headReach: number; lift: number };
   const NO_LOOK: Look = { shade: 0, reach: 0, headShade: 0, headReach: 0, lift: 0 };
   type Layer = { shot: FilmShot | null; key: string; z: number } & Look;
@@ -241,6 +251,8 @@
 
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let slowTimer: ReturnType<typeof setTimeout> | undefined;
+  const decodeTimers: ReturnType<typeof setTimeout>[] = [];
   // a film in a chain, fading to black before the next one takes over: 'cut' when a person moved on, 'breath' when the
   // film ended by itself (film-breath.ts), which fades more slowly and holds the black a moment
   let leaving = $state<'cut' | 'breath' | false>(false);
@@ -259,6 +271,28 @@
   let music = $state<FilmMusic | undefined>();
   const song = $derived(music?.available ? music.track : undefined);
   const soundBlocked = $derived(!!music?.available && music.blocked);
+  // the song's words: its own (a family page's day), or asked for once a song is on
+  let lyricsAsked = $state<Record<string, LyricLine[]>>({});
+  let lyricsOn = $state(lyricsWanted());
+  const lyricLines = $derived(settledLyrics(song ? (song.lyrics ?? lyricsAsked[song.id] ?? []) : []));
+  const sung = $derived(
+    lyricsOn && !ended && !titleShown && music?.playing && !music.muted ? lyricAt(lyricLines, music.time) : '',
+  );
+  $effect(() => {
+    const id = song?.id;
+    if (id && !song?.lyrics && media.lyrics) {
+      untrack(() => {
+        if (lyricsAsked[id] === undefined) {
+          lyricsAsked[id] = [];
+          void media.lyrics?.(id).then((lines) => (lyricsAsked[id] = lines));
+        }
+      });
+    }
+  });
+  const toggleLyrics = () => {
+    lyricsOn = !lyricsOn;
+    keepLyricsWanted(lyricsOn);
+  };
 
   const assetsById = $derived(new Map(memory.assets.map((asset) => [asset.id, asset])));
   const filmAssets = $derived<FilmAsset[]>(
@@ -271,11 +305,13 @@
     })),
   );
   const sentences = $derived(splitSentences(story, language));
-  const total = $derived(plan?.shots.filter((shot) => shot.index >= 0).length ?? memory.assets.length);
+  const total = $derived(
+    plan ? new Set(plan.shots.filter((shot) => shot.index >= 0).map((shot) => shot.index)).size : memory.assets.length,
+  );
 
   const shot = $derived(plan?.shots[shotIndex]);
   /** where the film is, for "3/20": a cover opening on its own is the film's start */
-  const position = $derived(shot ? (shot.opening && shot.index !== 0 ? 0 : Math.max(0, shot.index)) : 0);
+  const position = $derived(!shot || (shot.opening && shot.index !== 0) ? 0 : Math.max(0, shot.index));
   const shownAsset = $derived<AssetResponseDto | undefined>(shot ? assetsById.get(shot.assetId) : undefined);
   const shownDate = $derived(
     shownAsset
@@ -304,13 +340,14 @@
       tracks: music?.available ? [...music.tracks.slice(music.index), ...music.tracks.slice(0, music.index)] : [],
       bpm: beatBpm,
       musicFrom,
+      loop: true,
       photoSeconds: frozen?.photoSeconds ?? photoSeconds,
       reducedMotion,
     });
 
   /** The film as "Save as video" hands it to Curator, replanned for the chosen frame: the shots planned
-   * for that frame from what this film was planned from (its cover and faces, its photos' time), the songs from the
-   * one playing, from the film's start, and the cuts on that song's beat. Nothing until the film has begun. */
+  for that frame from what this film was planned from (its cover and faces, its photos' time), the songs from the
+  one playing, from the film's start, and the cuts on that song's beat. Nothing until the film has begun. */
   export const videoPlan = (exportAspect = 16 / 9): { plan: FilmPlan; trackId?: string } | undefined => {
     if (!plan) {
       return undefined;
@@ -372,7 +409,7 @@
     wordsIn(element, rect, { left: 0, top: 0, width: frameWidth, height: frameHeight }, scrim);
 
   /** the words at the foot over a shot (the title card's, the story's, across the room the caption) and how far up
-   * from the frame's foot they come (px) */
+  from the frame's foot they come (px) */
   const footWords = (target: FilmShot) => {
     const words: FilmWords[] = [];
     let reach = 0;
@@ -494,10 +531,27 @@
 
   const mediaOf = (slot: number) => layerEls[slot]?.querySelector<HTMLImageElement | HTMLVideoElement>('.film-media');
 
-  const withTimeout = (promise: Promise<unknown>, ms: number) =>
-    Promise.race([promise, new Promise((resolve) => setTimeout(resolve, ms))])
+  const withTimeout = (promise: Promise<unknown>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      promise,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+        decodeTimers.push(timer);
+      }),
+    ])
       .then(() => undefined)
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          const index = decodeTimers.indexOf(timer);
+          if (index !== -1) {
+            decodeTimers.splice(index, 1);
+          }
+        }
+      });
+  };
 
   const videoReady = (video: HTMLVideoElement) =>
     video.readyState >= 2
@@ -558,7 +612,9 @@
     const upcoming = plan.shots.at(next);
     if (upcoming) {
       void prepare(1 - front, upcoming, next);
-      warm(next + 1);
+      for (let ahead = 1; ahead <= WARM_AHEAD; ahead++) {
+        warm(next + ahead);
+      }
     }
   };
 
@@ -629,10 +685,21 @@
       clockStop();
       clearTimeout(wakeTimer);
     }
+    clearTimeout(slowTimer);
+    slowTimer = setTimeout(() => {
+      if (token === turn && !destroyed) {
+        photoLate = true;
+      }
+    }, LOADING_SHOWN_MS);
     await ready;
+    if (token === turn) {
+      clearTimeout(slowTimer);
+      slowTimer = undefined;
+    }
     if (token !== turn || destroyed) {
       return;
     }
+    photoLate = false;
     show(slot, next, fadeSeconds);
     if (playing && !clockRunning) {
       clockRun();
@@ -644,7 +711,8 @@
 
   const schedule = () => {
     clearTimeout(wakeTimer);
-    if (!plan || !clockRunning) {
+    wakeTimer = undefined;
+    if (!plan || !clockRunning || destroyed) {
       return;
     }
     const now = clockTime();
@@ -655,9 +723,9 @@
   };
 
   /** The film as it stands at its clock's time. Woken by the clock for the change at `due`, it stands at that change
-   * at least: a timer may fire a moment early (its delay goes in whole milliseconds, and a busy event loop's own clock
-   * lags), and a change read as still to come would be skipped by the next schedule, which looks past the few
-   * milliseconds ahead; a story's sentence was lost so, never shown, under load. */
+  at least: a timer may fire a moment early (its delay goes in whole milliseconds, and a busy event loop's own clock
+  lags), and a change read as still to come would be skipped by the next schedule, which looks past the few
+  milliseconds ahead; a story's sentence was lost so, never shown, under load. */
   const wake = (due?: number) => {
     if (!plan || destroyed) {
       return;
@@ -674,8 +742,9 @@
       finish(true);
       return;
     }
-    if (moment.shot !== shotIndex) {
-      void goTo(moment.shot, plan.shots[moment.shot].fade);
+    const nextShot = plan.shots.at(moment.shot);
+    if (moment.shot !== shotIndex && nextShot) {
+      void goTo(moment.shot, nextShot.fade);
     }
     schedule();
   };
@@ -703,10 +772,10 @@
   };
 
   /** A film in a chain hands on: the picture and the music fade to black, then the next film (or the one before)
-   * takes over. Local Omarchy layer: a film that ended by itself breathes first (film-breath.ts), a slower fade and a
-   * moment of black; a person moving on is answered as fast as before. */
+  takes over. Local Omarchy layer: a film that ended by itself breathes first (film-breath.ts), a slower fade and a
+  moment of black; a person moving on is answered as fast as before. */
   const handOn = (to: (() => void) | undefined, byItself = false) => {
-    if (!to || leaving) {
+    if (!to || leaving || destroyed) {
       return;
     }
     const timing = handOnTiming(byItself, reducedMotion);
@@ -759,7 +828,7 @@
   };
 
   const resume = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     if (ended) {
@@ -776,8 +845,8 @@
     poke();
   };
 
-  const seek = (index: number, fadeSeconds = QUICK_FADE) => {
-    if (!plan) {
+  const seek = (index: number) => {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     const target = Math.min(Math.max(0, index), plan.shots.length - 1);
@@ -792,12 +861,12 @@
         void music?.play();
       }
     }
-    void goTo(target, fadeSeconds);
+    void goTo(target, QUICK_FADE);
     schedule();
   };
 
   const next = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     if (ended) {
@@ -811,7 +880,7 @@
   };
 
   const previous = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     if (ended) {
@@ -822,7 +891,7 @@
   };
 
   const replay = () => {
-    if (!plan) {
+    if (!plan || plan.shots.length === 0) {
       return;
     }
     ended = false;
@@ -918,7 +987,14 @@
 
   const hideLater = () => {
     clearTimeout(idleTimer);
+    idleTimer = undefined;
+    if (destroyed) {
+      return;
+    }
     idleTimer = setTimeout(() => {
+      if (destroyed) {
+        return;
+      }
       if (!playing || ended || overControls || menuOpen() || focusedByKeys()) {
         hideLater();
         return;
@@ -947,7 +1023,7 @@
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!active || isModalOpen()) {
+    if (!active || modalManager.isOpen()) {
       return;
     }
     const action = filmKeyAction(event, dress);
@@ -1015,7 +1091,14 @@
 
   const restPointer = () => {
     clearTimeout(pointerTimer);
+    pointerTimer = undefined;
+    if (destroyed) {
+      return;
+    }
     pointerTimer = setTimeout(() => {
+      if (destroyed) {
+        return;
+      }
       if (overControls) {
         restPointer();
         return;
@@ -1051,6 +1134,10 @@
     beatBpm = music?.available ? (music.track?.bpm ?? null) : null;
     frozen = { cover, focus, photoSeconds };
     plan = makePlan(aspect);
+    if (plan.shots.length === 0) {
+      finish();
+      return;
+    }
     const index = startIndex();
     clockSet(plan.shots[index]?.start ?? 0);
     const moment = filmMomentAt(plan, clockTime());
@@ -1069,15 +1156,30 @@
   };
 
   onMount(() => {
-    const timer = setTimeout(() => (waited = true), WAIT_MS);
+    const timer = setTimeout(() => {
+      if (!destroyed) {
+        waited = true;
+      }
+    }, WAIT_MS);
     return () => {
       destroyed = true;
       clearTimeout(timer);
       clearTimeout(wakeTimer);
+      wakeTimer = undefined;
       clearTimeout(idleTimer);
+      idleTimer = undefined;
       clearTimeout(reshapeTimer);
+      reshapeTimer = undefined;
       clearTimeout(handOnTimer);
+      handOnTimer = undefined;
       clearTimeout(pointerTimer);
+      pointerTimer = undefined;
+      clearTimeout(slowTimer);
+      slowTimer = undefined;
+      for (const decodeTimer of decodeTimers) {
+        clearTimeout(decodeTimer);
+      }
+      decodeTimers.length = 0;
       stopLayer(0);
       stopLayer(1);
       music?.destroy();
@@ -1092,6 +1194,7 @@
         return;
       }
       music = new FilmMusic(list, media.music);
+      music.prepare();
       if (began && plan) {
         musicFrom = clockTime();
         plan = makePlan(plan.aspect);
@@ -1134,7 +1237,8 @@
     const now = aspect;
     untrack(() => {
       clearTimeout(reshapeTimer);
-      if (!plan || now <= 0 || Math.abs(now - plan.aspect) < 0.01) {
+      reshapeTimer = undefined;
+      if (!plan || destroyed || now <= 0 || Math.abs(now - plan.aspect) < 0.01) {
         return;
       }
       reshapeTimer = setTimeout(() => {
@@ -1163,6 +1267,18 @@
       plannedKey = key;
       const onScreen = current;
       plan = makePlan(plan.aspect);
+      if (plan.shots.length === 0) {
+        turn++;
+        shotIndex = 0;
+        current = undefined;
+        photoLate = false;
+        stopLayer(0);
+        stopLayer(1);
+        layers[0] = { shot: null, key: '', z: layers[0].z, ...NO_LOOK };
+        layers[1] = { shot: null, key: '', z: layers[1].z, ...NO_LOOK };
+        finish();
+        return;
+      }
       const index = onScreen ? shotOfAsset(plan, onScreen) : -1;
       seek(index === -1 ? Math.min(shotIndex, plan.shots.length - 1) : index);
     });
@@ -1239,7 +1355,7 @@
 
   // the story's sentence as it stands on screen: Room's caption under it leaves out what it says
   $effect(() => {
-    const line = !ended && !titleShown ? storyText : undefined;
+    const line = ended || titleShown ? undefined : storyText;
     if (untrack(() => storyLine) !== line) {
       storyLine = line;
     }
@@ -1261,6 +1377,7 @@
   class="film"
   bind:this={film}
   hidden={!active}
+  use:markRoot={active ? 'ws-film' : undefined}
   aria-label={title}
   data-testid="memory-film"
   data-shot={shotIndex}
@@ -1275,6 +1392,11 @@
   data-pointer={pointerSeen || undefined}
   data-leaving={leaving || undefined}
 >
+  {#if photoLate || (music?.available && music.loading)}
+    <div class="film-loading" role="status" aria-label={$t('loading')} data-testid="film-loading">
+      <LoadingSpinner size="small" />
+    </div>
+  {/if}
   <div
     class="film-stage"
     onpointerdown={onPointerDown}
@@ -1292,10 +1414,10 @@
         data-lift={layer.lift || undefined}
       >
         {#if layer.shot && plan}
-          {@const frame = shotFrame(layer.shot, plan.aspect)}
+          {const frame = $derived(shotFrame(layer.shot, plan.aspect))}
           {#key layer.key}
             {#if !frame.fill}
-              {@const backdrop = backdropOf(layer.shot.assetId)}
+              {const backdrop = $derived(backdropOf(layer.shot.assetId))}
               {#if backdrop}
                 <img class="film-backdrop" src={backdrop} alt="" aria-hidden="true" draggable="false" />
               {/if}
@@ -1388,6 +1510,11 @@
     {/if}
   </header>
 
+  {#if sung}
+    {#key sung}
+      <p class="film-lyric" aria-hidden="true" data-testid="film-lyric">{sung}</p>
+    {/key}
+  {/if}
   <div class="film-foot" style:--film-transport="{transportWidth}px">
     <div class="film-words">
       <!-- the words' rulers, out of sight: the title card and the story's longest sentence (and across the room the
@@ -1553,6 +1680,18 @@
           >
             <Icon icon={music?.muted ? mdiVolumeOff : mdiVolumeHigh} size="1.375rem" aria-hidden />
           </button>
+          {#if lyricLines.length > 0}
+            <button
+              type="button"
+              class="film-button"
+              aria-label={lyricsOn ? $t('memory_film_lyrics_hide') : $t('memory_film_lyrics_show')}
+              aria-pressed={lyricsOn}
+              title={lyricsOn ? $t('memory_film_lyrics_hide') : $t('memory_film_lyrics_show')}
+              onclick={toggleLyrics}
+            >
+              <Icon icon={lyricsOn ? mdiSubtitles : mdiSubtitlesOutline} size="1.375rem" aria-hidden />
+            </button>
+          {/if}
         {/if}
         {#if onAllPhotos}
           <span class="film-rule" aria-hidden="true"></span>
@@ -2074,6 +2213,49 @@
   }
 
   /* ---- the transport: the song, the photo before, play and pause, the next, where the film is ---- */
+  /* the song's words as they are sung: over the photo, above the foot's words and controls */
+  .film-lyric {
+    position: absolute;
+    z-index: 2;
+    inset-inline: 0;
+    bottom: 24%;
+    margin: 0 auto;
+    padding-inline: var(--film-gutter);
+    max-width: 40rem;
+    color: #fff;
+    font-size: clamp(1.15rem, 2.6vw, 1.75rem);
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    text-wrap: balance;
+    text-shadow:
+      0 1px 3px rgb(0 0 0 / 0.75),
+      0 0 18px rgb(0 0 0 / 0.45);
+    pointer-events: none;
+    animation: film-lyric-in 280ms ease-out;
+  }
+  @keyframes film-lyric-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .film-lyric {
+      animation: none;
+    }
+  }
+  /* a slow link: a small mark at the top, over the photo and clear of the words and the controls */
+  .film-loading {
+    position: absolute;
+    z-index: 3;
+    inset-block-start: max(1rem, env(safe-area-inset-top));
+    inset-inline: 0;
+    display: flex;
+    justify-content: center;
+    color: #fff;
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.6));
+    pointer-events: none;
+  }
   .film-transport {
     display: grid;
     justify-items: end;
@@ -2299,8 +2481,9 @@
     }
   }
   /* what Curator makes on request waits in the bottom-left corner of the window (routes/+layout), where the film's
-     words are: while the film is up it waits at the top-left instead, under the close and the title */
-  :global(body:has(section.film:not([hidden])) .ws-curator-corner) {
+     words are: while the film is up it waits at the top-left instead, under the close and the title (the root's
+     data-ws-film, actions/mark-root: a body:has() made Chrome style the whole page on any change in it) */
+  :global(:root[data-ws-film] .ws-curator-corner) {
     top: calc(max(clamp(1rem, 0.6rem + 1.6vw, 2.5rem), env(safe-area-inset-top, 0px)) + 3.75rem);
     bottom: auto;
   }

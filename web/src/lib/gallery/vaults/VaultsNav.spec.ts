@@ -1,5 +1,3 @@
-/* eslint-disable unicorn/prefer-https -- Kioku's own page is http on this computer's own names, which this rule takes for
-   a public host */
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import VaultsNav from './VaultsNav.svelte';
@@ -14,8 +12,8 @@ const mocks = vi.hoisted(() => ({
   authManager: { authenticated: true, isSharedLink: false, user: { id: 'owner-id', isAdmin: true } },
   openMoveToVault: vi.fn(),
 }));
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mocks.authManager }));
-vi.mock('$lib/gallery/vaults/move/open', () => ({ openMoveToVault: mocks.openMoveToVault }));
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mocks.authManager }));
+vi.mock('#lib/gallery/vaults/move/open.ts', () => ({ openMoveToVault: mocks.openMoveToVault }));
 
 let agent: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {

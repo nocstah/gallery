@@ -1,27 +1,27 @@
+import { reactivePageMock } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
+import { loadLibraryContext, resetLibraryContext } from '#lib/gallery/libraries/library-context.svelte.ts';
+import { CuratorError, chatStream, curator, type ChatEvent } from '#lib/utils/curator.ts';
+import { secondWithCurator, serving } from '#test/kioku/factories/library-context-factory.ts';
 import { render, screen, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { init, register, waitLocale } from 'svelte-i18n';
 import { goto } from '$app/navigation';
-import { loadLibraryContext, resetLibraryContext } from '$lib/gallery/libraries/library-context.svelte';
-import { chatStream, curator, CuratorError, type ChatEvent } from '$lib/utils/curator';
-import { secondWithCurator, serving } from '@test-data/factories/library-context-factory';
-import { reactivePageMock } from '@test-data/mocks/reactive-page.mock.svelte';
 import ChatPage from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(() => Promise.resolve()) }));
 
 vi.mock('$app/state', async () => {
-  const { reactivePageMock } = await import('@test-data/mocks/reactive-page.mock.svelte');
+  const { reactivePageMock } = await import('#lib/gallery/__mocks__/reactive-page.mock.svelte.ts');
   return { page: reactivePageMock };
 });
 
-vi.mock('$lib/components/layouts/UserPageLayout.svelte', async () => {
-  const { default: stub } = await import('$lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
+vi.mock('#lib/components/layouts/UserPageLayout.svelte', async () => {
+  const { default: stub } = await import('#lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
   return { default: stub };
 });
 
-vi.mock('$lib/utils/curator', async (importOriginal) => {
-  const original = await importOriginal<typeof import('$lib/utils/curator')>();
+vi.mock('#lib/utils/curator.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('#lib/utils/curator.ts')>();
   return {
     ...original,
     chatStream: vi.fn(),
@@ -54,7 +54,7 @@ const renderPage = () => render(ChatPage, { data: { meta: { title: 'Chat' } } as
 const thread = () => within(document.querySelector<HTMLElement>('.chat-turns')!);
 
 beforeAll(async () => {
-  register('en-US', () => import('$i18n/en.json'));
+  register('en-US', () => import('#i18n/en.json'));
   await init({ fallbackLocale: 'en-US', initialLocale: 'en-US' });
   await waitLocale('en-US');
 });
@@ -80,7 +80,7 @@ describe('the chat page', () => {
       expect.any(Function),
       expect.any(AbortSignal),
     );
-    expect(goto).toHaveBeenCalledWith('?id=c1', expect.objectContaining({ replaceState: true }));
+    expect(goto).toHaveBeenCalledWith('?id=c1', expect.objectContaining({ replace: true }));
   });
 
   it('shows the steps, the photos they found, a proposal to accept, and the answer', async () => {
@@ -172,6 +172,100 @@ describe('the chat page', () => {
     expect(screen.getByText('Looked up events and trips')).toBeInTheDocument();
     expect(screen.getByText('3 events')).toBeInTheDocument();
     expect(screen.getByText('Norway trips')).toBeInTheDocument();
+  });
+
+  it('aborts an active stream on unmount and never calls goto after leaving the page', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let pushEvent: ((event: ChatEvent) => void) | undefined;
+    let resolveStream: ((value: 'ended' | 'aborted') => void) | undefined;
+    vi.mocked(chatStream).mockImplementationOnce((_chatId, _message, onEvent, signal) => {
+      pushEvent = onEvent;
+      capturedSignal = signal;
+      return new Promise((resolve) => {
+        resolveStream = resolve;
+      });
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = renderPage();
+    await user.type(screen.getByRole('textbox'), 'Show me sunsets{Enter}');
+    expect(capturedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    // late events arriving after unmount must never navigate away on another route
+    pushEvent?.({ type: 'chat', data: { id: 'c-late' } });
+    resolveStream?.('aborted');
+    await Promise.resolve();
+    expect(goto).not.toHaveBeenCalled();
+  });
+
+  it('aborts an in-flight stream and loads the chosen chat when switching conversations mid-stream', async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveStream: ((value: 'ended' | 'aborted') => void) | undefined;
+    vi.mocked(curator.chats).mockResolvedValue([
+      { id: 'c-other', title: 'Other chat', updated_at: '2026-10-12T08:00:00Z' },
+    ]);
+    vi.mocked(curator.chat).mockResolvedValue({
+      id: 'c-other',
+      title: 'Other chat',
+      updated_at: '2026-10-12T08:00:00Z',
+      turns: [
+        { role: 'user', text: 'Previous question' },
+        { role: 'assistant', text: 'Loaded other chat.', steps: [], photos: [], proposals: [], jobs: [] },
+      ],
+    });
+    vi.mocked(chatStream).mockImplementationOnce((_chatId, _message, _onEvent, signal) => {
+      capturedSignal = signal;
+      return new Promise((resolve) => {
+        resolveStream = resolve;
+      });
+    });
+    vi.mocked(goto).mockImplementation((url) => {
+      reactivePageMock.reset(new URL(String(url), 'https://gallery.test/chat').href);
+      return Promise.resolve();
+    });
+
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Earlier chats' })).toBeInTheDocument());
+
+    await user.type(screen.getByRole('textbox'), 'Still streaming{Enter}');
+    expect(capturedSignal?.aborted).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Earlier chats' }));
+    await user.click(await screen.findByText('Other chat'));
+
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(await screen.findByText('Loaded other chat.')).toBeInTheDocument();
+    expect(curator.chat).toHaveBeenCalledWith('c-other');
+
+    resolveStream?.('aborted');
+    await Promise.resolve();
+    expect(screen.getByText('Loaded other chat.')).toBeInTheDocument();
+  });
+
+  it('handles non-sequential step indices without sparse-array crashes', async () => {
+    answering(
+      { type: 'chat', data: { id: 'c2' } },
+      { type: 'step', data: { index: 3, tool: 'search_photos', args: { visual: 'mountains' } } },
+      { type: 'photos', data: { step: 3, total: 2, ids: ids.slice(0, 2), ranked: false } },
+      { type: 'step_done', data: { index: 3, outcome: { found: 2 } } },
+      { type: 'step', data: { index: 1, tool: 'list_events', args: { words: 'Alps' } } },
+      { type: 'step_done', data: { index: 1, outcome: { total: 1, events: 1 } } },
+      { type: 'text', data: { delta: 'Done.' } },
+      { type: 'done', data: { id: 'c2' } },
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(screen.getByRole('textbox'), 'Mountains{Enter}');
+    expect(screen.getByText('Searched the photos')).toBeInTheDocument();
+    expect(screen.getByText('2 found')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /^Photo \d+$/ })).toHaveLength(2);
+    expect(screen.getByText('Looked up events and trips')).toBeInTheDocument();
+    expect(thread().getByText('Done.')).toBeInTheDocument();
   });
 });
 

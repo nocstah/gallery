@@ -1,18 +1,23 @@
-import type { SharedSpaceMemberResponseDto, SharedSpaceResponseDto } from '@immich/sdk';
-import { AssetTypeEnum, AssetVisibility, SharedSpaceRole } from '@immich/sdk';
+import TestWrapper from '#lib/components/TestWrapper.svelte';
+import type { FilterState } from '#lib/components/filter-panel/filter-panel.ts';
+import { reactivePageMock as mockPage } from '#lib/gallery/__mocks__/reactive-page.mock.svelte.ts';
+import { sdkMock } from '#lib/gallery/__mocks__/sdk.mock.ts';
+import { spaceUiManager } from '#lib/managers/space-ui-manager.svelte.ts';
+import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+import { lang } from '#lib/stores/preferences.store.ts';
+import { buildSpaceTimelineOptions } from '#lib/utils/space-filter-options.ts';
+import { storeTypedSearchNames } from '#lib/utils/typed-search/typed-search-name-cache.ts';
+import {
+  AssetTypeEnum,
+  AssetVisibility,
+  SharedSpaceRole,
+  type SharedSpaceMemberResponseDto,
+  type SharedSpaceResponseDto,
+} from '@immich/sdk';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick, type Component } from 'svelte';
 import { SvelteURL } from 'svelte/reactivity';
-import { sdkMock } from '$lib/__mocks__/sdk.mock';
-import TestWrapper from '$lib/components/TestWrapper.svelte';
-import type { FilterState } from '$lib/components/filter-panel/filter-panel';
-import { spaceUiManager } from '$lib/managers/space-ui-manager.svelte';
-import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-import { lang } from '$lib/stores/preferences.store';
-import { buildSpaceTimelineOptions } from '$lib/utils/space-filter-options';
-import { storeTypedSearchNames } from '$lib/utils/typed-search/typed-search-name-cache';
-import { reactivePageMock as mockPage } from '@test-data/mocks/reactive-page.mock.svelte';
 import SpacesPage from './+page.svelte';
 
 const OVER_SPACE_ASSET_LIMIT = 50_001;
@@ -57,7 +62,7 @@ vi.mock('$app/navigation', () => ({ goto: gotoMock, invalidateAll: invalidateAll
 // after render (back/forward, or the `?at=` write from closing the asset viewer) would assert
 // against a page that never re-hydrated, and would pass whether or not the bug is present.
 vi.mock('$app/state', async () => {
-  const { reactivePageMock } = await import('@test-data/mocks/reactive-page.mock.svelte');
+  const { reactivePageMock } = await import('#lib/gallery/__mocks__/reactive-page.mock.svelte.ts');
   return { page: reactivePageMock };
 });
 
@@ -78,82 +83,82 @@ vi.mock('@immich/ui', async (importOriginal) => {
   };
 });
 
-vi.mock('$lib/components/layouts/UserPageLayout.svelte', async () => {
-  const { default: MockComponent } = await import('$lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
+vi.mock('#lib/components/layouts/UserPageLayout.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/components/spaces/mock-user-page-layout.test-wrapper.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/OnEvents.svelte', async () => {
-  const { default: MockComponent } = await import('@test-data/mocks/noop-component.svelte');
+vi.mock('#lib/components/OnEvents.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/filter-panel/filter-panel.svelte', async () => {
-  const { default: MockComponent } = await import('@test-data/mocks/bindable-filter-panel.stub.svelte');
+vi.mock('#lib/components/filter-panel/filter-panel.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/gallery/__mocks__/bindable-filter-panel.stub.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/filter-panel/active-filters-bar.svelte', async () => {
-  const { default: MockComponent } = await import('@test-data/mocks/active-filters-bar-actions.stub.svelte');
+vi.mock('#lib/components/filter-panel/active-filters-bar.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/gallery/__mocks__/active-filters-bar-actions.stub.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/filter-panel/search-sort-dropdown.svelte', async () => {
-  const { default: MockComponent } = await import('@test-data/mocks/noop-component.svelte');
+vi.mock('#lib/components/filter-panel/search-sort-dropdown.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/gallery/__mocks__/noop-component.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/filter-panel/sort-toggle.svelte', async () => {
-  const { default: MockComponent } = await import('@test-data/mocks/sort-toggle.stub.svelte');
+vi.mock('#lib/components/filter-panel/sort-toggle.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/gallery/__mocks__/sort-toggle.stub.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/search/smart-search-results.svelte', async () => {
-  const { default: MockComponent } = await import('@test-data/mocks/smart-search-results.stub.svelte');
+vi.mock('#lib/components/search/smart-search-results.svelte', async () => {
+  const { default: MockComponent } = await import('#lib/gallery/__mocks__/smart-search-results.stub.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/shared-components/ControlAppBar.svelte', async () => {
+vi.mock('#lib/components/shared-components/ControlAppBar.svelte', async () => {
   const { default: MockComponent } = await import('./mock-control-app-bar.test-wrapper.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/shared-components/context-menu/ButtonContextMenu.svelte', async () => {
+vi.mock('#lib/components/shared-components/context-menu/ButtonContextMenu.svelte', async () => {
   const { default: MockComponent } = await import('./mock-button-context-menu.test-wrapper.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/components/timeline/Timeline.svelte', async () => {
+vi.mock('#lib/components/timeline/Timeline.svelte', async () => {
   const { default: MockComponent } = await import('./mock-timeline.test-wrapper.svelte');
   return { default: MockComponent };
 });
 
-vi.mock('$lib/managers/asset-multi-select-manager.svelte', () => ({
+vi.mock('#lib/managers/asset-multi-select-manager.svelte.ts', () => ({
   assetMultiSelectManager: mockAssetMultiSelectManager,
 }));
 
-vi.mock('$lib/managers/auth-manager.svelte', () => ({ authManager: mockAuthManager }));
-vi.mock('$lib/managers/command-context-manager.svelte', () => ({
+vi.mock('#lib/managers/auth-manager.svelte.ts', () => ({ authManager: mockAuthManager }));
+vi.mock('#lib/managers/command-context-manager.svelte.ts', () => ({
   registerSelectionContext: mockRegisterSelectionContext,
   registerSpaceContext: mockRegisterSpaceContext,
 }));
-vi.mock('$lib/managers/event-manager.svelte', () => ({ eventManager: mockEventManager }));
-vi.mock('$lib/managers/global-search-manager.svelte', () => ({
+vi.mock('#lib/managers/event-manager.svelte.ts', () => ({ eventManager: mockEventManager }));
+vi.mock('#lib/managers/global-search-manager.svelte.ts', () => ({
   globalSearchManager: {
     registerSearchablePageFilters: mockRegisterSearchablePageFilters,
     open: mockOpenSearchPalette,
   },
 }));
 
-vi.mock('$lib/utils/space-filter-options', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('$lib/utils/space-filter-options')>();
+vi.mock('#lib/utils/space-filter-options.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#lib/utils/space-filter-options.ts')>();
   return {
     ...actual,
     buildSpaceTimelineOptions: vi.fn(actual.buildSpaceTimelineOptions),
   };
 });
 
-function makeSpace(overrides: Partial<SharedSpaceResponseDto> = {}): SharedSpaceResponseDto {
+function makeSpace(): SharedSpaceResponseDto {
   return {
     id: 'space-1',
     name: 'Test Space',
@@ -172,7 +177,6 @@ function makeSpace(overrides: Partial<SharedSpaceResponseDto> = {}): SharedSpace
     thumbnailAssetId: null,
     thumbnailCropY: null,
     newAssetCount: 0,
-    ...overrides,
   } as SharedSpaceResponseDto;
 }
 
@@ -387,9 +391,8 @@ describe('Spaces page search URL state', () => {
     await fireEvent.click(await screen.findByTestId('active-filters-remove-person'));
 
     expect(gotoMock).toHaveBeenCalledWith('/spaces/space-1/photos?q=beach&city=Berlin', {
-      replaceState: true,
-      keepFocus: true,
-      noScroll: true,
+      replace: true,
+      reset: false,
     });
   });
 
@@ -400,9 +403,8 @@ describe('Spaces page search URL state', () => {
     await fireEvent.click(screen.getByTestId('filter-panel-clear-location'));
 
     expect(gotoMock).toHaveBeenCalledWith('/spaces/space-1/photos', {
-      replaceState: true,
-      keepFocus: true,
-      noScroll: true,
+      replace: true,
+      reset: false,
     });
   });
 
@@ -411,7 +413,7 @@ describe('Spaces page search URL state', () => {
 
     expect(screen.getByTestId('filter-panel-stub')).toHaveAttribute(
       'data-sections',
-      'timeline,people,location,camera,tags,rating,media,favorites,albums,text',
+      'timeline,people,location,camera,tags,rating,media,favorites,albums,aspect,text',
     );
   });
 
@@ -936,9 +938,8 @@ describe('Spaces page search URL state', () => {
     });
     // D2 — the year rides along in the URL now, rather than in a carry-over slot beside it.
     expect(gotoMock).toHaveBeenLastCalledWith('/spaces/space-1/photos?country=Germany&year=2015', {
-      replaceState: true,
-      keepFocus: true,
-      noScroll: true,
+      replace: true,
+      reset: false,
     });
   });
 
@@ -964,10 +965,11 @@ describe('Spaces page search URL state', () => {
       expect.objectContaining({
         dateAfter: '2024-01-01',
         dateBefore: '2024-12-31',
-        selectedYear: undefined,
-        selectedMonth: undefined,
       }),
     );
+    const lastSpaceFilters = vi.mocked(buildSpaceTimelineOptions).mock.lastCall?.[1];
+    expect(lastSpaceFilters?.selectedYear).toBeUndefined();
+    expect(lastSpaceFilters?.selectedMonth).toBeUndefined();
   });
 
   it('clearing an explicit space temporal chip keeps the current grouping and clears the anchor', async () => {
@@ -1332,6 +1334,50 @@ describe('Spaces page search URL state', () => {
       await waitFor(() => expect(gotoMock).toHaveBeenCalled());
       const [target] = gotoMock.mock.calls.at(-1) as [string];
       expect(target).not.toContain('albumId');
+    });
+  });
+
+  describe('H14/H17: reactive space/members updates and route teardown', () => {
+    it('reactively updates space and members when data refreshes on the same space and survives route teardown', async () => {
+      const initialSpace = makeSpace();
+      const { rerender } = renderPage({
+        space: initialSpace,
+        members: [makeMember({ userId: 'user-1', name: 'Owner', role: SharedSpaceRole.Viewer })],
+      });
+
+      const [getSpace, getMembers] = mockRegisterSpaceContext.mock.calls.at(-1) as [
+        () => SharedSpaceResponseDto,
+        () => SharedSpaceMemberResponseDto[],
+      ];
+      expect(getSpace().name).toBe('Test Space');
+      expect(getMembers()[0].role).toBe(SharedSpaceRole.Viewer);
+
+      // Simulate invalidateAll() updating space metadata and promoting the member on the same space id
+      await rerender({
+        component: SpacesPage,
+        componentProps: {
+          data: {
+            space: { ...initialSpace, name: 'Renamed Space', assetCount: 9 },
+            members: [makeMember({ userId: 'user-1', name: 'Owner', role: SharedSpaceRole.Editor })],
+            meta: { title: 'Renamed Space' },
+          },
+        },
+      });
+
+      expect(getSpace().name).toBe('Renamed Space');
+      expect(getSpace().assetCount).toBe(9);
+      expect(getMembers()[0].role).toBe(SharedSpaceRole.Editor);
+
+      // Simulate SvelteKit 3 route teardown passing the next route's data (no space/members)
+      await rerender({
+        component: SpacesPage,
+        componentProps: {
+          data: { meta: { title: 'Photos' } } as never,
+        },
+      });
+
+      expect(getSpace().id).toBe('space-1');
+      expect(getMembers()[0].role).toBe(SharedSpaceRole.Editor);
     });
   });
 });

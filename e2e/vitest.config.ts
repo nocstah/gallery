@@ -11,12 +11,14 @@ if (!skipDockerSetup) {
     globalSetup.push('src/docker-compose.ts');
   }
 }
+// Gallery: start every server process with machine learning off (src/gallery-ml-default.setup.ts).
+globalSetup.push('src/gallery-ml-default.setup.ts');
 
 export default defineConfig({
   test: {
     name: 'e2e:server',
     retry: process.env.CI ? 4 : 0,
-    include: ['src/specs/server/**/*.e2e-spec.ts', 'src/ui/**/*.spec.ts'],
+    include: ['src/specs/server/**/*.e2e-spec.ts'],
     globalSetup,
     testTimeout: 15_000,
     pool: 'threads',

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import Combobox from '$lib/components/shared-components/Combobox.svelte';
-  import DateInput from '$lib/elements/DateInput.svelte';
-  import type { TimelineAsset } from '$lib/managers/timeline-manager/types';
-  import { getPreferredTimeZone, getTimezones, toIsoDate } from '$lib/modals/timezone-utils';
-  import { handleError } from '$lib/utils/handle-error';
-  import { beforeChange, datesDone } from '$lib/utils/undoable';
-  import { updateAsset } from '@immich/sdk';
+  import Combobox from '#lib/components/shared-components/Combobox.svelte';
+  import DateInput from '#lib/elements/DateInput.svelte';
+  import type { TimelineAsset } from '#lib/managers/timeline-manager/types.ts';
+  import { getPreferredTimeZone, getTimezones, toIsoDate } from '#lib/modals/timezone-utils.ts';
+  import { updateAssetMutation } from '#lib/queries/asset.query.ts';
+  import { executeMutation } from '#lib/queries/client.ts';
+  import { beforeChange, datesDone } from '#lib/utils/undoable.ts';
   import { FormModal, Label } from '@immich/ui';
   import { mdiCalendarEdit } from '@mdi/js';
   import { DateTime } from 'luxon';
@@ -34,16 +34,19 @@
 
     // Get the local date/time components from the selected string using neutral timezone
     const isoDate = toIsoDate(selectedDate, selectedOption);
-    try {
-      // Local Omarchy layer: the date as it was, so the change can be undone (utils/undoable)
-      const before = await beforeChange([asset.id]);
-      await updateAsset({ id: asset.id, updateAssetDto: { dateTimeOriginal: isoDate } });
-      datesDone([asset.id], before);
-      onClose(true);
-    } catch (error) {
-      handleError(error, $t('errors.unable_to_change_date'));
-      onClose(false);
-    }
+    // Local Omarchy layer: the date as it was, so the change can be undone (utils/undoable)
+    const before = await beforeChange([asset.id]);
+    await executeMutation(
+      () => updateAssetMutation({ error: { toast: 'errors.unable_to_change_date' } }),
+      [{ id: asset.id, updateAssetDto: { dateTimeOriginal: isoDate } }],
+      {
+        onSuccess: () => {
+          datesDone([asset.id], before);
+          onClose(true);
+        },
+        onError: () => onClose(false),
+      },
+    );
   };
 
   const updateSelectedDate = (value: string) => {
