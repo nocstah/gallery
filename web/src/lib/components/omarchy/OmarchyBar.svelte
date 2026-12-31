@@ -15,6 +15,7 @@
   import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import LibraryChip from '#lib/gallery/libraries/LibraryChip.svelte';
+  import VaultChip from '#lib/gallery/vaults/VaultChip.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { getNotificationsQuery } from '#lib/queries/notification.query.ts';
   import { Route } from '#lib/route.ts';
@@ -136,6 +137,7 @@
     </a>
     <!-- the open library, in the room the column leaves after the mark (gallery/libraries) -->
     <LibraryChip />
+    <VaultChip />
   </div>
 
   <!-- Scoped per layout/page via direct props rather than a global singleton so an incoming bar never renders

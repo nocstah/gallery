@@ -1313,7 +1313,7 @@
                       {/if}
 
                       <!-- who it is shared with, people and a link, as one row that opens the Share sheet -->
-                      {#if album.albumUsers.length > 1 || (album.hasSharedLink && isOwned)}
+                      {#if !vaultEdition() && (album.albumUsers.length > 1 || (album.hasSharedLink && isOwned))}
                         <button
                           type="button"
                           class="ws-album-shared"

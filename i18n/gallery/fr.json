@@ -3786,6 +3786,7 @@
   "user_settings_pin_code_description": "Le code qui ouvre votre dossier verrouillé",
   "user_settings_sharing_description": "Partager toutes vos photos avec un partenaire, et voir les siennes",
   "user_settings_usage_description": "Combien de photos, vidéos et albums vous avez, et quand ils sont arrivés",
+  "vault_chip": "Coffre",
   "vault_move_accepted": "Le sélecteur de coffres-forts a reçu le déplacement : choisissez-y le coffre-fort. Rien n’est retiré d’ici.",
   "vault_move_again": "Déplacer à nouveau",
   "vault_move_album": "Déplacer l’album dans un coffre-fort…",

@@ -3818,6 +3818,7 @@
   "user_settings_pin_code_description": "The code that opens your Locked Folder",
   "user_settings_sharing_description": "Share all your photos with a partner, and see theirs",
   "user_settings_usage_description": "How many photos, videos and albums you have, and when they came in",
+  "vault_chip": "Vault",
   "vault_move_accepted": "The vault chooser has the move: choose the vault there. Nothing is removed from here.",
   "vault_move_again": "Move again",
   "vault_move_album": "Move album to a vault…",

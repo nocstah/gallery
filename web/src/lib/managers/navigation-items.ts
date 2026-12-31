@@ -1,4 +1,4 @@
-import { vaultEdition } from '#lib/gallery/edition.ts';
+import { systemSettingInVaults, vaultEdition } from '#lib/gallery/edition.ts';
 import { leaveOutOfThisLibrary } from '#lib/gallery/libraries/library-gates.ts';
 import { Route } from '#lib/route.ts';
 import type { ServerFeaturesDto } from '@immich/sdk';
@@ -118,6 +118,7 @@ const SYSTEM_SETTINGS: readonly NavigationItem[] = SYSTEM_SETTINGS_SOURCE.map(([
   icon,
   route: `/admin/system-settings?isOpen=${key}`,
   adminOnly: true,
+  ...(!systemSettingInVaults(key) && { inVaults: false as const }),
 }));
 
 const ADMIN_PAGES: readonly NavigationItem[] = [

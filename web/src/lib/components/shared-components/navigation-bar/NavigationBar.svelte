@@ -9,6 +9,7 @@
   import NotificationPanel from '#lib/components/shared-components/navigation-bar/NotificationPanel.svelte';
   import SkipLink from '#lib/elements/SkipLink.svelte';
   import LibraryChip from '#lib/gallery/libraries/LibraryChip.svelte';
+  import VaultChip from '#lib/gallery/vaults/VaultChip.svelte';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import { globalSearchManager } from '#lib/managers/global-search-manager.svelte.ts';
   import { createQuery } from '#lib/queries/client.ts';
@@ -157,6 +158,7 @@
       </a>
       <!-- Local Omarchy layer: the open library, as the one bar shows it (gallery/libraries) -->
       <LibraryChip />
+      <VaultChip />
     </div>
     <div class="flex justify-between gap-4 pe-6 lg:gap-8">
       <!--

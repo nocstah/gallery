@@ -12,10 +12,10 @@ describe('local vault launcher', () => {
 
   it.each([
     ['http://localhost:2283/photos', desktop, false],
-    ['http://localhost:2299/photos', desktop, true],
+    ['http://localhost:2295/photos', desktop, true],
     ['https://photos.example.com/photos', desktop, true],
     ['https://kioku.localhost.example.com:2283/photos', desktop, true],
-    ['https://kioku.localhost:2299/photos', desktop, true],
+    ['https://kioku.localhost:2295/photos', desktop, true],
     ['http://localhost:2283/photos', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)', true],
     ['http://localhost:2283/photos', 'Mozilla/5.0 (Linux; Android 16) Mobile', true],
     ['http://localhost:2283/photos', '', true],

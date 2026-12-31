@@ -41,12 +41,17 @@ case $ACTION in
     ;;
 esac
 SRC=$(cd "$(dirname "$0")" && pwd)
+IMMICH_ROOT=${KIOKU_IMMICH:-$([[ -d "$HOME/code/kioku/immich" ]] && echo "$HOME/code/kioku/immich" || echo "$HOME/immich")}
 WORK=${GALLERY_BUILD_DIR:-$HOME/.cache/gallery-build}
-DEST=${GALLERY_WEB_DEST:-$HOME/immich/web-custom}
-PLAYER_DEST=${GALLERY_MEMORY_PLAYER_DEST:-$HOME/immich/memory-player}
-VAULT_DEST=${GALLERY_VAULT_WEB_DEST:-$HOME/immich/vault/web}
-LIBRARIES=${KIOKU_LIBRARY_TOOL:-$HOME/immich/tools/libraries/library.py}
-VERSION=${GALLERY_FORK_VERSION:-$(git -C "$SRC" describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || echo v5.9.0)}
+DEST=${GALLERY_WEB_DEST:-$IMMICH_ROOT/web-custom}
+PLAYER_DEST=${GALLERY_MEMORY_PLAYER_DEST:-$IMMICH_ROOT/memory-player}
+VAULT_DEST=${GALLERY_VAULT_WEB_DEST:-$IMMICH_ROOT/vault/web}
+LIBRARIES=${KIOKU_LIBRARY_TOOL:-$IMMICH_ROOT/tools/libraries/library.py}
+VERSION=${GALLERY_FORK_VERSION:-$(git -C "$SRC" describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)}
+if [[ -z $VERSION ]]; then
+  echo "error: could not determine Gallery release tag from git describe (set GALLERY_FORK_VERSION explicitly)" >&2
+  exit 1
+fi
 BRAND=${GALLERY_BRAND:-kioku}
 case $BRAND in
   kioku) [[ -f "$SRC/branding/kioku/brand.json" ]] || BRAND=noodle ;;

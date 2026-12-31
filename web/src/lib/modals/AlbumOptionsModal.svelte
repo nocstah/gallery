@@ -5,6 +5,7 @@
   // who the album is shared with.
   import HeaderActionButton from '#lib/components/HeaderActionButton.svelte';
   import UserAvatar from '#lib/components/shared-components/UserAvatar.svelte';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
   import { getAlbumContributionsQuery, getAlbumQuery, updateAlbumInfoMutation } from '#lib/queries/album.query.ts';
   import { createQuery, executeMutation } from '#lib/queries/client.ts';
   import { getAlbumActions } from '#lib/services/album.service.ts';
@@ -72,14 +73,16 @@
               />
             </Field>
           {/if}
-          <Field label={$t('comments_and_likes')} description={$t('let_others_respond')} disabled={readOnly}>
-            <Switch
-              bind:checked={
-                () => pendingSettings.isActivityEnabled ?? album.isActivityEnabled,
-                (isActivityEnabled) => updateAlbum({ isActivityEnabled })
-              }
-            />
-          </Field>
+          {#if !vaultEdition()}
+            <Field label={$t('comments_and_likes')} description={$t('let_others_respond')} disabled={readOnly}>
+              <Switch
+                bind:checked={
+                  () => pendingSettings.isActivityEnabled ?? album.isActivityEnabled,
+                  (isActivityEnabled) => updateAlbum({ isActivityEnabled })
+                }
+              />
+            </Field>
+          {/if}
         </div>
       </div>
 
@@ -117,7 +120,7 @@
             {/each}
           </div>
         </div>
-      {:else}
+      {:else if !vaultEdition()}
         <div class="mb-4">
           <HStack fullWidth class="mb-2 justify-between">
             <Text size="medium" fontWeight="semi-bold">{$t('sharing')}</Text>

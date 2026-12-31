@@ -3787,6 +3787,7 @@
   "user_settings_pin_code_description": "Il codice che apre la tua Cartella Privata",
   "user_settings_sharing_description": "Condividi tutte le tue foto con un compagno e vedi le sue",
   "user_settings_usage_description": "Quante foto, video e album hai e quando sono arrivati",
+  "vault_chip": "Cassaforte",
   "vault_move_accepted": "Il selettore delle casseforti ha ricevuto lo spostamento: scegli lì la cassaforte. Da qui non viene rimosso nulla.",
   "vault_move_again": "Sposta di nuovo",
   "vault_move_album": "Sposta l’album in una cassaforte…",

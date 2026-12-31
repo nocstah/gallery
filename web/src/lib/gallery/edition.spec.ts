@@ -1,5 +1,13 @@
 import type { PublicConfigDto, ServerFeaturesDto } from '@immich/sdk';
-import { leftOutOfVaults, markEdition, notInVaults, vaultEdition, vaultFeatures, vaultMapConfig } from './edition';
+import {
+  leftOutOfVaults,
+  markEdition,
+  notInVaults,
+  systemSettingInVaults,
+  vaultEdition,
+  vaultFeatures,
+  vaultMapConfig,
+} from './edition';
 
 // Local Omarchy layer: one source, two Kiokus. A build is the full edition unless local-build.sh asks for the vault
 // edition, which a vault's private Gallery serves: one person's, on this computer only, locked most of the time.
@@ -39,6 +47,7 @@ describe('Kioku edition', () => {
       '/s/slug-1',
       '/admin/users',
       '/admin/users/user-1/edit',
+      '/admin/user-management',
       '/install',
       '/map',
       '/utilities/geolocation',
@@ -109,11 +118,11 @@ describe('Kioku edition', () => {
     vi.stubEnv('VITE_KIOKU_EDITION', 'vault');
     expect(vaultEdition()).toBe(true);
     for (const [url, routeId] of [
-      ['https://vault-0123456789.localhost:2299/spaces/space-1', undefined],
-      ['https://vault-0123456789.localhost:2299/%6cocked', undefined],
-      ['https://vault-0123456789.localhost:2299/admin/%73torage-migration', undefined],
-      ['https://vault-0123456789.localhost:2299/%ZZ', undefined],
-      ['https://vault-0123456789.localhost:2299/photos', '/(user)/locked/[[photos=photos]]/[[assetId=id]]'],
+      ['https://vault-0123456789.localhost:2295/spaces/space-1', undefined],
+      ['https://vault-0123456789.localhost:2295/%6cocked', undefined],
+      ['https://vault-0123456789.localhost:2295/admin/%73torage-migration', undefined],
+      ['https://vault-0123456789.localhost:2295/%ZZ', undefined],
+      ['https://vault-0123456789.localhost:2295/photos', '/(user)/locked/[[photos=photos]]/[[assetId=id]]'],
     ] as const) {
       let thrown: unknown;
       try {
@@ -124,8 +133,17 @@ describe('Kioku edition', () => {
       expect(thrown, url).toMatchObject({ status: 307, location: '/photos' });
     }
     expect(() =>
-      notInVaults(new URL('https://vault-0123456789.localhost:2299/photos'), '/(user)/photos/[[assetId=id]]'),
+      notInVaults(new URL('https://vault-0123456789.localhost:2295/photos'), '/(user)/photos/[[assetId=id]]'),
     ).not.toThrow();
+  });
+
+  it('hides outbound and multi-user admin system settings in the vault edition', () => {
+    for (const hidden of ['external-library', 'notifications', 'user-settings', 'version-check']) {
+      expect(systemSettingInVaults(hidden), hidden).toBe(false);
+    }
+    for (const kept of ['machine-learning', 'image', 'trash', 'location', 'storage-template']) {
+      expect(systemSettingInVaults(kept), kept).toBe(true);
+    }
   });
 
   it('offers no map or email in a vault, and gives its maps an empty style that asks no tile server', () => {

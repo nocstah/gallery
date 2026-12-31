@@ -3797,6 +3797,7 @@
   "user_settings_pin_code_description": "開啟你已上鎖資料夾的密碼",
   "user_settings_sharing_description": "與親友共享你的所有照片，並查看對方的照片",
   "user_settings_usage_description": "你有多少照片、影片和相簿，以及它們何時加入",
+  "vault_chip": "保險庫",
   "vault_move_accepted": "保險庫選擇器已接收此次移動：請在其中選擇保險庫。這裡不會移除任何內容。",
   "vault_move_again": "再次移動",
   "vault_move_album": "將相簿移至保險庫…",

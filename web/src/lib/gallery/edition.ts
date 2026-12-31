@@ -41,6 +41,7 @@ const LEFT_OUT = [
   's',
   // other accounts, phones, the map, outside the encryption, the licence, the Locked Folder
   'admin/users',
+  'admin/user-management',
   'install',
   'map',
   'utilities/geolocation',
@@ -105,6 +106,11 @@ export const notInVaults = (url: URL, routeId?: string | null): void => {
     redirect(307, Route.photos());
   }
 };
+
+/** Admin system-settings sections irrelevant or outbound-only in a local single-user encrypted vault. */
+const VAULT_HIDDEN_SYSTEM_SETTINGS = new Set(['external-library', 'notifications', 'user-settings', 'version-check']);
+
+export const systemSettingInVaults = (key: string): boolean => !VAULT_HIDDEN_SYSTEM_SETTINGS.has(key);
 
 /** The server's features as a vault's Gallery offers them: no map and no email, which Gallery then hides everywhere. */
 export const vaultFeatures = (features: ServerFeaturesDto): ServerFeaturesDto =>

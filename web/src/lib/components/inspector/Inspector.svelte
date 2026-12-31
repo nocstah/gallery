@@ -9,6 +9,7 @@
   // so a pointer moving on never leaves a blank or half-changed window; pointing at nothing leaves the last photo where
   // it is. In a window wider than tall the details go beside the photo.
   import Thumbhash from '#lib/components/Thumbhash.svelte';
+  import { vaultEdition } from '#lib/gallery/edition.ts';
   import { curatorOffers } from '#lib/gallery/libraries/library-context.svelte.ts';
   import { workspaceGap } from '#lib/managers/VirtualScrollManager/VirtualScrollManager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
@@ -476,7 +477,9 @@
     }
   };
 
-  const mapUrl = $derived(latlng ? Route.map({ ...latlng, zoom: 12.5 }) : undefined);
+  const mapUrl = $derived(
+    latlng && featureFlagsManager.value.map && !vaultEdition() ? Route.map({ ...latlng, zoom: 12.5 }) : undefined,
+  );
 
   // the search palette is the main window's (the root layout binds Ctrl+K and / on every page): here those keys stop
   // before it, so the inspector never turns into a page of its own; Shift+I closes the inspector from here too

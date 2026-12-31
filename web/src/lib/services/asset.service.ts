@@ -193,6 +193,7 @@ export const getAssetBulkActions = (
   const ChangeLocation: ActionItem = {
     title: $t('change_location'),
     icon: mdiMapMarkerMultipleOutline,
+    $if: () => !vaultEdition(),
     onAction: async () => {
       const point = (await modalManager.show(GeolocationPointPickerModal, {})) as LatLng | undefined;
       if (!point) {

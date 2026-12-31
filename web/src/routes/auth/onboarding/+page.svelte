@@ -62,20 +62,25 @@
       title: $t('language'),
       icon: mdiTranslate,
     },
-    {
-      name: 'server_privacy',
-      component: OnboardingServerPrivacy,
-      role: OnboardingRole.SERVER,
-      title: $t('server_privacy'),
-      icon: mdiIncognito,
-    },
-    {
-      name: 'user_privacy',
-      component: OnboardingUserPrivacy,
-      role: OnboardingRole.USER,
-      title: $t('user_privacy'),
-      icon: mdiIncognito,
-    },
+    // Local Omarchy layer: vaults keep map, version check, Cast, external backups and phones off (gallery/edition)
+    ...(vaultEdition()
+      ? []
+      : [
+          {
+            name: 'server_privacy',
+            component: OnboardingServerPrivacy,
+            role: OnboardingRole.SERVER,
+            title: $t('server_privacy'),
+            icon: mdiIncognito,
+          },
+          {
+            name: 'user_privacy',
+            component: OnboardingUserPrivacy,
+            role: OnboardingRole.USER,
+            title: $t('user_privacy'),
+            icon: mdiIncognito,
+          },
+        ]),
     {
       name: 'storage_template',
       component: OnboardingStorageTemplate,
@@ -83,17 +88,16 @@
       title: $t('admin.storage_template_settings'),
       icon: mdiHarddisk,
     },
-    {
-      name: 'backup',
-      component: OnboardingBackup,
-      role: OnboardingRole.SERVER,
-      title: $t('admin.backup_onboarding_title'),
-      icon: mdiCloudCheckOutline,
-    },
-    // Local Omarchy layer: a vault's Gallery is on this computer only, out of a phone's reach (gallery/edition)
     ...(vaultEdition()
       ? []
       : [
+          {
+            name: 'backup',
+            component: OnboardingBackup,
+            role: OnboardingRole.SERVER,
+            title: $t('admin.backup_onboarding_title'),
+            icon: mdiCloudCheckOutline,
+          },
           {
             name: 'mobile_app',
             component: OnboardingMobileApp,

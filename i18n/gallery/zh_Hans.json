@@ -3801,6 +3801,7 @@
   "user_settings_pin_code_description": "打开你的锁定文件夹的密码",
   "user_settings_sharing_description": "与好友共享你的所有照片，并查看对方的照片",
   "user_settings_usage_description": "你有多少照片、视频和相册，以及它们何时加入",
+  "vault_chip": "保险库",
   "vault_move_accepted": "保险库选择器已接收此次移动：请在其中选择保险库。这里不会删除任何内容。",
   "vault_move_again": "再次移动",
   "vault_move_album": "将相册移至保险库…",

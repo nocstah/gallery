@@ -3784,6 +3784,7 @@
   "user_settings_pin_code_description": "Код, который открывает вашу личную папку",
   "user_settings_sharing_description": "Делитесь всеми фото с партнёром и смотрите его фото",
   "user_settings_usage_description": "Сколько у вас фото, видео и альбомов и когда они появились",
+  "vault_chip": "Сейф",
   "vault_move_accepted": "Окно выбора сейфов получило перенос: выберите в нём сейф. Отсюда ничего не удаляется.",
   "vault_move_again": "Перенести снова",
   "vault_move_album": "Перенести альбом в сейф…",

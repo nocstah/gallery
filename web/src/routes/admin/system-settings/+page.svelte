@@ -4,6 +4,7 @@
   import SettingAccordion from '#lib/components/shared-components/settings/SettingAccordion.svelte';
   import SearchBar from '#lib/elements/SearchBar.svelte';
   import { adminSettingsSearch } from '#lib/gallery/admin-settings-search.svelte.ts';
+  import { systemSettingInVaults, vaultEdition } from '#lib/gallery/edition.ts';
   import { createPreloadedQuery } from '#lib/queries/client.ts';
   import { getAdminConfigQuery } from '#lib/queries/config-admin.query.ts';
   import { getSystemConfigActions } from '#lib/services/system-config.service.ts';
@@ -232,7 +233,13 @@
 
   let searchQuery = $state('');
 
-  let filteredSettings = $derived(settings.filter((setting) => adminSettingsSearch.matches(setting, searchQuery, $t)));
+  let filteredSettings = $derived(
+    settings.filter(
+      (setting) =>
+        (!vaultEdition() || systemSettingInVaults(setting.key)) &&
+        adminSettingsSearch.matches(setting, searchQuery, $t),
+    ),
+  );
 
   const { CopyToClipboard, Upload, Download } = $derived(getSystemConfigActions($t, config));
 </script>

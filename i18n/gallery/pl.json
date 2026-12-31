@@ -3795,6 +3795,7 @@
   "user_settings_pin_code_description": "Kod, który otwiera Twój folder zablokowany",
   "user_settings_sharing_description": "Udostępniaj wszystkie swoje zdjęcia partnerowi i oglądaj jego zdjęcia",
   "user_settings_usage_description": "Ile masz zdjęć, filmów i albumów oraz kiedy się pojawiły",
+  "vault_chip": "Sejf",
   "vault_move_accepted": "Okno wyboru sejfów przejęło przenoszenie: wybierz w nim sejf. Nic nie zostaje stąd usunięte.",
   "vault_move_again": "Przenieś ponownie",
   "vault_move_album": "Przenieś album do sejfu…",

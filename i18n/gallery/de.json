@@ -3786,6 +3786,7 @@
   "user_settings_pin_code_description": "Der Code, der deinen gesperrten Ordner öffnet",
   "user_settings_sharing_description": "Alle deine Fotos mit einem Partner teilen und seine sehen",
   "user_settings_usage_description": "Wie viele Fotos, Videos und Alben du hast und wann sie dazukamen",
+  "vault_chip": "Tresor",
   "vault_move_accepted": "Die Tresorauswahl hat den Umzug übernommen: Wähle dort den Tresor. Hier wird nichts entfernt.",
   "vault_move_again": "Erneut verschieben",
   "vault_move_album": "Album in einen Tresor verschieben …",

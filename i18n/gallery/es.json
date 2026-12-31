@@ -3784,6 +3784,7 @@
   "user_settings_pin_code_description": "El código que abre tu carpeta protegida",
   "user_settings_sharing_description": "Comparte todas tus fotos con un miembro y ve las suyas",
   "user_settings_usage_description": "Cuántas fotos, vídeos y álbumes tienes y cuándo llegaron",
+  "vault_chip": "Bóveda",
   "vault_move_accepted": "El selector de bóvedas tiene el traslado: elige allí la bóveda. No se quita nada de aquí.",
   "vault_move_again": "Mover de nuevo",
   "vault_move_album": "Mover el álbum a una bóveda…",

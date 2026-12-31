@@ -215,6 +215,10 @@ describe('NAVIGATION_ITEMS schema', () => {
       new Set([
         '/admin/users',
         '/admin/library-management',
+        '/admin/system-settings?isOpen=external-library',
+        '/admin/system-settings?isOpen=notifications',
+        '/admin/system-settings?isOpen=user-settings',
+        '/admin/system-settings?isOpen=version-check',
         '/map',
         '/sharing',
         '/spaces',
