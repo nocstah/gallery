@@ -1062,6 +1062,7 @@
         <ActionMenuItem action={Actions.PinAlbum} />
         <ActionMenuItem action={Actions.MoveToFolder} />
         <ActionMenuItem action={Actions.Merge} />
+        <ActionMenuItem action={Actions.MoveToVault} />
         <ActionMenuItem action={Actions.ToggleTimeline} />
         <ActionMenuItem action={Actions.MakeBook} />
         <!-- Local Omarchy layer: A memory a day from this album, on a smart album, for Curator's owner (gallery/series) -->

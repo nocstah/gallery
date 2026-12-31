@@ -1,12 +1,14 @@
 <script lang="ts">
   // Local Omarchy layer: Move to…, for the selection: one registration line in each photo menu and selection ⋮
-  // (Photos, an album, a person's page), and one row here for each place a move can go: each other library of
-  // Kioku's, in the context's order (MoveDialog). A photo vault's row (Move to vault) joins this list, after the
-  // libraries', so each menu keeps its one line. A row shows only where a move can start: the page conditions
-  // (move-gates), and a selection with photos of the owner's own and none in the trash. On a person's page the move
-  // names that person too, so the destination can say where its face recognition put them.
+  // (Photos, an album, a person's page, the Locked Folder), and one row here for each place a move can go: each other
+  // library of Kioku's, in the context's order (MoveDialog), then a photo vault (gallery/vaults/move), so each menu
+  // keeps its one line. A library's row shows only where a move can start: the page conditions (move-gates), and a
+  // selection with photos of the owner's own and none in the trash or the Locked Folder, so the Locked Folder's menus
+  // show the vault's row alone; the vault's row gates itself (canMoveToVault). On a person's page a library move names
+  // that person too, so the destination can say where its face recognition put them.
   import MenuOption from '#lib/components/shared-components/context-menu/MenuOption.svelte';
   import type { Library } from '#lib/gallery/libraries/library-file.ts';
+  import MoveToVaultAction from '#lib/gallery/vaults/move/MoveToVaultAction.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { authManager } from '#lib/managers/auth-manager.svelte.ts';
   import type { PersonResponseDto } from '@immich/sdk';
@@ -72,3 +74,4 @@
     {/if}
   {/each}
 {/if}
+<MoveToVaultAction {menuItem} />

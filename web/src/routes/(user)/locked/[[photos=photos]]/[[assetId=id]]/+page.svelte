@@ -14,6 +14,7 @@
   import { timelineGroupingProps } from '#lib/gallery/filtered-timeline/timeline-grouping.svelte.ts';
   import LockedFolderNotice from '#lib/gallery/locked/LockedFolderNotice.svelte';
   import LockedPhotoContextMenu from '#lib/gallery/locked/LockedPhotoContextMenu.svelte';
+  import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import { assetMultiSelectManager } from '#lib/managers/asset-multi-select-manager.svelte.ts';
   import { TimelineManager } from '#lib/managers/timeline-manager/timeline-manager.svelte.ts';
   import { Route } from '#lib/route.ts';
@@ -85,6 +86,7 @@
       <DownloadAction menuItem />
       <ActionMenuItem action={Actions.ChangeDate} />
       <ActionMenuItem action={Actions.ChangeLocation} />
+      <MoveToActions menuItem />
       <DeleteAssetsAction menuItem force onAssetDelete={(assetIds) => timelineManager.removeAssets(assetIds)} />
     </ButtonContextMenu>
   </AssetSelectControlBar>

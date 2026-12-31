@@ -4,6 +4,7 @@
   import DownloadAction from '#lib/components/timeline/actions/DownloadAction.svelte';
   import SetVisibilityAction from '#lib/components/timeline/actions/SetVisibilityAction.svelte';
   import { vaultEdition } from '#lib/gallery/edition.ts';
+  import MoveToActions from '#lib/gallery/moves/MoveToActions.svelte';
   import ChangeDate from '#lib/gallery/timeline/actions/ChangeDateAction.svelte';
   import ChangeDescription from '#lib/gallery/timeline/actions/ChangeDescriptionAction.svelte';
   import ChangeLocation from '#lib/gallery/timeline/actions/ChangeLocationAction.svelte';
@@ -31,6 +32,7 @@
   {/snippet}
   {#snippet more()}
     <SetVisibilityAction menuItem unlock onVisibilitySet={onRemove} />
+    <MoveToActions menuItem />
     <DeleteAssets menuItem force onAssetDelete={onRemove} />
   {/snippet}
 </TileContextMenu>

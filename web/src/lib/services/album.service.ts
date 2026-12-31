@@ -2,6 +2,7 @@ import { albumPins } from '#lib/gallery/album-pins.svelte.ts';
 import { addAssetsToAlbums } from '#lib/gallery/album/album-add.ts';
 import { vaultEdition } from '#lib/gallery/edition.ts';
 import { albumSeriesAction } from '#lib/gallery/series/series-album.svelte.ts';
+import { getMoveAlbumToVaultAction } from '#lib/gallery/vaults/move/album-action.ts';
 import { albumFolders, villaFolders } from '#lib/managers/album-folders.svelte.ts';
 import { authManager } from '#lib/managers/auth-manager.svelte.ts';
 import { photoBooks } from '#lib/managers/photo-book-manager.svelte.ts';
@@ -142,6 +143,9 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     onAction: () => void pickAndMerge(album),
   };
 
+  // Local Omarchy layer: Move album to a vault… (gallery/vaults/move), gated as Merge into… is
+  const MoveToVault = getMoveAlbumToVaultAction($t, album, isOwned);
+
   // Local Omarchy layer: Gallery's "hide this album from my timeline", from the same menus (managers/album-folders)
   const hiddenFromTimeline = albumFolders.hiddenFromTimeline(album.id);
   const ToggleTimeline: ActionItem = {
@@ -205,6 +209,7 @@ export const getAlbumActions = ($t: MessageFormatter, album: AlbumResponseDto) =
     MemoryADay,
     Merge,
     MoveToFolder,
+    MoveToVault,
     Options,
     Pin,
     PinAlbum,

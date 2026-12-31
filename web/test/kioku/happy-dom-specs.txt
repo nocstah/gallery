@@ -24,6 +24,7 @@ src/lib/gallery/album-pins.spec.ts
 src/lib/gallery/edition.spec.ts
 src/lib/gallery/moves/hold-reasons.spec.ts
 src/lib/gallery/moves/move-keys.spec.ts
+src/lib/gallery/moves/move-set.spec.ts
 src/lib/gallery/moves/mover.spec.ts
 src/lib/gallery/people/people-search.spec.ts
 src/lib/gallery/series/series-days.spec.ts
@@ -31,6 +32,8 @@ src/lib/gallery/series/series-family.spec.ts
 src/lib/gallery/series/series-words.spec.ts
 src/lib/gallery/timeline/scrubber-keys.spec.ts
 src/lib/gallery/vaults/launcher.spec.ts
+src/lib/gallery/vaults/move/album-action.spec.ts
+src/lib/gallery/vaults/move/handoff.spec.ts
 src/lib/i18n/curator-offline-port.spec.ts
 src/lib/managers/album-folders.spec.ts
 src/lib/managers/film-video-manager.svelte.spec.ts
